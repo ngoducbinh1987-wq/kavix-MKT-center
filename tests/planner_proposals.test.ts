@@ -4,6 +4,7 @@ import { cleanParams } from "@/core/workflows";
 import { looksLikeApproval } from "@/core/approvals";
 import { notificationBody } from "@/core/ai/schema";
 import { bodyHtml } from "@/core/mailer";
+import { classifyIntent } from "@/agents/content";
 
 const BASE = "https://kavix-mkt-center.vercel.app";
 const sig = (p: Partial<SeoSignals & { targetProvinces: string[] }> = {}): SeoSignals & { targetProvinces: string[] } => ({
@@ -127,5 +128,13 @@ describe("Duyệt và thông báo", () => {
     expect(html).toContain("<br>");
     expect(html).toContain(`<a href="${BASE}/approvals/1">/approvals/1</a>`);
     expect(bodyHtml("<script>")).toBe("&lt;script&gt;");
+  });
+});
+
+describe("A03 phân loại ý định", () => {
+  it("câu hỏi kiểu '... gì / như thế nào' là bài hỏi đáp", () => {
+    expect(classifyIntent("pvc cháy sinh ra khí gì")).toBe("informational");
+    expect(classifyIntent("chọn dây điện như thế nào")).toBe("informational");
+    expect(classifyIntent("báo giá cáp chống cháy")).toBe("transactional");
   });
 });

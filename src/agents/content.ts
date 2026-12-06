@@ -19,7 +19,7 @@ async function inventory(c: PoolClient): Promise<{ urls: string[]; pages: Invent
 export function classifyIntent(k: string): "transactional" | "commercial" | "informational" {
   const s = stripAccents(k);
   if (/(gia|bao gia|mua|dai ly|nha phan phoi|ban si|o dau)/.test(s)) return "transactional";
-  if (/(la gi|cach|huong dan|tai sao|khac nhau|so sanh|tieu chuan|checklist|kinh nghiem)/.test(s)) return "informational";
+  if (/(la gi|\bgi\b|cach|huong dan|tai sao|vi sao|nhu the nao|ra sao|bao nhieu|co nen|khac nhau|so sanh|tieu chuan|checklist|kinh nghiem)/.test(s)) return "informational";
   return "commercial";
 }
 
