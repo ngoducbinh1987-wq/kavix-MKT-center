@@ -70,8 +70,10 @@ async function notifyRole(c: PoolClient, t: Stuck, role: OwnerRole, title: strin
      select $1, u.id, 'a01_assigned', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = $6
      on conflict do nothing`,
     [t.org_id, title.slice(0, 200), body.slice(0, 3000), `/tasks/${t.root_id}`, key, role]);
-  // Chưa có người giữ vai trò này → admin nhận thay (CEO không phải gánh việc vận hành).
-  if (!n.rowCount && role !== "admin") await notifyRole(c, t, "admin", `${title} (chưa có người vai trò ${role})`, body, `${key}:fallback`);
+  // Chưa có người giữ vai trò này → admin nhận thay; chưa có admin → hiện trong ứng dụng của CEO (không gửi email,
+  // loại a01_assigned không nằm trong danh sách email của CEO) và được liệt kê trong báo cáo ngày.
+  if (!n.rowCount && role !== "admin" && role !== "ceo") await notifyRole(c, t, "admin", `${title} (chưa có tài khoản vai trò ${role})`, body, `${key}:fallback`);
+  else if (!n.rowCount && role === "admin") await notifyRole(c, t, "ceo", `${title} (chưa có tài khoản Quản trị)`, body, `${key}:ceo`);
 }
 
 async function requeue(c: PoolClient, taskId: string, delayMin: number, note: string) {
