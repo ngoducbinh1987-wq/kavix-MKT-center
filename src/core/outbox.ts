@@ -41,7 +41,10 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
           continue;
         }
         const slug = (v.meta?.slug as string) || `kmc-${String(v.item_id).slice(0, 8)}`;
-        const res = await upsertPost(cfg, { slug, title: v.title, html: renderMarkdownToHtml(v.body), status: !cfg.draftOnly && o.scope?.wp_status === "publish" ? "publish" : "draft", excerpt: v.meta?.meta_description, categories: [wpCategoryFor(v.content_type)] });
+        const ids = (await withOrg(ctx, (c) => c.query("select distinct external_id, content_item_id from kmc.publications where channel = 'wordpress' and external_id is not null"))).rows as { external_id: string; content_item_id: string }[];
+        const takenIds = ids.filter((x) => x.content_item_id !== v.item_id).map((x) => x.external_id);
+        const ownIds = ids.filter((x) => x.content_item_id === v.item_id).map((x) => x.external_id);
+        const res = await upsertPost(cfg, { takenIds, ownIds, slug, title: v.title, html: renderMarkdownToHtml(v.body), status: !cfg.draftOnly && o.scope?.wp_status === "publish" ? "publish" : "draft", excerpt: v.meta?.meta_description, categories: [wpCategoryFor(v.content_type)] });
         await withOrg(ctx, async (c) => {
           await c.query("update kmc.outbox set status = 'sent', external_id = $2, last_error = null where id = $1", [o.id, String(res.id)]);
           await c.query(
@@ -49,6 +52,13 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
               where idempotency_key = $4 and channel = 'wordpress'`,
             [res.status === "publish" ? "published" : "approved", String(res.id), res.link, o.idempotency_key],
           );
+          if (res.status === "publish") {
+            await c.query("update kmc.content_items set status = 'published' where id = $1", [v.item_id]);
+            await c.query(
+              `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+               select $1, u.id, 'content_published', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','marketing') on conflict do nothing`,
+              [orgId, `Đã đăng: ${v.title}`.slice(0, 200), res.link, `/content/${v.item_id}`, `published:${o.idempotency_key}`]);
+          }
           await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','wordpress.upsert','outbox',$2,$3)",
             [orgId, o.id, JSON.stringify({ wp_id: res.id, link: res.link, reconciled: res.reconciled, env, site: cfg.baseUrl, draft_only: !!cfg.draftOnly })]);
         });
@@ -62,6 +72,10 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
         if (o.attempts >= 3 && !unknown) {
           await c.query("update kmc.outbox set status = 'dead_letter', last_error = $2 where id = $1", [o.id, msg]);
           await c.query("insert into kmc.dead_letters (org_id, source_type, source_id, reason) values ($1,'outbox',$2,$3)", [orgId, o.id, msg]);
+          await c.query(
+            `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+             select $1, u.id, 'a01_assigned', 'Không đưa được bài lên kavix.vn sau 3 lần', $2, $3, $4 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','admin') on conflict do nothing`,
+            [orgId, msg.slice(0, 500), `/content/${o.target_id}`, `outbox:${o.id}`]);
         } else {
           await c.query(
             "update kmc.outbox set status = $2, last_error = $3, next_retry_at = now() + make_interval(secs => $4) where id = $1",

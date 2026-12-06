@@ -81,7 +81,7 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
   await c.query("update kmc.approvals set status = $2, approver_id = $3, decision_note = $4, decided_at = now() where id = $1", [approvalId, decision, who.userId, note || null]);
   if (ap.target_type === "content_item" && decision === "approved") {
     await c.query("update kmc.content_items set status = 'approved' where id = $1", [ap.target_id]);
-    if (ap.action_type === "publish_website" && ap.scope?.wp_status === "draft") {
+    if (ap.action_type === "publish_website" && ["draft", "publish"].includes(String(ap.scope?.wp_status))) {
       // The request says "duyệt để tạo bản nháp trên WordPress" → do it, no second button. A stopped channel must not undo the approval.
       await c.query("savepoint wp_draft");
       try {
@@ -158,15 +158,17 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
   return { ...ap, status: decision };
 }
 
-/** Approved article → WordPress DRAFT (never live): exactly what the approval request says. Idempotent per content hash. */
+/** Approved article → WordPress, as a draft or live: exactly what the approval request says. Idempotent per content hash. */
 export async function enqueueWpDraft(c: PoolClient, orgId: string, actor: string, itemId: string) {
   const v = await latestVersion(c, itemId);
-  const ap = v && (await c.query("select id from kmc.approvals where target_id = $1 and artifact_hash = $2 and status = 'approved' and action_type = 'publish_website' order by decided_at desc limit 1", [itemId, v.hash])).rows[0];
+  const ap = v && (await c.query("select id, scope from kmc.approvals where target_id = $1 and artifact_hash = $2 and status = 'approved' and action_type = 'publish_website' order by decided_at desc limit 1", [itemId, v.hash])).rows[0];
   if (!ap) throw new AppError("APPROVAL_REQUIRED", "Phiên bản hiện tại chưa được duyệt");
-  const key = `pub:${itemId}:${v.hash.slice(0, 16)}:staging`;
-  const res = await executeAction(c, orgId, actor, { action_type: "publish_website", target_id: itemId, artifact_hash: v.hash, scope: { channel: "wordpress", env: "staging", wp_status: "draft" }, idempotency_key: key, approval_id: ap.id, payload: { version_id: v.id } });
+  const live = ap.scope?.env === "production" && ap.scope?.wp_status === "publish";
+  const env = live ? "production" : "staging";
+  const key = `pub:${itemId}:${v.hash.slice(0, 16)}:${env}`;
+  const res = await executeAction(c, orgId, actor, { action_type: "publish_website", target_id: itemId, artifact_hash: v.hash, scope: { channel: "wordpress", env, wp_status: live ? "publish" : "draft" }, idempotency_key: key, approval_id: ap.id, payload: { version_id: v.id } });
   await c.query(`insert into kmc.publications (org_id, content_item_id, version_id, channel, environment, approval_id, status, idempotency_key)
-    values ($1,$2,$3,'wordpress','staging',$4,'approved',$5) on conflict (channel, idempotency_key) do nothing`, [orgId, itemId, v.id, ap.id, key]);
+    values ($1,$2,$3,'wordpress',$6,$4,'approved',$5) on conflict (channel, idempotency_key) do nothing`, [orgId, itemId, v.id, ap.id, key, env]);
   return res;
 }
 

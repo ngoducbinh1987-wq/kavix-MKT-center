@@ -53,10 +53,10 @@ async function call(cfg: WpConfig, path: string, init: RequestInit & { timeoutMs
   return { status: res.status, json };
 }
 
-export async function findPostBySlug(cfg: WpConfig, slug: string): Promise<{ id: number; link: string; status: string } | null> {
-  const r = await call(cfg, `/wp/v2/posts?slug=${encodeURIComponent(slug)}&status=publish,draft,pending,future,private&context=edit&_fields=id,link,status`);
+export async function findPostBySlug(cfg: WpConfig, slug: string): Promise<{ id: number; link: string; status: string; author?: number } | null> {
+  const r = await call(cfg, `/wp/v2/posts?slug=${encodeURIComponent(slug)}&status=publish,draft,pending,future,private&context=edit&_fields=id,link,status,author`);
   if (r.status !== 200 || !Array.isArray(r.json)) throw new Error(`WP lookup HTTP ${r.status}`);
-  const p = (r.json as { id: number; link: string; status: string }[])[0];
+  const p = (r.json as { id: number; link: string; status: string; author?: number }[])[0];
   return p ?? null;
 }
 
@@ -76,7 +76,8 @@ export async function categoryIds(cfg: WpConfig, slugs: string[]): Promise<numbe
   return (r.json as { id: number }[]).map((x) => x.id);
 }
 
-export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string; html: string; status: "draft" | "publish"; excerpt?: string; categories?: string[] }) {
+export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string; html: string; status: "draft" | "publish"; excerpt?: string; categories?: string[];
+  /** WP post ids of OTHER articles of the system (never overwrite) and of this article (may be updated when live) */ takenIds?: string[]; ownIds?: string[] }) {
   if (cfg.draftOnly && a.status !== "draft") throw new Error("Chế độ chỉ-bản-nháp: không được đăng bài lên kavix.vn");
   const cats = await categoryIds(cfg, a.categories ?? []);
   const catBody = cats.length ? { categories: cats } : {};
@@ -84,7 +85,15 @@ export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string
   if (existing && cfg.draftOnly && !["draft", "pending"].includes(existing.status)) {
     throw new Error(`Đường dẫn "${a.slug}" đã có bài ${existing.status} trên web — đổi slug trước khi tạo nháp`);
   }
-  if (existing && ["draft", "pending"].includes(existing.status)) {
+  if (existing && a.takenIds?.includes(String(existing.id))) throw new Error(`Đường dẫn "${a.slug}" đang thuộc bài khác của hệ thống — đổi slug`);
+  const own = !!existing && !!a.ownIds?.includes(String(existing.id));
+  if (existing && a.status === "publish" && existing.status === "publish" && !own) {
+    // Either our own create that timed out (same title, our user), or somebody else's article: never report theirs as ours.
+    const me = (await call(cfg, "/wp/v2/users/me?_fields=id")).json as { id?: number } | null;
+    if (!me?.id || existing.author !== me.id) throw new Error(`Đường dẫn "${a.slug}" đã có bài do người khác tạo trên web — đổi slug, không ghi đè`);
+    return { id: existing.id, link: existing.link, status: existing.status, reconciled: true };
+  }
+  if (existing && (["draft", "pending"].includes(existing.status) || (own && a.status === "publish" && existing.status === "publish"))) {
     // A newer approved version replaces the old draft text (a retry simply writes the same text again); when the approval
     // says publish, the same post goes live — no second copy. 403/404 = not our draft.
     const body: Record<string, unknown> = { title: a.title, content: a.html, excerpt: a.excerpt ?? "", ...catBody };

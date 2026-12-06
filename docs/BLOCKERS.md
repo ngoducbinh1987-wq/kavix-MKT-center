@@ -42,5 +42,5 @@ Không bịa token, tài khoản, doanh số hay API ở bất kỳ chỗ nào.
 
 ## Cập nhật 07/12/2026 00:15 — bật đăng live
 - CEO đồng ý cho tự động đăng bài: `kmc-ai` nâng lên Author, `WP_ALLOW_PRODUCTION=yes` trên Vercel.
-- A01 chỉ đăng live khi QA không còn lưu ý trên đúng phiên bản; còn lưu ý → để nháp và email CEO.
+- A01 đăng live khi bài qua đủ luật + AI kiểm duyệt đúng phiên bản (CEO 07/12/2026 00:05: "A01 được quyền duyệt và đăng bài"). Góp ý của A10: A04 chỉnh một lượt rồi đăng. Bài khung, thiếu AI kiểm duyệt, hoặc bài CEO từng từ chối → không tự đăng. Code: `src/core/publish.ts`.
 - Bản nháp có sẵn cùng slug được đăng tại chỗ (không tạo bài thứ hai).

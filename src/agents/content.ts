@@ -1,13 +1,12 @@
 import { z } from "zod";
 import type { PoolClient } from "pg";
-import { out, saveArtifact, runArtifact, notifyRoles, aiFeatures, nonUrgent, type Handler, type HandlerCtx } from "./ctx";
+import { out, saveArtifact, runArtifact, aiFeatures, nonUrgent, type Handler, type HandlerCtx } from "./ctx";
 import { runQaRules } from "@/core/qa/rules";
 import { retrieveKnowledge, similarTopic, terms } from "@/core/ai/context";
 import { addVersion, createContentItem, latestVersion, loadClaims, runContentQa } from "@/core/content";
 import { isClaimUsable, extractUrls, type ApprovedClaim, type Finding } from "@/core/qa/rules";
-import { requestApproval, executeAction } from "@/core/approvals";
+import { a01Publish, liveEnabled, liveGate, requestPublish } from "@/core/publish";
 import { stripAccents } from "@/lib/util";
-import { wpLiveAllowed } from "@/core/control";
 import { appUrl } from "@/core/mailer";
 import { loadSeoSignals, proposeSeoKeywords } from "./research_director";
 
@@ -378,7 +377,10 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
     }
   }
   const fails = (qa.findings as Finding[]).filter((f) => f.severity === "fail");
-  if (qa.verdict === "pass") return out({ status: "succeeded", summary: `QA PASS v${prep.v.version} (${mode})`, warnings: (qa.findings as Finding[]).map((f) => f.message) });
+  const advice = (qa.findings as Finding[]).filter((f) => f.rule === "AI_REVIEW" && f.severity === "warn");
+  // Going live without a person in between: A04 first takes the reviewer's suggestions into account (once).
+  const polish = qa.verdict === "pass" && advice.length > 0 && h.task.qa_rounds === 0 && (await h.db(liveEnabled));
+  if (qa.verdict === "pass" && !polish) return out({ status: "succeeded", summary: `QA PASS v${prep.v.version} (${mode})`, warnings: (qa.findings as Finding[]).map((f) => f.message) });
 
   if (h.task.qa_rounds < 2) {
     const round = h.task.qa_rounds + 1;
@@ -386,7 +388,7 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
       const rev = await c.query(
         `insert into kmc.tasks (org_id, root_id, parent_id, workflow_id, step_key, agent_id, title, objective, input_json, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds, campaign_id)
          values ($1,$2,$3,$4,'revise','A04',$5,'Sửa bài theo lỗi QA',$6,$7, now() + interval '6 hours', 30000, $8, $9, $10) returning id`,
-        [h.orgId, h.task.root_id, h.task.id, h.task.workflow_id, `Sửa bài theo QA (vòng ${round})`, JSON.stringify({ qa_findings: qa.findings }), h.actor, `${h.task.idempotency_key}:rev${round}`, round, h.task.campaign_id],
+        [h.orgId, h.task.root_id, h.task.id, h.task.workflow_id, `Sửa bài theo QA (vòng ${round})`, JSON.stringify({ qa_findings: polish ? advice.map((f) => ({ ...f, severity: "fail" })) : qa.findings }), h.actor, `${h.task.idempotency_key}:rev${round}`, round, h.task.campaign_id],
       );
       const nq = await c.query(
         `insert into kmc.tasks (org_id, root_id, parent_id, workflow_id, step_key, agent_id, title, objective, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds, campaign_id)
@@ -401,6 +403,7 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
         await c.query("insert into kmc.task_dependencies (org_id, task_id, depends_on_id) values ($1,$2,$3)", [h.orgId, d.task_id, nq.rows[0].id]);
       }
     });
+    if (polish) return out({ status: "succeeded", summary: `QA PASS v${prep.v.version}, còn ${advice.length} góp ý → A04 chỉnh một lượt trước khi đăng`, warnings: advice.map((f) => f.message) });
     return out({ status: "succeeded", summary: `QA FAIL v${prep.v.version}: ${fails.length} lỗi → trả về A04 sửa (vòng ${round}/2)`, warnings: fails.map((f) => f.message) });
   }
   await h.db((c) => c.query("update kmc.content_items set status = 'blocked' where id = $1", [prep.item.id]));
@@ -414,52 +417,23 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
     ] });
 };
 
-/** A01 — W03 final step (CEO 06/12/2026: "A01 tự duyệt đăng bài lên kavix.vn").
- *  The exact QA-passed hash is approved by A01 itself and queued for WordPress. Live publishing needs
- *  the live switch (control.wpLiveAllowed) and an account allowed to publish; otherwise the post is created as a draft on kavix.vn. */
+/** A01 — W03 final step (CEO 06–07/12/2026: "A01 được quyền duyệt và đăng bài"). Rules: src/core/publish.ts. */
 export const a01RequestApproval: Handler = async (h) =>
   h.db(async (c) => {
     const item = await contentItemForRun(c, h);
     const v = item ? await latestVersion(c, item.id) : null;
     if (!v) return out({ status: "blocked", summary: "Không có nội dung để đăng" });
-    const urls = extractUrls(v.body);
-    // Live only when QA left no warnings on this exact version; otherwise a draft for a person to look at (CEO 07/12/2026: auto-publish).
-    const qaOut = (await c.query(
-      `select output_json from kmc.tasks where root_id = $1 and step_key = 'qa' and status = 'succeeded' order by finished_at desc nulls last limit 1`,
-      [h.task.root_id ?? h.task.id])).rows[0]?.output_json as { summary?: string; warnings?: string[] } | undefined;
-    const qaWarnings = qaOut && String(qaOut.summary ?? "").includes(`v${v.version}`) ? (qaOut.warnings ?? []) : [];
-    const live = (await wpLiveAllowed(c)) && !!process.env.WP_PRODUCTION_APP_PASSWORD && qaWarnings.length === 0;
-    const env = live ? "production" : "staging";
-    const wpStatus = live ? "publish" : "draft";
-    const ap = await requestApproval(c, {
-      orgId: h.orgId, actionType: "publish_website", targetType: "content_item", targetId: item.id, hash: v.hash,
-      scope: { channel: "wordpress", env, wp_status: wpStatus, once: true },
-      summary: `A01 duyệt bài "${v.title}" v${v.version} → ${live ? "đăng lên kavix.vn" : "bản nháp trên kavix.vn"} (${urls.length} link)`,
-      requestedByAgent: "A01",
-    });
+    const gate = await liveGate(c, v);
     // A person rejected an earlier version of this article → the rewrite goes back to that person, A01 does not overrule.
     const rejectedBy = (await c.query(
-      "select a.approver_id, u.role from kmc.approvals a join kmc.users u on u.id = a.approver_id where a.target_id = $1 and a.action_type = 'publish_website' and a.status = 'rejected' order by a.decided_at desc limit 1",
-      [item.id])).rows[0] as { approver_id: string; role: string } | undefined;
+      "select a.approver_id from kmc.approvals a where a.target_id = $1 and a.action_type = 'publish_website' and a.status = 'rejected' and a.approver_id is not null order by a.decided_at desc limit 1",
+      [item.id])).rows[0] as { approver_id: string } | undefined;
     if (rejectedBy) {
+      const ap = await requestPublish(c, h.orgId, item.id, v, gate.live);
       await c.query(`insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key) values ($1,$2,'ceo_decision',$3,$4,$5,$6) on conflict do nothing`,
         [h.orgId, rejectedBy.approver_id, `Bài đã sửa theo ý anh/chị, chờ duyệt lại: ${v.title}`.slice(0, 200), v.title, `/approvals/${ap.id}`, `approval:${ap.id}:${rejectedBy.approver_id}`]);
       return out({ status: "succeeded", summary: `"${v.title}" v${v.version} đã sửa theo ý kiến từ chối trước đó — chờ người đã từ chối duyệt lại.` });
     }
-    // A01 self-approval: QA pass on this exact hash is already enforced by requestApproval; claims were checked by QA rules.
-    await c.query("update kmc.approvals set status = 'approved', decided_at = now(), decision_note = $2 where id = $1 and status = 'pending'",
-      [ap.id, `A01 tự duyệt (CEO ủy quyền 06/12/2026): QA pass đúng phiên bản ${v.hash.slice(0, 12)}`]);
-    const key = `pub:${item.id}:${v.hash.slice(0, 16)}:${env}`;
-    await c.query(`insert into kmc.publications (org_id, content_item_id, version_id, channel, environment, approval_id, status, idempotency_key)
-      values ($1,$2,$3,'wordpress',$4,$5,'approved',$6) on conflict (channel, idempotency_key) do nothing`, [h.orgId, item.id, v.id, env, ap.id, key]);
-    await executeAction(c, h.orgId, "agent:A01", { action_type: "publish_website", target_id: item.id, artifact_hash: v.hash,
-      scope: { channel: "wordpress", env, wp_status: wpStatus }, idempotency_key: key, approval_id: ap.id, payload: { version_id: v.id } });
-    await c.query("insert into kmc.a01_decisions (org_id, task_id, root_id, agent_id, level, action, owner_role, reason, detail) values ($1,$2,$3,'A01','a01','publish',null,$4,$5)",
-      [h.orgId, h.task.id, h.task.root_id, `A01 tự duyệt ${live ? "đăng" : "tạo bản nháp"} "${v.title}" v${v.version}`.slice(0, 1000), JSON.stringify({ content_item_id: item.id, hash: v.hash, env })]);
-    await notifyRoles(c, h.orgId, ["marketing"], "content_published", `${live ? "A01 đã đăng" : "A01 đã tạo bản nháp"}: ${v.title}`, v.title, `/content/${item.id}`, `published:${item.id}:${v.hash.slice(0, 12)}`);
-    if (!live && qaWarnings.length && process.env.WP_ALLOW_PRODUCTION === "yes") {
-      await notifyRoles(c, h.orgId, ["ceo"], "approval_pending", `Bài để nháp vì QA còn ${qaWarnings.length} lưu ý: ${v.title}`.slice(0, 200),
-        qaWarnings.slice(0, 3).join(" | ").slice(0, 900), `/content/${item.id}`, `draft-warn:${item.id}:${v.hash.slice(0, 12)}`);
-    }
-    return out({ status: "succeeded", summary: `A01 đã tự duyệt "${v.title}" v${v.version} → ${live ? "đăng lên kavix.vn" : qaWarnings.length ? `bản nháp trên kavix.vn (QA còn ${qaWarnings.length} lưu ý)` : "bản nháp trên kavix.vn (chưa bật đăng live)"}.` });
+    await a01Publish(c, h.orgId, item.id, v, gate.live, { taskId: h.task.id, rootId: h.task.root_id });
+    return out({ status: "succeeded", summary: gate.live ? `A01 đã duyệt "${v.title}" v${v.version} — đang đăng lên kavix.vn.` : `A01 đã duyệt "${v.title}" v${v.version} → bản nháp trên kavix.vn (${gate.reason}).`, warnings: gate.live ? [] : [gate.reason] });
   });
