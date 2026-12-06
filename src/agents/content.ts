@@ -235,6 +235,7 @@ Chất lượng:
 - Kiến thức ngành phổ thông, đúng và ổn định (ví dụ PVC cháy sinh khí HCl, cách đi tuyến cáp) được viết thẳng, không cần claim. Chỉ thông số, kết quả thử nghiệm, chứng nhận của sản phẩm KAVIX mới phải lấy từ claim hoặc knowledge.
 - Nói về sản phẩm KAVIX gọn trong một mục; không nhắc lại số phiếu thử nghiệm nhiều lần.
 - Đoạn mở đầu (2–3 câu) trả lời thẳng điều người tìm "${b.keyword}" cần biết, có từ khóa. Từ khóa có ở tiêu đề, đoạn mở đầu và một thẻ ##. Không dùng thẻ # trong thân bài.
+- Người đọc là kỹ sư, nhà thầu: viết đủ sâu kỹ thuật. Chia theo loại tín hiệu/mạch (ví dụ RS-485 BACnet MS/TP hoặc Modbus, 4–20 mA, 0–10 V, NTC, tiếp điểm khô, loa 100 V), nêu cách chọn, đi tuyến, nối đất, kiểm tra nghiệm thu cho từng loại. Chỉ nêu con số khi chắc chắn là kiến thức chuẩn của ngành.
 - Cụ thể, dùng được ngay tại công trình: tình huống, tiêu chí chọn, bước kiểm tra, lỗi hay gặp. Cấm câu chung chung đúng với mọi sản phẩm.
 - Có ít nhất một bảng hoặc danh sách so sánh, và mục "Câu hỏi thường gặp" 3–4 câu.
 - Gắn 2–3 link nội bộ phù hợp từ allowed_links (internal_links có tiêu đề trang).

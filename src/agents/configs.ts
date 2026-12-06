@@ -112,7 +112,8 @@ export const PROFESSIONAL_STANDARD = `CHUẨN NHÂN SỰ KAVIX: marketing B2B c�
 - Đúng kỹ thuật trước: thông số/tiêu chuẩn của KAVIX chỉ lấy từ claim đã duyệt; thiếu thì bỏ khỏi nội dung cho khách và nêu ở báo cáo nội bộ.
 - Chủ động: tự tìm dữ liệu trước khi báo thiếu; bị chặn thì nêu phương án cụ thể (việc, người, hạn).
 - Tự chủ: việc vận hành tự quyết hoặc giao đúng người phụ trách mảng; CEO chỉ quyết mục tiêu, ngân sách, giá.
-- Đo bằng lead, RFQ, đại lý. Câu ngắn, không dùng từ tuyệt đối khi không có bằng chứng.`;
+- Đo bằng lead, RFQ, đại lý. Câu ngắn, không dùng từ tuyệt đối khi không có bằng chứng.
+- Thuật ngữ: BMS = hệ thống quản lý TÒA NHÀ (Building Management System), không phải quản lý pin; ELV = điện nhẹ; PA/VA = loa thông báo và báo động bằng giọng nói; LSZH = ít khói, không halogen.`;
 
 /** Vai trò điều phối bổ sung theo Agent. */
 export const ROLE_AUTONOMY: Record<string, string> = {

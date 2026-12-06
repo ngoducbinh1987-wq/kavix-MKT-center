@@ -93,7 +93,9 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
       }
     }
   }
-  if (ap.target_type === "content_item" && ap.action_type === "publish_website" && decision === "rejected") await reviseAfterRejection(c, who.orgId, approvalId, ap.target_id, note);
+  // "Duyệt nội dung chính, viết bổ sung…": approved AND asked for more → keep the draft, have A04 extend it.
+  const wantsMore = decision === "approved" && !!instructionFrom(note) && /(bổ sung|viết lại|viết thêm|sửa|thêm|hời hợt|chung chung|chuyên sâu|bỏ (câu|đoạn|phần))/i.test(note.normalize("NFC"));
+  if (ap.target_type === "content_item" && ap.action_type === "publish_website" && (decision === "rejected" || wantsMore)) await reviseAfterRejection(c, who.orgId, approvalId, ap.target_id, note);
   if (ap.target_type === "claim") {
     await c.query("update kmc.claims set status = $2, reviewer_id = $3, reviewed_at = now(), review_note = $4 where id = $1", [ap.target_id, decision === "approved" ? "approved" : "rejected", who.userId, note || null]);
     if (decision === "approved") await requeueBlockedByClaim(c, ap.target_id);

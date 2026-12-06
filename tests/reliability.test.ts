@@ -141,6 +141,10 @@ describe("Chất lượng bài viết", () => {
     for (const x of ["**Suy luận:** Nên chọn cáp theo nhóm mạch.", "**Cần xác minh:** Yêu cầu từng mạch.", "Ghi chú biên tập: bài chưa hoàn chỉnh.", "Các số liệu đó chưa có trong bộ dữ liệu đã duyệt của KAVIX."]) expect(qa(x).map((f) => f.rule), x).toContain("R12_INTERNAL");
     expect(qa("Bản vẽ phải được cơ quan PCCC thẩm duyệt. Hồ sơ thiết kế đã được chủ đầu tư chấp thuận.").length).toBe(0);
   });
+  it("BMS là quản lý tòa nhà: bài giải thích thành 'quản lý pin' bị loại", () => {
+    expect(qa("Hệ thống quản lý pin (BMS) gồm nhiều mạch đo.").map((f) => f.rule)).toEqual(["R13_TERM"]);
+    expect(qa("Hệ thống quản lý tòa nhà (BMS) gồm nhiều mạch đo.").length).toBe(0);
+  });
   it("bài đã trả tiền không bị bỏ vì meta dài quá vài ký tự; bỏ thẻ H1 trùng tiêu đề", () => {
     const d = cleanDraft({ title: "Cáp chống cháy cho loa PA/VA", meta_title: "m ".repeat(60), meta_description: "n ".repeat(200), slug: "Cáp Chống Cháy", body_markdown: "\n# Tiêu đề\n\nNội dung" }, "cáp");
     expect(d.meta_title.length).toBeLessThanOrEqual(65);
@@ -202,6 +206,16 @@ describe("Ý kiến người duyệt tới được Agent", () => {
     expect(seen.length).toBe(1);
     expect(JSON.stringify(seen[0].messages)).toContain("Suy rộng sang HOMESAFE");
     expect((await withOrg(ctxOf(org), (c) => latestVersion(c, a.item.id))).body).toContain("Đã sửa.");
+  });
+  it("duyệt kèm 'viết bổ sung' → vẫn tạo bản nháp, đồng thời A04 nhận việc viết thêm; duyệt thường thì không", async () => {
+    const a = await article("duyet-bo-sung");
+    await decide(a.ap.id, "approved", "Bài viết hời hợt chưa chuyên sâu kĩ thuật, viết bổ sung.\r\nDuyệt nội dung chính", a.v.hash);
+    expect(await count("kmc.outbox where target_id = $1", [a.item.id])).toBe(1);
+    expect(await count("kmc.tasks where idempotency_key = $1", [`reject:${a.ap.id}:revise`])).toBe(1);
+    await withOrg(ctxOf(org), (c) => c.query("update kmc.tasks set status = 'cancelled' where status = 'queued'"));
+    const b = await article("duyet-thuong");
+    await decide(b.ap.id, "approved", "Đồng ý, cho lên web", b.v.hash);
+    expect(await count("kmc.tasks where idempotency_key = $1", [`reject:${b.ap.id}:revise`])).toBe(0);
   });
   it("'hủy bài' thì dừng hẳn, không viết lại", async () => {
     const a = await article("huy-bai");

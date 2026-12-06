@@ -156,6 +156,9 @@ export function runQaRules(i: QaInput): { verdict: "pass" | "fail"; findings: Fi
   for (const m of new Set([...text.matchAll(PLACEHOLDER)].map((x) => x[0]))) {
     f.push({ rule: "R10_PLACEHOLDER", severity: "fail", message: `Còn nội dung giữ chỗ: "${m}"` });
   }
+  // R13 trade terms the models get wrong (06/12/2026: an article explained BMS as "quản lý pin")
+  const battery = text.match(/quản lý pin|battery management/i);
+  if (battery) f.push({ rule: "R13_TERM", severity: "fail", message: `"${battery[0]}": BMS trong ngành của KAVIX là hệ thống quản lý tòa nhà (Building Management System) — viết lại toàn bộ phần liên quan`, excerpt: battery[0] });
   // R12 internal vocabulary
   for (const m of new Set([...text.matchAll(INTERNAL)].map((x) => x[0]))) {
     f.push({ rule: "R12_INTERNAL", severity: "fail", message: `Câu chữ nội bộ lọt vào bài đăng công khai: "${m}"`, excerpt: m });
