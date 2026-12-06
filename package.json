@@ -18,7 +18,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:ui": "tsx tests/ui/mobile360.ts",
-    "secrets:scan": "tsx scripts/secret-scan.ts"
+    "secrets:scan": "tsx scripts/secret-scan.ts",
+    "bench": "tsx scripts/benchmark.ts"
   },
   "dependencies": {
     "cron-parser": "^4.9.0",

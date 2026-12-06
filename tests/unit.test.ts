@@ -165,3 +165,18 @@ describe("webhook signature (W06)", () => {
     expect(verifyWebhook(body, ts, sig, undefined, now).ok).toBe(false);
   });
 });
+
+import { num, dec } from "@/lib/form";
+describe("form number parsing", () => {
+  const fd = (v: string) => { const f = new FormData(); f.set("x", v); return f; };
+  it("VND amounts keep thousand dots; USD prices keep decimals", () => {
+    expect(num(fd("2.000.000"), "x")).toBe(2000000);
+    expect(num(fd("70 000"), "x")).toBe(70000);
+    expect(dec(fd("3.75"), "x")).toBe(3.75);
+    expect(dec(fd("3,75"), "x")).toBe(3.75);
+    expect(dec(fd("0.5"), "x")).toBe(0.5);
+    expect(dec(fd("1.234,5"), "x")).toBe(1234.5);
+    expect(dec(fd(""), "x")).toBeNull();
+    expect(Number.isNaN(dec(fd("abc"), "x"))).toBe(true);
+  });
+});

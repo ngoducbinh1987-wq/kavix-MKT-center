@@ -135,3 +135,20 @@ export async function cancelTree(c: PoolClient, taskId: string, actor: string) {
   const r = await c.query("update kmc.tasks set status = 'cancelled', last_error = 'cancelled by ' || $2 where root_id = $1 and status in ('queued','blocked','needs_review','failed') returning id", [t.rows[0].root_id, actor]);
   return r.rowCount ?? 0;
 }
+
+/** Event: a technical claim was approved → W03 drafts that were blocked for missing claims are re-queued (with their
+ *  downstream steps). No polling, no model call until the claim actually exists. */
+export async function requeueBlockedByClaim(c: PoolClient, claimId: string): Promise<number> {
+  const sku = (await c.query("select p.sku from kmc.claims cl left join kmc.products p on p.id = cl.product_id where cl.id = $1", [claimId])).rows[0]?.sku ?? null;
+  const drafts = (await c.query(
+    `select t.id from kmc.tasks t join kmc.tasks r on r.id = t.root_id
+      where t.workflow_id = 'W03' and t.step_key = 'draft' and t.status = 'blocked' and t.created_at > now() - interval '30 days'
+        and ($1::text is null or r.input_json->>'product_sku' = $1 or coalesce(r.input_json->>'product_sku','') = '')`, [sku])).rows;
+  for (const d of drafts) {
+    await c.query("update kmc.tasks set status = 'queued', attempts = 0, next_run_at = now(), last_error = 'claim mới được duyệt — chạy lại' where id = $1", [d.id]);
+    await c.query(`with recursive down(id) as (select task_id from kmc.task_dependencies where depends_on_id = $1
+        union select x.task_id from kmc.task_dependencies x join down on x.depends_on_id = down.id)
+      update kmc.tasks set status = 'queued', last_error = null where id in (select id from down) and status = 'blocked'`, [d.id]);
+  }
+  return drafts.length;
+}

@@ -3,6 +3,7 @@ import { AppError } from "@/lib/util";
 import { can, type Permission, type Role } from "@/lib/rbac";
 import { killSwitchActive } from "./control";
 import { latestVersion } from "./content";
+import { requeueBlockedByClaim } from "./workflows";
 
 export type ActionType = "publish_website" | "publish_social" | "outreach" | "claim_new" | "seo_change" | "ads_change" | "price_commit" | "send_external";
 
@@ -72,6 +73,7 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
   }
   if (ap.target_type === "claim") {
     await c.query("update kmc.claims set status = $2, reviewer_id = $3, reviewed_at = now(), review_note = $4 where id = $1", [ap.target_id, decision === "approved" ? "approved" : "rejected", who.userId, note || null]);
+    if (decision === "approved") await requeueBlockedByClaim(c, ap.target_id);
   }
   if (ap.target_type === "company" && ap.action_type === "outreach" && decision === "approved") {
     await c.query("update kmc.companies set outreach_approved = true where id = $1", [ap.target_id]);

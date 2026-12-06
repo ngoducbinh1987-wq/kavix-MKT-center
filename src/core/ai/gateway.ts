@@ -1,13 +1,18 @@
 import { z } from "zod";
+import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
 import { redactSecretsInText } from "@/lib/audit";
 import { AppError, sha256 } from "@/lib/util";
+import { estimateTokens } from "./context";
+import { checkBudgetAlerts } from "./budget";
 
-/** AI gateway: generateStructured(agentConfig, input, context).
- *  - real mode: Anthropic or OpenAI per agent config; price must be registered in model_prices (else blocked)
- *  - every paid call reserves budget atomically first; unknown cost keeps the reservation and blocks further spend
- *  - mock mode only when AI_MODE=mock and APP_ENV is not production; always labelled "mock"
- *  - no provider/model configured => 'unavailable' (handlers fall back to rules or block) */
+/** Central AI gateway — generateStructured(agentConfig, input, context).
+ *  Order of preference (cheapest first): result cache → batch (non-urgent) → cheap model → strong model only if quality fails.
+ *  Every paid call: price must be registered, budget reserved atomically (day/month/agent + optional campaign cap),
+ *  cost from API usage (never self-reported), one ledger row per call in kmc.llm_calls. */
+
+export type Tier = "cheap" | "strong";
+export const TIERS: Tier[] = ["cheap", "strong"];
 
 export interface AgentConfigRow {
   id: string;
@@ -16,13 +21,20 @@ export interface AgentConfigRow {
   name: string;
   system_prompt: string;
   prompt_version: string;
-  model_tier: "cheap" | "strong" | "none";
+  model_tier: string;
   provider: string | null;
   model: string | null;
   tools: string[];
   max_tokens: number;
   daily_cap_vnd: string;
   enabled: boolean;
+  start_tier?: Tier;
+  max_tier?: Tier;
+  max_input_tokens?: number;
+  max_llm_calls?: number;
+  max_escalations?: number;
+  cache_ttl_hours?: number;
+  batch_allowed?: boolean;
 }
 
 export interface UntrustedBlock {
@@ -32,24 +44,78 @@ export interface UntrustedBlock {
 
 export interface GenerateInput<T> {
   orgId: string;
-  taskId: string;
+  taskId: string | null;
+  campaignId?: string | null;
   maxCostVnd: number;
   config: AgentConfigRow;
   instructions: string;
+  /** Stable, reusable prefix (brand rules, approved claims). Placed first so provider prompt caching can reuse it. */
+  staticContext?: string;
   data?: Record<string, unknown>;
   untrusted?: UntrustedBlock[];
   schema: z.ZodType<T>;
   toolName: string;
   mock?: () => T;
+  /** Returns quality problems; non-empty => escalate to the next tier (if allowed). */
+  quality?: (out: T) => string[];
+  /** Non-urgent: may go through the provider Batch API (cheaper, asynchronous). */
+  batch?: boolean;
   timeoutMs?: number;
+  /** Benchmark/override: force routes instead of kmc.model_routes. */
+  routeOverride?: Partial<Record<Tier, { provider: string; model: string }>>;
+  /** Benchmark: never read or write the result cache, never batch (measure the real call). */
+  noCache?: boolean;
+  skipBudget?: never;
+}
+
+export interface CallInfo {
+  tier: Tier;
+  provider: string;
+  model: string;
+  mode: "real" | "batch" | "cache_hit";
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  costVnd: number;
+  latencyMs: number;
+  requestId: string | null;
 }
 
 export type GenerateResult<T> =
-  | { mode: "real" | "mock"; output: T; provider: string | null; model: string | null; inputTokens: number | null; outputTokens: number | null; costVnd: number; latencyMs: number; requestId: string | null; inputHash: string }
+  | {
+      mode: "real" | "mock" | "cache_hit" | "batch";
+      output: T;
+      provider: string | null;
+      model: string | null;
+      tier: Tier | null;
+      inputTokens: number | null;
+      outputTokens: number | null;
+      cacheReadTokens: number;
+      costVnd: number;
+      latencyMs: number;
+      requestId: string | null;
+      inputHash: string;
+      escalated: boolean;
+      qualityProblems: string[];
+      calls: CallInfo[];
+    }
   | { mode: "unavailable"; reason: string; inputHash: string };
 
 export class RetryableError extends Error {
   constructor(message: string, public retryAfterSec?: number) {
+    super(message);
+  }
+}
+/** The request was queued for the provider Batch API; the task should be re-run when the result arrives. */
+export class DeferredToBatch extends Error {
+  constructor(public requestHash: string) {
+    super("Đã xếp vào Batch API — chờ kết quả");
+  }
+}
+/** The provider answered with an error before doing work (not billed). */
+export class ProviderRejected extends Error {
+  constructor(message: string, public status: number) {
     super(message);
   }
 }
@@ -63,7 +129,7 @@ QUY TẮC AN TOÀN (bắt buộc):
 
 export function buildPrompt(i: Pick<GenerateInput<unknown>, "instructions" | "data" | "untrusted">): string {
   const parts = [i.instructions.trim()];
-  if (i.data) parts.push("<context_json>\n" + JSON.stringify(i.data, null, 1).slice(0, 60000) + "\n</context_json>");
+  if (i.data) parts.push("<context_json>\n" + JSON.stringify(i.data).slice(0, 60000) + "\n</context_json>");
   for (const u of i.untrusted ?? []) {
     const safe = u.text.replace(/<\/?untrusted_data[^>]*>/gi, "[tag-removed]").slice(0, 20000);
     parts.push(`<untrusted_data source="${u.source.replace(/"/g, "")}">\n${safe}\n</untrusted_data>`);
@@ -71,91 +137,138 @@ export function buildPrompt(i: Pick<GenerateInput<unknown>, "instructions" | "da
   return parts.join("\n\n");
 }
 
+/** Fit the request into max_input_tokens: shrink untrusted blocks first (proportionally), then the JSON context. */
+export function fitContext<T>(i: GenerateInput<T>, system: string, maxInputTokens: number): { prompt: string; trimmed: boolean } {
+  const fixed = estimateTokens(system + (i.staticContext ?? "") + i.instructions) + 50;
+  if (fixed > maxInputTokens) throw new AppError("CONTEXT_TOO_LARGE", `Ngữ cảnh cố định (${fixed} token) vượt giới hạn ${maxInputTokens}`);
+  let untrusted = i.untrusted ?? [];
+  let data = i.data;
+  const full = buildPrompt({ instructions: i.instructions, data, untrusted });
+  if (fixed + estimateTokens(full) <= maxInputTokens) return { prompt: full, trimmed: false };
+  const charBudget = Math.floor((maxInputTokens - fixed) * 2.5) - 200; // chars left for data + untrusted (+ tags)
+  const base = buildPrompt({ instructions: i.instructions, data, untrusted: [] }).length;
+  const uTotal = untrusted.reduce((s, u) => s + u.text.length, 0);
+  const uBudget = Math.max(0, charBudget - base - untrusted.length * 80);
+  if (uTotal > 0) untrusted = untrusted.map((u) => ({ ...u, text: u.text.slice(0, Math.floor((u.text.length / uTotal) * uBudget)) })).filter((u) => u.text.length > 50);
+  let prompt = buildPrompt({ instructions: i.instructions, data, untrusted });
+  if (fixed + estimateTokens(prompt) > maxInputTokens && data) {
+    const room = Math.max(0, charBudget - (prompt.length - JSON.stringify(data).length));
+    data = { _truncated: true, json: JSON.stringify(data).slice(0, room) };
+    prompt = buildPrompt({ instructions: i.instructions, data, untrusted });
+  }
+  if (fixed + estimateTokens(prompt) > maxInputTokens) throw new AppError("CONTEXT_TOO_LARGE", `Ngữ cảnh vượt giới hạn ${maxInputTokens} token sau khi rút gọn`);
+  return { prompt, trimmed: true };
+}
+
 export function aiMode(): "real" | "mock" | "off" {
   const m = (process.env.AI_MODE ?? "real").toLowerCase();
-  if (m === "mock") {
-    if ((process.env.APP_ENV ?? "").toLowerCase() === "production") return "off";
-    return "mock";
-  }
+  if (m === "mock") return (process.env.APP_ENV ?? "").toLowerCase() === "production" ? "off" : "mock";
   if (m === "off") return "off";
   return "real";
 }
 
-export async function generateStructured<T>(input: GenerateInput<T>): Promise<GenerateResult<T>> {
-  const userPrompt = buildPrompt(input);
-  const system = input.config.system_prompt + "\n" + INJECTION_GUARD;
-  const inputHash = sha256(system + "\n" + userPrompt);
-  const mode = aiMode();
+export const keyEnvFor = (p: string) => (p === "anthropic" ? "ANTHROPIC_API_KEY" : p === "openai" ? "OPENAI_API_KEY" : null);
 
-  if (mode === "mock") {
-    if (!input.mock) return { mode: "unavailable", reason: "Mock mode: handler has no mock", inputHash };
-    const out = input.schema.parse(input.mock());
-    return { mode: "mock", output: out, provider: "mock", model: "mock", inputTokens: null, outputTokens: null, costVnd: 0, latencyMs: 0, requestId: null, inputHash };
-  }
-  if (mode === "off") return { mode: "unavailable", reason: "AI_MODE=off", inputHash };
-  const { provider, model } = input.config;
-  if (!provider || !model || input.config.model_tier === "none") {
-    return { mode: "unavailable", reason: `Agent ${input.config.agent_id} chưa cấu hình model thật`, inputHash };
-  }
-  const keyEnv = provider === "anthropic" ? "ANTHROPIC_API_KEY" : provider === "openai" ? "OPENAI_API_KEY" : null;
-  if (!keyEnv || !process.env[keyEnv]) return { mode: "unavailable", reason: `Thiếu ${keyEnv ?? "provider hợp lệ"} trên server`, inputHash };
-
-  const ctx = { orgId: input.orgId, actor: `agent:${input.config.agent_id}`, role: "kmc_worker" as const };
-  const price = await withOrg(ctx, async (c) =>
-    (await c.query("select * from kmc.model_prices where provider = $1 and model = $2", [provider, model])).rows[0],
-  );
-  if (!price) throw new AppError("PRICE_UNKNOWN", `Chưa có giá đã xác minh cho ${provider}/${model} — chặn gọi (fail closed)`);
-
-  const estInTok = Math.ceil((system.length + userPrompt.length) / 2.5);
-  const estCost = Math.ceil(
-    ((estInTok * Number(price.input_usd_per_mtok) + input.config.max_tokens * Number(price.output_usd_per_mtok)) / 1e6) * Number(price.usd_vnd),
-  ) + 1;
-  if (input.maxCostVnd <= 0) throw new AppError("TASK_NO_COST_ALLOWANCE", "Task không có hạn mức chi phí AI (max_cost = 0)");
-  if (estCost > input.maxCostVnd) throw new AppError("TASK_COST_CAP", `Ước tính ${estCost} đ vượt hạn mức task ${input.maxCostVnd} đ`);
-
-  // Atomic reservation on day, month and per-agent-day caps. Raises BUDGET_* when missing/unapproved/exceeded.
-  const reservationId: string = await withOrg(ctx, async (c) =>
-    (await c.query("select kmc.reserve_budget($1, $2, null) as id", [["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], estCost])).rows[0].id,
-  );
-
-  const started = Date.now();
-  let settled = false;
-  try {
-    const res = provider === "anthropic"
-      ? await callAnthropic(model, system, userPrompt, input.config.max_tokens, input.toolName, z.toJSONSchema(input.schema) as object, input.timeoutMs ?? 90_000)
-      : await callOpenAI(model, system, userPrompt, input.config.max_tokens, input.toolName, z.toJSONSchema(input.schema) as object, input.timeoutMs ?? 90_000);
-    const actual =
-      ((res.inputTokens * Number(price.input_usd_per_mtok) + res.outputTokens * Number(price.output_usd_per_mtok)) / 1e6) * Number(price.usd_vnd);
-    await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, $2)", [reservationId, Math.round(actual * 100) / 100]));
-    settled = true;
-    const parsed = input.schema.safeParse(JSON.parse(redactSecretsInText(JSON.stringify(res.json))));
-    if (!parsed.success) throw new AppError("SCHEMA_INVALID", "Model trả về JSON không hợp schema: " + parsed.error.message.slice(0, 500));
-    return { mode: "real", output: parsed.data, provider, model, inputTokens: res.inputTokens, outputTokens: res.outputTokens, costVnd: actual, latencyMs: Date.now() - started, requestId: res.requestId, inputHash };
-  } catch (e) {
-    if (!settled) {
-      if (e instanceof ProviderRejected) {
-        await withOrg(ctx, (c) => c.query("select kmc.release_budget($1)", [reservationId]));
-      } else {
-        // Timeout / network loss after sending: real cost unknown => keep reservation as 'unknown' (blocks further spend until reconciled)
-        await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, null)", [reservationId]));
-      }
-    }
-    throw e;
-  }
+interface Route {
+  tier: Tier;
+  provider: string;
+  model: string;
 }
 
-/** The provider answered with an error before doing work (not billed). */
-export class ProviderRejected extends Error {
-  constructor(message: string, public status: number) {
-    super(message);
+async function resolveRoutes(c: PoolClient, i: GenerateInput<unknown>): Promise<Route[]> {
+  const cfg = i.config;
+  const start = TIERS.indexOf(cfg.start_tier ?? "cheap");
+  const max = Math.max(start, TIERS.indexOf(cfg.max_tier ?? cfg.start_tier ?? "cheap"));
+  const rows = (await c.query("select tier, provider, model from kmc.model_routes where enabled")).rows as Route[];
+  const out: Route[] = [];
+  for (let t = start; t <= max; t++) {
+    const tier = TIERS[t];
+    const ov = i.routeOverride?.[tier];
+    if (ov) { out.push({ tier, ...ov }); continue; }
+    // legacy per-agent override applies only to the starting tier
+    if (t === start && cfg.provider && cfg.model) { out.push({ tier, provider: cfg.provider, model: cfg.model }); continue; }
+    const r = rows.find((x) => x.tier === tier);
+    if (r) out.push({ tier, provider: r.provider, model: r.model });
+    else if (t === start) return []; // no starting route: never silently jump to a more expensive tier
   }
+  return out;
 }
 
-interface ProviderResult {
+interface Price {
+  input_usd_per_mtok: string;
+  output_usd_per_mtok: string;
+  cache_read_usd_per_mtok: string | null;
+  cache_write_usd_per_mtok: string | null;
+  batch_discount: string;
+  usd_vnd: string;
+}
+
+export function costVnd(p: Price, u: { input: number; output: number; cacheRead: number; cacheWrite: number }, batch = false): number {
+  const inP = Number(p.input_usd_per_mtok);
+  const crP = p.cache_read_usd_per_mtok === null ? inP : Number(p.cache_read_usd_per_mtok);
+  const cwP = p.cache_write_usd_per_mtok === null ? inP : Number(p.cache_write_usd_per_mtok);
+  const usd = (u.input * inP + u.output * Number(p.output_usd_per_mtok) + u.cacheRead * crP + u.cacheWrite * cwP) / 1e6;
+  return usd * Number(p.usd_vnd) * (batch ? Number(p.batch_discount) : 1);
+}
+
+export function requestHash(provider: string, model: string, maxTokens: number, system: string, staticContext: string, prompt: string, schema: object, promptVersion: string) {
+  return sha256(JSON.stringify([provider, model, maxTokens, promptVersion, system, staticContext, prompt, schema]));
+}
+
+/** Provider request body (also what goes into a Batch API line). Prompt caching markers only when cache prices are known. */
+export function buildRequestBody(provider: string, model: string, system: string, staticContext: string, prompt: string, maxTokens: number, toolName: string, schema: object, useCache: boolean) {
+  if (provider === "anthropic") {
+    const cc = useCache ? { cache_control: { type: "ephemeral" } } : {};
+    const content = staticContext
+      ? [{ type: "text", text: staticContext, ...cc }, { type: "text", text: prompt }]
+      : prompt;
+    return {
+      model, max_tokens: maxTokens,
+      system: [{ type: "text", text: system, ...cc }],
+      messages: [{ role: "user", content }],
+      tools: [{ name: toolName, description: "Trả kết quả có cấu trúc", input_schema: schema }],
+      tool_choice: { type: "tool", name: toolName },
+    };
+  }
+  return {
+    model, max_completion_tokens: maxTokens,
+    messages: [{ role: "system", content: system }, { role: "user", content: (staticContext ? staticContext + "\n\n" : "") + prompt }],
+    response_format: { type: "json_schema", json_schema: { name: toolName, schema, strict: false } },
+  };
+}
+
+export interface ParsedResponse {
   json: unknown;
   inputTokens: number;
   outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
   requestId: string | null;
+}
+
+/** Normalise usage: Anthropic input_tokens excludes cached tokens; OpenAI prompt_tokens includes them. */
+export function parseProviderResponse(provider: string, j: unknown, requestId: string | null): ParsedResponse {
+  if (provider === "anthropic") {
+    const r = j as { id: string; content: { type: string; input?: unknown }[]; usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } };
+    const block = r.content?.find((b) => b.type === "tool_use");
+    if (!block) throw new AppError("NO_TOOL_OUTPUT", "Model không trả kết quả có cấu trúc");
+    return { json: block.input, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens, cacheReadTokens: r.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: r.usage.cache_creation_input_tokens ?? 0, requestId: requestId ?? r.id };
+  }
+  const r = j as { id: string; choices: { message: { content: string } }[]; usage: { prompt_tokens: number; completion_tokens: number; prompt_tokens_details?: { cached_tokens?: number } } };
+  const cached = r.usage.prompt_tokens_details?.cached_tokens ?? 0;
+  let json: unknown;
+  try { json = JSON.parse(r.choices[0].message.content); } catch { throw new AppError("SCHEMA_INVALID", "Model trả về không phải JSON"); }
+  return { json, inputTokens: r.usage.prompt_tokens - cached, outputTokens: r.usage.completion_tokens, cacheReadTokens: cached, cacheWriteTokens: 0, requestId: requestId ?? r.id };
+}
+
+export function providerUrl(provider: string, path: string) {
+  const base = provider === "anthropic" ? (process.env.ANTHROPIC_API_BASE ?? "https://api.anthropic.com") : (process.env.OPENAI_API_BASE ?? "https://api.openai.com");
+  return base.replace(/\/+$/, "") + path;
+}
+export function providerHeaders(provider: string): Record<string, string> {
+  return provider === "anthropic"
+    ? { "x-api-key": process.env.ANTHROPIC_API_KEY ?? "", "anthropic-version": "2023-06-01" }
+    : { authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ""}` };
 }
 
 async function postJson(url: string, headers: Record<string, string>, body: unknown, timeoutMs: number) {
@@ -168,42 +281,153 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
       const ra = Number(res.headers.get("retry-after") ?? "0");
       throw Object.assign(new ProviderRejected(`HTTP ${res.status}`, res.status), { retryable: true, retryAfterSec: ra || undefined });
     }
-    if (!res.ok) throw new ProviderRejected(`HTTP ${res.status}: ${text.slice(0, 300)}`, res.status);
-    return { json: JSON.parse(text), headers: res.headers };
+    if (!res.ok) throw new ProviderRejected(`HTTP ${res.status}: ${redactSecretsInText(text.slice(0, 300))}`, res.status);
+    return { json: JSON.parse(text), requestId: res.headers.get("request-id") ?? res.headers.get("x-request-id") };
   } finally {
     clearTimeout(t);
   }
 }
 
-async function callAnthropic(model: string, system: string, user: string, maxTokens: number, toolName: string, schema: object, timeoutMs: number): Promise<ProviderResult> {
-  const { json, headers } = await postJson(
-    process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com/v1/messages",
-    { "x-api-key": process.env.ANTHROPIC_API_KEY!, "anthropic-version": "2023-06-01" },
-    {
-      model, max_tokens: maxTokens, system,
-      messages: [{ role: "user", content: user }],
-      tools: [{ name: toolName, description: "Trả kết quả có cấu trúc", input_schema: schema }],
-      tool_choice: { type: "tool", name: toolName },
-    },
-    timeoutMs,
+async function ledger(c: PoolClient, i: GenerateInput<unknown>, row: Partial<{ provider: string; model: string; tier: string; mode: string; escalated: boolean; request_hash: string; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost_vnd: number; saved_vnd: number; latency_ms: number; quality_ok: boolean | null; error_code: string }>) {
+  await c.query(
+    `insert into kmc.llm_calls (org_id, task_id, campaign_id, agent_id, purpose, provider, model, tier, mode, escalated, request_hash, input_tokens, output_tokens,
+       cache_read_tokens, cache_write_tokens, cost_vnd, saved_vnd, latency_ms, quality_ok, error_code)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+    [i.orgId, i.taskId, i.campaignId ?? null, i.config.agent_id, i.toolName, row.provider ?? null, row.model ?? null, row.tier ?? null, row.mode, row.escalated ?? false,
+      row.request_hash ?? "-", row.input_tokens ?? 0, row.output_tokens ?? 0, row.cache_read_tokens ?? 0, row.cache_write_tokens ?? 0,
+      Math.round((row.cost_vnd ?? 0) * 100) / 100, Math.round((row.saved_vnd ?? 0) * 100) / 100, row.latency_ms ?? null, row.quality_ok ?? null, row.error_code ?? null],
   );
-  const j = json as { id: string; content: { type: string; input?: unknown }[]; usage: { input_tokens: number; output_tokens: number } };
-  const block = j.content.find((b) => b.type === "tool_use");
-  if (!block) throw new AppError("NO_TOOL_OUTPUT", "Model không trả kết quả có cấu trúc");
-  return { json: block.input, inputTokens: j.usage.input_tokens, outputTokens: j.usage.output_tokens, requestId: headers.get("request-id") ?? j.id };
 }
 
-async function callOpenAI(model: string, system: string, user: string, maxTokens: number, toolName: string, schema: object, timeoutMs: number): Promise<ProviderResult> {
-  const { json, headers } = await postJson(
-    process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1/chat/completions",
-    { authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-    {
-      model, max_completion_tokens: maxTokens,
-      messages: [{ role: "system", content: system }, { role: "user", content: user }],
-      response_format: { type: "json_schema", json_schema: { name: toolName, schema, strict: false } },
-    },
-    timeoutMs,
-  );
-  const j = json as { id: string; choices: { message: { content: string } }[]; usage: { prompt_tokens: number; completion_tokens: number } };
-  return { json: JSON.parse(j.choices[0].message.content), inputTokens: j.usage.prompt_tokens, outputTokens: j.usage.completion_tokens, requestId: headers.get("x-request-id") ?? j.id };
+async function batchEnabled(c: PoolClient): Promise<boolean> {
+  const r = await c.query("select value from kmc.org_settings where key = 'ai_batch'");
+  return r.rows[0]?.value?.enabled === true;
+}
+
+export async function generateStructured<T>(input: GenerateInput<T>): Promise<GenerateResult<T>> {
+  const system = input.config.system_prompt + "\n" + INJECTION_GUARD;
+  const staticCtx = input.staticContext ?? "";
+  const maxIn = input.config.max_input_tokens ?? 6000;
+  const { prompt } = fitContext(input, system, maxIn);
+  const inputHash = sha256(system + "\n" + staticCtx + "\n" + prompt);
+  const mode = aiMode();
+
+  if (mode === "mock") {
+    if (!input.mock) return { mode: "unavailable", reason: "Mock mode: handler has no mock", inputHash };
+    const out = input.schema.parse(input.mock());
+    return { mode: "mock", output: out, provider: "mock", model: "mock", tier: null, inputTokens: null, outputTokens: null, cacheReadTokens: 0, costVnd: 0, latencyMs: 0, requestId: null, inputHash, escalated: false, qualityProblems: input.quality ? input.quality(out) : [], calls: [] };
+  }
+  if (mode === "off") return { mode: "unavailable", reason: "AI_MODE=off", inputHash };
+
+  const ctx = { orgId: input.orgId, actor: `agent:${input.config.agent_id}`, role: "kmc_worker" as const };
+  const routes = await withOrg(ctx, (c) => resolveRoutes(c, input as GenerateInput<unknown>));
+  if (!routes.length) return { mode: "unavailable", reason: `Chưa cấu hình model cho tier "${input.config.start_tier ?? "cheap"}" của ${input.config.agent_id}`, inputHash };
+  const usable = routes.filter((r) => process.env[keyEnvFor(r.provider) ?? "_none"]);
+  if (!usable.length || usable[0].tier !== routes[0].tier) return { mode: "unavailable", reason: `Thiếu ${keyEnvFor(routes[0].provider)} trên máy chủ`, inputHash };
+
+  const schemaJson = z.toJSONSchema(input.schema) as object;
+  const maxEsc = Math.min(input.config.max_escalations ?? 1, usable.length - 1);
+  const calls: CallInfo[] = [];
+  let spent = 0;
+  let last: { out: T; problems: string[]; route: Route; call: CallInfo } | null = null;
+
+  for (let step = 0; step <= maxEsc; step++) {
+    const route = usable[step];
+    const escalated = step > 0;
+    const price: Price | undefined = await withOrg(ctx, async (c) => (await c.query("select * from kmc.model_prices where provider = $1 and model = $2", [route.provider, route.model])).rows[0]);
+    if (!price) throw new AppError("PRICE_UNKNOWN", `Chưa có giá đã xác minh cho ${route.provider}/${route.model} — chặn gọi (fail closed)`);
+    const useCache = price.cache_read_usd_per_mtok !== null && price.cache_write_usd_per_mtok !== null;
+    const rh = requestHash(route.provider, route.model, input.config.max_tokens, system, staticCtx, prompt, schemaJson, input.config.prompt_version);
+
+    // 1) result cache
+    const hit = input.noCache ? undefined : await withOrg(ctx, async (c) => {
+      const r = (await c.query("update kmc.llm_cache set hits = hits + 1 where request_hash = $1 and expires_at > now() returning output, cost_vnd", [rh])).rows[0];
+      if (r) await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "cache_hit", escalated, request_hash: rh, saved_vnd: Number(r.cost_vnd) });
+      return r;
+    });
+    let out: T;
+    let call: CallInfo;
+    if (hit) {
+      const parsed = input.schema.safeParse(hit.output);
+      if (!parsed.success) throw new AppError("SCHEMA_INVALID", "Kết quả cache không hợp schema");
+      out = parsed.data;
+      call = { tier: route.tier, provider: route.provider, model: route.model, mode: "cache_hit", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costVnd: 0, latencyMs: 0, requestId: null };
+    } else {
+      // 2) batch for non-urgent work (first tier only; escalation is synchronous)
+      const body = buildRequestBody(route.provider, route.model, system, staticCtx, prompt, input.config.max_tokens, input.toolName, schemaJson, useCache);
+      const estCost = Math.ceil(costVnd(price, { input: estimateTokens(system + staticCtx + prompt), output: input.config.max_tokens, cacheRead: 0, cacheWrite: 0 })) + 1;
+      if (input.maxCostVnd - spent <= 0) throw new AppError("TASK_NO_COST_ALLOWANCE", "Task không còn hạn mức chi phí AI");
+      if (estCost > input.maxCostVnd - spent) throw new AppError("TASK_COST_CAP", `Ước tính ${estCost} đ vượt hạn mức còn lại của task ${input.maxCostVnd - spent} đ`);
+      if (!escalated && !input.noCache && input.batch && input.config.batch_allowed && input.taskId) {
+        const queued = await withOrg(ctx, async (c) => {
+          if (!(await batchEnabled(c))) return false;
+          const recentFail = (await c.query("select 1 from kmc.llm_batch_items where request_hash = $1 and status = 'failed' and created_at > now() - interval '1 day'", [rh])).rowCount;
+          if (recentFail) return false; // batch failed recently → fall back to a synchronous call
+          await c.query(
+            `insert into kmc.llm_batch_items (org_id, request_hash, task_id, campaign_id, agent_id, purpose, provider, model, tier, params, est_cost_vnd, cache_ttl_hours)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict do nothing`,
+            [input.orgId, rh, input.taskId, input.campaignId ?? null, input.config.agent_id, input.toolName, route.provider, route.model, route.tier, JSON.stringify(body), estCost, input.config.cache_ttl_hours ?? 336],
+          );
+          return true;
+        });
+        if (queued) throw new DeferredToBatch(rh);
+      }
+      // 3) synchronous paid call with atomic budget reservation
+      const reservationId: string = await withOrg(ctx, async (c) =>
+        (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [
+          ["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], input.campaignId ? [`ai:campaign:${input.campaignId}:month`] : [], estCost,
+        ])).rows[0].id,
+      ).catch(async (e) => {
+        await withOrg(ctx, (c) => ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "blocked", escalated, request_hash: rh, error_code: String((e as Error).message).split(":")[0] }));
+        throw e;
+      });
+      const started = Date.now();
+      let settled = false;
+      try {
+        const res = await postJson(providerUrl(route.provider, route.provider === "anthropic" ? "/v1/messages" : "/v1/chat/completions"), providerHeaders(route.provider), body, input.timeoutMs ?? 90_000);
+        const p = parseProviderResponse(route.provider, res.json, res.requestId);
+        const cost = costVnd(price, { input: p.inputTokens, output: p.outputTokens, cacheRead: p.cacheReadTokens, cacheWrite: p.cacheWriteTokens });
+        const fullPrice = costVnd({ ...price, cache_read_usd_per_mtok: null, cache_write_usd_per_mtok: null }, { input: p.inputTokens + p.cacheReadTokens, output: p.outputTokens, cacheRead: 0, cacheWrite: p.cacheWriteTokens });
+        await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, $2)", [reservationId, Math.round(cost * 100) / 100]));
+        settled = true;
+        spent += cost;
+        call = { tier: route.tier, provider: route.provider, model: route.model, mode: "real", inputTokens: p.inputTokens, outputTokens: p.outputTokens, cacheReadTokens: p.cacheReadTokens, cacheWriteTokens: p.cacheWriteTokens, costVnd: cost, latencyMs: Date.now() - started, requestId: p.requestId };
+        const parsed = input.schema.safeParse(JSON.parse(redactSecretsInText(JSON.stringify(p.json))));
+        await withOrg(ctx, async (c) => {
+          await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "real", escalated, request_hash: rh, input_tokens: p.inputTokens, output_tokens: p.outputTokens, cache_read_tokens: p.cacheReadTokens, cache_write_tokens: p.cacheWriteTokens, cost_vnd: cost, saved_vnd: Math.max(0, fullPrice - cost), latency_ms: call.latencyMs, quality_ok: parsed.success ? null : false, error_code: parsed.success ? undefined : "SCHEMA_INVALID" });
+          await checkBudgetAlerts(c, input.orgId);
+          if (parsed.success && !input.noCache && (input.config.cache_ttl_hours ?? 336) > 0) {
+            await c.query(
+              `insert into kmc.llm_cache (org_id, request_hash, provider, model, output, input_tokens, output_tokens, cost_vnd, expires_at)
+               values ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(hours => $9)) on conflict (org_id, request_hash) do update set output = excluded.output, expires_at = excluded.expires_at`,
+              [input.orgId, rh, route.provider, route.model, JSON.stringify(parsed.data), p.inputTokens, p.outputTokens, cost, input.config.cache_ttl_hours ?? 336],
+            );
+          }
+        });
+        if (!parsed.success) {
+          calls.push(call);
+          if (step < maxEsc) continue; // invalid structure from the cheap model → escalate
+          throw new AppError("SCHEMA_INVALID", "Model trả về JSON không hợp schema: " + parsed.error.message.slice(0, 300));
+        }
+        out = parsed.data;
+      } catch (e) {
+        if (!settled) {
+          if (e instanceof ProviderRejected) await withOrg(ctx, (c) => c.query("select kmc.release_budget($1)", [reservationId]));
+          else await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, null)", [reservationId])); // cost unknown → blocks spend until reconciled
+        }
+        throw e;
+      }
+    }
+    calls.push(call);
+    const problems = input.quality ? input.quality(out) : [];
+    last = { out, problems, route, call };
+    if (!problems.length || step >= maxEsc) break;
+  }
+  if (!last) throw new AppError("SCHEMA_INVALID", "Không nhận được kết quả hợp lệ");
+  const tot = calls.reduce((a, x) => ({ i: a.i + x.inputTokens, o: a.o + x.outputTokens, cr: a.cr + x.cacheReadTokens, c: a.c + x.costVnd, l: a.l + x.latencyMs }), { i: 0, o: 0, cr: 0, c: 0, l: 0 });
+  return {
+    mode: last.call.mode, output: last.out, provider: last.route.provider, model: last.route.model, tier: last.route.tier,
+    inputTokens: tot.i, outputTokens: tot.o, cacheReadTokens: tot.cr, costVnd: tot.c, latencyMs: tot.l, requestId: last.call.requestId,
+    inputHash, escalated: last.route.tier !== usable[0].tier, qualityProblems: last.problems, calls,
+  };
 }

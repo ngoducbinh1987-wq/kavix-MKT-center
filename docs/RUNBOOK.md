@@ -23,10 +23,12 @@ Web và worker dùng chung `DATABASE_URL`. Không đặt worker trong Vercel fun
 6. Đăng nhập → Cài đặt → tạo tài khoản Sales/Marketing/Kỹ thuật; nhập tỉnh mục tiêu, SLA; CEO duyệt hạn mức ngân sách AI.
 
 ## 3. Bật AI thật (khi anh duyệt)
-1. Đặt `ANTHROPIC_API_KEY` (hoặc `OPENAI_API_KEY`) trên máy chủ web + worker.
-2. Cài đặt → Agent, model & lịch → nhập giá model (link trang giá chính thức + ngày kiểm tra, tỷ giá).
-3. Chọn provider + model ID đã kiểm tra cho từng Agent (gợi ý: model rẻ cho A02/A03/A07, model mạnh cho A01/A04/A10).
-4. Cài đặt → Ngân sách: CEO duyệt `ai:day`, `ai:month` và `ai:agent:Axx:day`.
+1. Đặt `ANTHROPIC_API_KEY` (hoặc `OPENAI_API_KEY`) trên máy chủ (Vercel → Environment Variables).
+2. Cài đặt → Agent, model & lịch → nhập giá model: input/output, giá đọc/ghi cache (nếu nhà cung cấp công bố), hệ số Batch (vd 0,5), tỷ giá, link trang giá + ngày kiểm tra. Giá USD nhập dạng 3.75 hoặc 3,75.
+3. Đặt tuyến: tầng rẻ (mặc định cho mọi Agent) và tầng mạnh (chỉ A04, A10 được nâng khi luật QA báo lỗi).
+4. Chạy `npm run bench` (tốn tiền, tính vào hạn mức) → xem Token & chi phí → Benchmark; giữ cấu hình có chi phí/ca đạt thấp nhất mà vẫn đạt chất lượng.
+5. Ngân sách: CEO đã duyệt ai:month 2.000.000 đ, ai:day 70.000 đ (06/12/2026). Hạn mức tự chuyển sang ngày/tháng mới. Cảnh báo 80%, chặn 100%.
+6. Theo dõi: /analytics/cost (chi phí theo model/Agent/chiến dịch/việc, tỷ lệ dùng lại kết quả, chi phí/lead đủ điều kiện).
 Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, không gọi model.
 
 ## 4. Nối form kavix.vn (sau khi anh duyệt)

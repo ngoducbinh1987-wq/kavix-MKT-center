@@ -1,6 +1,6 @@
 # Báo cáo kiểm thử — 06/12/2026
 
-Môi trường: PostgreSQL 16 cục bộ (role chủ không phải superuser, giống Supabase) + Supabase staging `kavix-marketing-staging`. Lệnh: `npm test` (45/45 pass), `npm run test:ui` (U21), `scripts/backup.sh` + `scripts/restore.sh` (U20). Chi tiết: `docs/evidence/`.
+Môi trường: PostgreSQL 16 cục bộ (role chủ không phải superuser, giống Supabase) + Supabase staging `kavix-marketing-staging`. Lệnh: `npm test` (56/56 pass), `npm run test:ui` (U21), `scripts/backup.sh` + `scripts/restore.sh` (U20). Chi tiết: `docs/evidence/`.
 
 "Giả lập" = máy chủ HTTP giả lập API Anthropic/WordPress chạy trong test (kiểm tra đúng định dạng request/response, timeout, lỗi), **không phải** API thật.
 
@@ -28,6 +28,21 @@ Môi trường: PostgreSQL 16 cục bộ (role chủ không phải superuser, gi
 | U20 Khôi phục từ backup | **PASS** (bản sao cục bộ) | `docs/evidence/u20-restore.txt` | Số dòng khớp, hash khớp, RLS FORCE 39 bảng, audit vẫn append-only. RPO thật phụ thuộc backup Supabase (chưa cấu hình PITR) |
 | U21 CEO dùng màn hình 360px | **PASS** | `docs/evidence/ui/*` | 18 màn hình không tràn ngang, 0 lỗi console; giao việc + duyệt bài trên điện thoại |
 | U22 100 hồ sơ B2B mẫu | **CƠ CHẾ PASS / MẪU THẬT BLOCKED** | `uat_workflows` U22 | Dữ liệu kiểm thử: 100% có nguồn, trùng 0%. Cần lô thật từ Sales (B10) |
+
+## Tối ưu token & chi phí (đợt 2) — `tests/uat_cost.test.ts`, `tests/benchmark.test.ts`
+| Ca | Kết quả | Ghi chú |
+|---|---|---|
+| Mặc định model rẻ; chỉ nâng 1 lần khi kiểm tra chất lượng báo lỗi | **PASS** (API giả lập) | Ledger ghi tầng + cờ nâng |
+| Agent chỉ được tầng rẻ không bao giờ nâng; không có tuyến rẻ → không gọi | **PASS** | |
+| Prompt caching chỉ bật khi có giá cache đã xác minh; token cache tính theo giá cache | **PASS** | |
+| Cắt ngữ cảnh theo max_input_tokens; vượt quá → từ chối trước khi gọi | **PASS** | |
+| Cảnh báo 80% (1 lần), chặn 100%, trần theo chiến dịch, hạn mức chuyển sang kỳ mới | **PASS** | |
+| Giới hạn số lượt gọi/việc → việc bị chặn, không lặp | **PASS** | |
+| Batch API Anthropic: hoãn → gửi batch → kết quả vào cache giá giảm → việc hoàn thành, không tốn lượt thử lại | **PASS** (API giả lập) | |
+| Batch API OpenAI: upload file → batch → file kết quả → cache | **PASS** (API giả lập) | |
+| Claim được duyệt → tự mở lại bài viết bị chặn vì thiếu claim | **PASS** | |
+| Benchmark 3 cấu hình trên cùng 6 ca, chấm bằng luật | **PASS — MÔ PHỎNG** | Chỉ chứng minh bộ đo. Benchmark thật: `npm run bench` khi có API key |
+| Màn hình Token & chi phí, Cài đặt Agent ở 360px | **PASS** | `docs/evidence/ui/20-cost.png`, `10-agents.png`: không tràn ngang |
 
 ## Kiểm tra khác
 - Lint, typecheck, build production: đạt.

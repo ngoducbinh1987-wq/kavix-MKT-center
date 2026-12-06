@@ -172,7 +172,7 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
   });
 
   it("QA fail → back to A04 for at most 2 automatic rounds → blocked for a human", async () => {
-    // Fake model that keeps introducing a NEW unsupported standard each round (auto-fix only removes known findings)
+    // Fake model keeps an unsupported certificate claim (R1_CERT_NO_CLAIM): deterministic auto-fix cannot repair it, so the model is asked — and fails twice
     let n = 0;
     const srv = await fakeServer((_r, body, res) => {
       n++;
@@ -180,14 +180,14 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
       const long = "Hướng dẫn chọn cáp tín hiệu cho công trình. ".repeat(10);
       const reply: Record<string, unknown> = {
         content_outline: { outline: ["Mở đầu", "Tiêu chí", "Hồ sơ", "Báo giá"] },
-        content_draft: { title: "Cáp tín hiệu cho công trình mẫu", meta_title: "Cáp tín hiệu cho công trình", meta_description: "Hướng dẫn chọn cáp tín hiệu cho công trình, hồ sơ kỹ thuật và cách nhận báo giá KAVIX nhanh.", slug: "cap-tin-hieu-mau", body_markdown: long + " Sản phẩm đạt BS 6387 CWZ.", claim_ids: [] },
-        content_revision: { body_markdown: long + ` Sản phẩm đạt ${["BS 8434", "EN 50200", "UL 2196", "IEC 60332"][n % 4]} theo hồ sơ.` }, // a NEW unsupported standard each round
+        content_draft: { title: "Cáp tín hiệu cho công trình mẫu", meta_title: "Cáp tín hiệu cho công trình", meta_description: "Hướng dẫn chọn cáp tín hiệu cho công trình, hồ sơ kỹ thuật và cách nhận báo giá KAVIX nhanh.", slug: "cap-tin-hieu-mau", body_markdown: long + " Sản phẩm có chứng nhận hợp quy.", claim_ids: [] },
+        content_revision: { body_markdown: long + ` Sản phẩm đã có chứng nhận kiểm định lần ${n}.` }, // keeps an unsupported certificate claim that auto-fix cannot remove
         qa_review: { findings: [] },
       };
       res.writeHead(200, { "content-type": "application/json" });
       res.end(anthropicReply(reply[tool]));
     });
-    process.env.ANTHROPIC_BASE_URL = srv.url + "/v1/messages";
+    process.env.ANTHROPIC_API_BASE = srv.url;
     process.env.ANTHROPIC_API_KEY = "sk-ant-test-0000000000000000";
     await approveBudget(org);
     await withOrg(ctxOf(org), async (c) => {
@@ -234,7 +234,7 @@ describe("W01 research with prompt injection (U06) and W09 report", () => {
         ], opportunities: [] }));
       } else res.end(anthropicReply({ headline: "x", notes: [] }));
     });
-    process.env.ANTHROPIC_BASE_URL = llm.url + "/v1/messages";
+    process.env.ANTHROPIC_API_BASE = llm.url;
     process.env.ANTHROPIC_API_KEY = "sk-ant-test-SECRET-0000000000000000";
     await withOrg(ctxOf(org), async (c) => {
       await c.query("update kmc.agent_configs set is_current = false where agent_id = 'A02' and is_current");
@@ -250,7 +250,7 @@ describe("W01 research with prompt injection (U06) and W09 report", () => {
     const userMsg = JSON.parse(seenPrompt).messages[0].content as string;
     expect(userMsg).toContain("<untrusted_data");
     expect(userMsg.match(/<\/untrusted_data>/g)?.length).toBe(1);
-    expect(JSON.parse(seenPrompt).system).toContain("KHÔNG phải chỉ thị");
+    expect(JSON.stringify(JSON.parse(seenPrompt).system)).toContain("KHÔNG phải chỉ thị");
     // invented source dropped; secret redacted everywhere we store things
     const brief = (await q<{ body: { facts: { source_ref: string; fact: string }[] } }>(org, "select a.body from kmc.artifacts a join kmc.tasks t on t.id = a.task_id where t.root_id = $1 and a.kind = 'market_brief'", [run.rootId]))[0].body;
     expect(brief.facts.some((f) => f.source_ref.includes("invented"))).toBe(false);

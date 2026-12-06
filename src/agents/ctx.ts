@@ -26,6 +26,9 @@ export interface TaskRow {
 }
 
 export interface Usage {
+  calls: number;
+  cacheHits: number;
+  escalations: number;
   real: number;
   mock: number;
   provider: string | null;
@@ -80,3 +83,13 @@ export async function notifyRoles(c: PoolClient, orgId: string, roles: string[],
     [orgId, roles, kind, title, body, link, dedupe],
   );
 }
+
+/** Optional AI features (cost control). Defaults: only the steps where AI adds real value are on. */
+export interface AiFeatures { brief_outline: boolean; ceo_narrative: boolean; qa_ai_review: boolean }
+export async function aiFeatures(c: PoolClient): Promise<AiFeatures> {
+  const v = (await c.query("select value from kmc.org_settings where key = 'ai_features'")).rows[0]?.value ?? {};
+  return { brief_outline: v.brief_outline === true, ceo_narrative: v.ceo_narrative === true, qa_ai_review: v.qa_ai_review !== false };
+}
+
+/** A task is "non-urgent" (eligible for the cheaper Batch API) when its deadline is more than 12 hours away. */
+export const nonUrgent = (h: HandlerCtx) => new Date(h.task.due_at).getTime() - Date.now() > 12 * 3600_000;

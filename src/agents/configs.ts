@@ -80,3 +80,19 @@ export const AGENT_SEEDS: AgentSeed[] = [
     system_prompt: `${BASE}\nVai trò: QA (A10). Rà soát theo checklist: claim có approved claim_id đúng SKU, không tiêu chuẩn/chứng nhận chưa duyệt, không từ tuyệt đối, không URL bịa, có CTA, không trùng lặp. Chỉ thêm phát hiện; không được chuyển kết quả FAIL của rule thành PASS.`,
   },
 ];
+
+/** Cost limits per agent (mirrors migration 0005). Everyone starts on the cheap tier; only A04 (writing) and A10 (QA)
+ *  may escalate once to the strong tier when a hard quality rule fails. */
+export function limitsFor(agentId: string) {
+  const outTok: Record<string, number> = { A04: 2500, A01: 1200, A10: 800, A02: 1500 };
+  return {
+    max_tokens: outTok[agentId] ?? 1200,
+    start_tier: "cheap" as const,
+    max_tier: (["A04", "A10"].includes(agentId) ? "strong" : "cheap") as "cheap" | "strong",
+    max_input_tokens: agentId === "A02" ? 8000 : agentId === "A04" ? 6000 : 4000,
+    max_llm_calls: agentId === "A04" ? 3 : 2,
+    max_escalations: ["A04", "A10"].includes(agentId) ? 1 : 0,
+    cache_ttl_hours: agentId === "A02" ? 168 : 336,
+    batch_allowed: ["A02", "A03", "A04"].includes(agentId),
+  };
+}

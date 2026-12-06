@@ -10,7 +10,7 @@ import { mergeCompanies, parseCsv } from "@/core/dealer/import";
 import { changeLeadStage, pickSalesOwner } from "@/core/leads";
 import { normalizeProvince } from "@/core/dealer/provinces";
 import { normalizePhone } from "@/core/dealer/normalize";
-import { runAction, str, num, safeBack } from "./run";
+import { runAction, str, num, dec, safeBack } from "./run";
 
 // ------------------------------------------------------------------ content
 export async function saveVersionAction(f: FormData) {
@@ -336,8 +336,8 @@ export async function importMetricsAction(f: FormData) {
 export async function setBudgetAction(f: FormData) {
   const u = await requireAction("budget.set");
   return runAction("/settings#budget", async () => {
-    const scope = str(f, "scope", 40);
-    if (!/^(ai:(day|month)|ai:agent:A(0[1-9]|10):day|ads:(day|month))$/.test(scope)) throw new AppError("BAD", "Phạm vi ngân sách không hợp lệ");
+    const scope = str(f, "scope", 80);
+    if (!/^(ai:(day|month)|ai:agent:A(0[1-9]|10):day|ai:campaign:[0-9a-f-]{36}:month|ads:(day|month))$/.test(scope)) throw new AppError("BAD", "Phạm vi ngân sách không hợp lệ");
     const limit = num(f, "limit");
     if (limit === null || limit < 0) throw new AppError("BAD", "Hạn mức không hợp lệ");
     await db(u, async (c) => {
@@ -365,6 +365,20 @@ export async function reconcileCostAction(f: FormData) {
   }, u);
 }
 
+function price(f: FormData, k: string, required: boolean): number | null {
+  const v = dec(f, k);
+  if (v === null) { if (required) throw new AppError("BAD", "Thiếu giá model"); return null; }
+  if (!(v >= 0 && v < 1000)) throw new AppError("BAD", `Giá không hợp lệ: ${String(f.get(k))} (USD / 1 triệu token)`);
+  return v;
+}
+
+function batchDiscount(f: FormData): number | null {
+  const v = dec(f, "batch_discount");
+  if (v === null) return null;
+  if (!(v > 0 && v <= 1)) throw new AppError("BAD", "Hệ số Batch phải trong (0; 1], ví dụ 0,5 nếu nhà cung cấp giảm 50%");
+  return v;
+}
+
 export async function setModelPriceAction(f: FormData) {
   const u = await requireAction("agent.config");
   return runAction("/settings/agents", async () => {
@@ -372,11 +386,15 @@ export async function setModelPriceAction(f: FormData) {
     const model = str(f, "model", 100);
     const src = str(f, "source_ref", 300);
     if (!["anthropic", "openai"].includes(provider) || !model || !src) throw new AppError("BAD", "Cần provider, model và link bảng giá chính thức");
+    const rate = num(f, "usd_vnd");
+    if (rate === null || !(rate > 1000 && rate < 100000)) throw new AppError("BAD", "Tỷ giá USD→VND không hợp lệ (vd 26.000)");
     await db(u, async (c) => {
       await c.query(
-        `insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, source_ref, verified_by) values ($1,$2,$3,$4,$5,$6,$7,$8)
-         on conflict (org_id, provider, model) do update set input_usd_per_mtok = excluded.input_usd_per_mtok, output_usd_per_mtok = excluded.output_usd_per_mtok, usd_vnd = excluded.usd_vnd, source_ref = excluded.source_ref, verified_by = excluded.verified_by, updated_at = now()`,
-        [u.orgId, provider, model, num(f, "input"), num(f, "output"), num(f, "usd_vnd"), src, `user:${u.userId}`],
+        `insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, source_ref, verified_by, cache_read_usd_per_mtok, cache_write_usd_per_mtok, batch_discount)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,coalesce($11,1))
+         on conflict (org_id, provider, model) do update set input_usd_per_mtok = excluded.input_usd_per_mtok, output_usd_per_mtok = excluded.output_usd_per_mtok, usd_vnd = excluded.usd_vnd, source_ref = excluded.source_ref, verified_by = excluded.verified_by,
+           cache_read_usd_per_mtok = excluded.cache_read_usd_per_mtok, cache_write_usd_per_mtok = excluded.cache_write_usd_per_mtok, batch_discount = excluded.batch_discount, updated_at = now()`,
+        [u.orgId, provider, model, price(f, "input", true), price(f, "output", true), num(f, "usd_vnd"), src, `user:${u.userId}`, price(f, "cache_read", false), price(f, "cache_write", false), batchDiscount(f)],
       );
       await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'model_price.set','model',$3,$4)", [u.orgId, `user:${u.userId}`, `${provider}/${model}`, JSON.stringify({ src })]);
     });
@@ -384,7 +402,49 @@ export async function setModelPriceAction(f: FormData) {
   }, u);
 }
 
-/** New immutable version of an agent config (model/provider/enable). */
+/** Model route per tier (cheap default, strong = escalation). Model must have a verified price first. */
+export async function modelRouteAction(f: FormData) {
+  const u = await requireAction("agent.config");
+  return runAction("/settings/agents#routes", async () => {
+    const tier = str(f, "tier", 10);
+    const provider = str(f, "provider", 20);
+    const model = str(f, "model", 100);
+    if (!["cheap", "strong"].includes(tier)) throw new AppError("BAD", "Tầng không hợp lệ");
+    await db(u, async (c) => {
+      if (!provider || !model) {
+        await c.query("update kmc.model_routes set enabled = false, updated_by = $2, updated_at = now() where tier = $1", [tier, `user:${u.userId}`]);
+      } else {
+        if (!["anthropic", "openai"].includes(provider)) throw new AppError("BAD", "Provider không hợp lệ");
+        const price = (await c.query("select 1 from kmc.model_prices where provider = $1 and model = $2", [provider, model])).rowCount;
+        if (!price) throw new AppError("NO_PRICE", "Nhập giá model (có link nguồn) trước khi đặt tuyến");
+        await c.query(`insert into kmc.model_routes (org_id, tier, provider, model, enabled, note, updated_by) values ($1,$2,$3,$4,true,$5,$6)
+          on conflict (org_id, tier) do update set provider = excluded.provider, model = excluded.model, enabled = true, note = excluded.note, updated_by = excluded.updated_by, updated_at = now()`,
+          [u.orgId, tier, provider, model, str(f, "note", 300) || null, `user:${u.userId}`]);
+      }
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'model_route.set','model_route',$3,$4)", [u.orgId, `user:${u.userId}`, tier, JSON.stringify({ provider, model })]);
+    });
+    return provider ? `Tầng ${tier}: ${provider}/${model}` : `Đã tắt tầng ${tier}`;
+  }, u);
+}
+
+/** Switch optional AI steps (rules are always the default) and Batch API on/off. */
+export async function aiFeaturesAction(f: FormData) {
+  const u = await requireAction("agent.config");
+  return runAction("/settings/agents#features", async () => {
+    const features = { brief_outline: str(f, "brief_outline", 5) === "on", ceo_narrative: str(f, "ceo_narrative", 5) === "on", qa_ai_review: str(f, "qa_ai_review", 5) === "on" };
+    const batch = { enabled: str(f, "batch", 5) === "on" };
+    await db(u, async (c) => {
+      for (const [key, value] of [["ai_features", features], ["ai_batch", batch]] as const) {
+        await c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,$2,$3,'approved',$4)
+          on conflict (org_id, key) do update set value = excluded.value, status = 'approved', updated_by = excluded.updated_by, updated_at = now()`, [u.orgId, key, JSON.stringify(value), `user:${u.userId}`]);
+      }
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'setting.update','org_setting','ai_features',$3)", [u.orgId, `user:${u.userId}`, JSON.stringify({ features, batch })]);
+    });
+    return "Đã lưu công tắc AI";
+  }, u);
+}
+
+/** New immutable version of an agent config (model/provider/enable/limits). */
 export async function agentConfigAction(f: FormData) {
   const u = await requireAction("agent.config");
   return runAction("/settings/agents", async () => {
@@ -396,14 +456,20 @@ export async function agentConfigAction(f: FormData) {
       const model = str(f, "model", 100) || null;
       const enabled = str(f, "enabled", 5) === "on";
       if (cur.priority !== "P0" && enabled && u.role !== "ceo") throw new AppError("FORBIDDEN", "Bật Agent P1/P2 cần CEO", 403);
-      if (provider === cur.provider && model === cur.model && cur.enabled !== enabled) {
+      if (!f.has("limits") && provider === cur.provider && model === cur.model && cur.enabled !== enabled) {
         await c.query("update kmc.agent_configs set enabled = $2 where id = $1", [cur.id, enabled]);
       } else {
         await c.query("update kmc.agent_configs set is_current = false where id = $1", [cur.id]);
+        const lim = (k: string, cap: number) => { const v = num(f, k); return v === null ? cur[k] : Math.max(0, Math.min(cap, Math.round(v))); };
+        const maxTier = ["cheap", "strong"].includes(str(f, "max_tier", 10)) ? str(f, "max_tier", 10) : cur.max_tier;
         await c.query(
-          `insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-          [u.orgId, agent, cur.version + 1, cur.name, cur.priority, cur.mission, cur.system_prompt, cur.prompt_version, cur.model_tier, provider, model, cur.tools, cur.max_tokens, cur.daily_cap_vnd, enabled, `user:${u.userId}`],
+          `insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by,
+             start_tier, max_tier, max_input_tokens, max_llm_calls, max_escalations, cache_ttl_hours, batch_allowed)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+          [u.orgId, agent, cur.version + 1, cur.name, cur.priority, cur.mission, cur.system_prompt, cur.prompt_version, cur.model_tier, provider, model, cur.tools,
+            lim("max_tokens", 8000), lim("daily_cap_vnd", 10_000_000), enabled, `user:${u.userId}`,
+            cur.start_tier, maxTier, lim("max_input_tokens", 50000), lim("max_llm_calls", 20), maxTier === "cheap" ? 0 : lim("max_escalations", 3), lim("cache_ttl_hours", 24 * 90),
+            f.has("limits") ? str(f, "batch_allowed", 5) === "on" : cur.batch_allowed],
         );
       }
       await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'agent.config','agent',$3,$4)", [u.orgId, `user:${u.userId}`, agent, JSON.stringify({ provider, model, enabled })]);

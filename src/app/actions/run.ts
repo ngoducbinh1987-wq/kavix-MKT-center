@@ -30,11 +30,7 @@ export async function runAction(back: string, fn: () => Promise<string | { msg: 
   redirect(`${back}${sep}${ok ? "ok" : "err"}=${encodeURIComponent(msg)}`);
 }
 
-export const str = (f: FormData, k: string, max = 5000) => String(f.get(k) ?? "").trim().slice(0, max);
-export const num = (f: FormData, k: string) => {
-  const v = String(f.get(k) ?? "").replace(/[.\s]/g, "").replace(",", ".");
-  return v === "" ? null : Number(v);
-};
+export { str, num, dec } from "@/lib/form";
 export const safeBack = (f: FormData, fallback: string) => {
   const b = String(f.get("back") ?? "");
   return b.startsWith("/") && !b.startsWith("//") ? b : fallback;

@@ -41,3 +41,8 @@ Bộ luật `qa-rules-v1` (tiêu chuẩn/chứng nhận phải có claim đã du
 
 ## ADR-13 Không dùng số giả
 KPI không đo được trả `null` và hiển thị N/A kèm lý do; báo cáo ghi thời điểm dữ liệu và nguồn chưa đồng bộ.
+
+## ADR-14 Tối ưu token: luật trước, model rẻ trước, nâng khi chất lượng không đạt
+Bối cảnh: CEO yêu cầu tối thiểu chi phí/việc đạt và chi phí/lead đủ điều kiện, giữ đúng kỹ thuật.
+Quyết định: (1) logic thường chạy bằng code/SQL/luật; (2) gateway định tuyến theo tầng `cheap` → `strong`, chỉ nâng khi hàm kiểm tra chất lượng (luật QA) báo lỗi và Agent được phép; (3) cache kết quả theo hash yêu cầu, prompt caching chỉ khi đã có giá cache; (4) việc không gấp gửi Batch API, kết quả vào cache rồi đánh thức việc; (5) mỗi lượt gọi ghi `kmc.llm_calls` (append-only) — nguồn số liệu cho Token Budget Manager; (6) giới hạn token vào/ra, số lượt gọi/việc, số lần nâng theo phiên bản cấu hình Agent; (7) chọn model bằng benchmark ≥2 cấu hình trên cùng bộ ca, chấm bằng luật (không dùng LLM chấm).
+Hệ quả: khi chưa có API key/giá, mọi bước vẫn chạy bằng luật; chưa có số benchmark thật nên chưa chốt model.

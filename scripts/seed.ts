@@ -3,7 +3,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "pg";
-import { AGENT_SEEDS } from "../src/agents/configs";
+import { AGENT_SEEDS, limitsFor } from "../src/agents/configs";
 
 export async function seed(url: string, opts: { quiet?: boolean } = {}) {
   const c = new Client({ connectionString: url });
@@ -16,11 +16,15 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
       `insert into kmc.organizations (slug, name) values ('kavix', 'KAVIX') on conflict (slug) do update set name = excluded.name returning id`,
     )).rows[0].id as string;
 
-    for (const a of AGENT_SEEDS) {
+    const hasAgents = (await c.query("select 1 from kmc.agent_configs where org_id = $1 limit 1", [org])).rowCount;
+    for (const a of hasAgents ? [] : AGENT_SEEDS) {
+      const l = limitsFor(a.agent_id);
       await c.query(
-        `insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by)
-         values ($1,$2,1,$3,$4,$5,$6,'v1-2026-12-06',$7,null,null,$8,$9,$10,$11,'system:seed') on conflict (org_id, agent_id, version) do nothing`,
-        [org, a.agent_id, a.name, a.priority, a.mission, a.system_prompt, a.model_tier, a.tools, a.max_tokens, a.daily_cap_vnd, a.enabled],
+        `insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by,
+           start_tier, max_tier, max_input_tokens, max_llm_calls, max_escalations, cache_ttl_hours, batch_allowed)
+         values ($1,$2,1,$3,$4,$5,$6,'v1-2026-12-06',$7,null,null,$8,$9,$10,$11,'system:seed',$12,$13,$14,$15,$16,$17,$18) on conflict (org_id, agent_id, version) do nothing`,
+        [org, a.agent_id, a.name, a.priority, a.mission, a.system_prompt, a.model_tier, a.tools, l.max_tokens, a.daily_cap_vnd, a.enabled,
+          l.start_tier, l.max_tier, l.max_input_tokens, l.max_llm_calls, l.max_escalations, l.cache_ttl_hours, l.batch_allowed],
       );
     }
 
@@ -62,6 +66,11 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
         [org, p, mode, health, secret, note],
       );
     }
+    await c.query(
+      `insert into kmc.org_settings (org_id, key, value, status, updated_by) values
+         ($1,'ai_features','{"brief_outline":false,"ceo_narrative":false,"qa_ai_review":true}','approved','system:seed'),
+         ($1,'ai_batch','{"enabled":true}','approved','system:seed')
+       on conflict (org_id, key) do nothing`, [org]);
     for (const scope of ["all", "channel:wordpress", "channel:social", "channel:email", "ads"]) {
       await c.query(`insert into kmc.control_flags (org_id, scope, active, set_by) values ($1,$2,false,'system:seed') on conflict do nothing`, [org, scope]);
     }

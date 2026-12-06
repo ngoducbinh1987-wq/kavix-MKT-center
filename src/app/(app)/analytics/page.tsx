@@ -22,6 +22,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
     <>
       <Flash sp={sp} />
       <PageHead title="Chiến dịch & số liệu" sub="Số liệu chỉ từ nguồn đã nhập/đồng bộ. Thiếu → N/A, không thay bằng 0.">
+        <a className="btn small" href="/analytics/cost">Token & chi phí AI</a>
         <a className="btn small" href="/api/metrics?format=csv">Xuất CSV KPI</a>
       </PageHead>
       <div className="grid two">
@@ -31,7 +32,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
           <p className="muted">{d.attributed.n} đơn xác nhận{d.attributed.unlinked ? `, ${d.attributed.unlinked} đơn chưa liên kết lead` : ""}. Mỗi đơn tính một lần (không cộng trùng nhiều điểm chạm).</p>
         </section>
         <section className="card">
-          <h2>Chi phí AI 14 ngày</h2>
+          <h2>Chi phí AI 14 ngày <a className="muted" style={{ fontSize: 13 }} href="/analytics/cost">chi tiết →</a></h2>
           {d.cost.length === 0 ? <Empty>Chưa có lượt chạy</Empty> : (
             <div className="table-wrap"><table><thead><tr><th>Ngày</th><th className="num">Gọi AI thật</th><th className="num">Chi phí</th></tr></thead>
               <tbody>{d.cost.map((r) => <tr key={String(r.d)}><td>{new Date(r.d).toLocaleDateString("vi-VN")}</td><td className="num">{r.calls}</td><td className="num">{fmtVnd(r.s)}</td></tr>)}</tbody></table></div>

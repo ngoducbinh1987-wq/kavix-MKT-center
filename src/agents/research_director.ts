@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { out, saveArtifact, runArtifact, notifyRoles, type Handler } from "./ctx";
+import { out, saveArtifact, runArtifact, notifyRoles, aiFeatures, nonUrgent, type Handler } from "./ctx";
+import { relevantChunks } from "@/core/ai/context";
 import { safeFetch, type FetchedPage } from "@/core/research/fetch";
 import { buildKpiSnapshot, type KpiSnapshot } from "@/core/reports";
 import { createWorkflowRun, WORKFLOWS } from "@/core/workflows";
@@ -26,8 +27,9 @@ export const a02Research: Handler = async (h) => {
   const fetched = new Set(pages.map((p) => p.finalUrl));
   const gen = await h.llm({
     instructions: `Câu hỏi nghiên cứu: ${inp.question ?? "Nhu cầu cáp chống cháy/cáp tín hiệu cho PCCC, M&E theo tỉnh"}. Trích dữ kiện CÓ TRONG nguồn, source_ref phải là URL nguồn. Suy luận đặt is_inference=true.`,
-    untrusted: pages.map((p) => ({ source: p.finalUrl, text: `${p.title}\n${p.text}` })),
-    schema: Extract, toolName: "market_facts",
+    // only the paragraphs related to the question are sent (pages can be 60k chars; usually <3k are relevant)
+    untrusted: pages.map((p) => ({ source: p.finalUrl, text: `${p.title}\n${relevantChunks(p.text, `${inp.question ?? ""} ${(inp.provinces ?? []).join(" ")} cap chong chay pccc dai ly`, 3000)}` })),
+    schema: Extract, toolName: "market_facts", batch: nonUrgent(h),
     mock: () => ({ facts: pages.map((p) => ({ source_ref: p.finalUrl, fact: `[MOCK] Trang "${p.title}" có nội dung liên quan`, confidence: 0.5, is_inference: false })), opportunities: [] }),
   });
   const facts = gen.mode === "unavailable" ? [] : gen.output.facts.filter((f) => {
@@ -94,7 +96,9 @@ const Narrative = z.object({ headline: z.string().max(300), notes: z.array(z.str
 export const a01CeoReport: Handler = async (h) => {
   const snap = await h.db((c) => runArtifact<KpiSnapshot>(c, h, "kpi_snapshot"));
   if (!snap) return out({ status: "blocked", summary: "Thiếu KPI snapshot" });
-  const gen = await h.llm({
+  // Numbers never come from a model; the optional narrative is off by default (ai_features.ceo_narrative).
+  const features = await h.db((c) => aiFeatures(c));
+  const gen = !features.ceo_narrative ? ({ mode: "unavailable", reason: "tắt (tiết kiệm chi phí)", inputHash: "" } as const) : await h.llm({
     instructions: "Viết 1 câu tiêu đề và tối đa 5 ghi chú ngắn cho CEO dựa ĐÚNG số liệu trong context. Không thêm số mới. Giá trị null là N/A.",
     data: { kpis: snap.body.kpis, risks: snap.body.risks, opportunities: snap.body.opportunities },
     schema: Narrative, toolName: "ceo_narrative",
@@ -148,12 +152,14 @@ export const a01Plan: Handler = async (h) => {
   const text = String(h.task.input_json.request ?? "").slice(0, 2000);
   if (!text.trim()) return out({ status: "blocked", summary: "Yêu cầu trống", missing_inputs: ["Nội dung yêu cầu"] });
   const enabled = await h.db(async (c) => (await c.query("select agent_id from kmc.agent_configs where is_current and enabled")).rows.map((r) => r.agent_id as string));
-  const gen = await h.llm({
+  // Rule-first planner; the model is consulted only when the rules cannot route the request.
+  const ruled = rulePlan(text);
+  const gen = ruled.workflows.length ? ({ mode: "unavailable", reason: "lập kế hoạch bằng luật", inputHash: "" } as const) : await h.llm({
     instructions: "Chọn quy trình mẫu phù hợp cho yêu cầu của CEO và tham số. W02: phát triển đại lý (params.provinces, params.csv_text nếu có). W03: bài SEO (params.keyword bắt buộc, params.audience dai_ly|nha_thau, params.product_sku). W01: nghiên cứu (params.urls bắt buộc). W09: báo cáo. Thiếu dữ liệu bắt buộc thì đưa vào clarifications.",
     data: { request: text, enabled_agents: enabled },
     schema: Plan, toolName: "director_plan", mock: () => rulePlan(text),
   });
-  const plan = gen.mode === "unavailable" ? rulePlan(text) : gen.output;
+  const plan = gen.mode === "unavailable" ? ruled : gen.output;
   const created: string[] = [];
   const warnings: string[] = [];
   await h.db(async (c) => {
@@ -173,7 +179,7 @@ export const a01Plan: Handler = async (h) => {
   return out({
     status,
     summary: created.length ? `Đã lập ${created.length} chuỗi việc: ${created.join("; ")}` : "Chưa lập được kế hoạch — cần CEO làm rõ",
-    warnings: [...warnings, ...(gen.mode === "unavailable" ? [`Lập kế hoạch bằng luật (không dùng AI: ${gen.reason})`] : [])],
+    warnings: [...warnings, ...(gen.mode === "unavailable" ? [`Lập kế hoạch bằng luật (${gen.reason})`] : [])],
     missing_inputs: plan.clarifications,
     artifacts: [{ kind: "dag_plan", title: "Kế hoạch", body: plan }],
   });

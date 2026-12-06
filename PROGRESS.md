@@ -1,0 +1,29 @@
+# PROGRESS — KAVIX AI Marketing Center
+
+Ghi tiến độ theo từng đợt. Mỗi đợt: phạm vi → file đụng tới → kiểm thử → trạng thái. Không phân tích lại toàn repo; xem `git diff` của đợt.
+
+## Đợt 1 — P0 nền tảng (06/12/2026) — XONG
+Commit `2d9fe92` (nhánh dev). Chi tiết: docs/TASK_MAPPING.md, docs/TEST_REPORT.md.
+
+## Đợt 2 — Token & Cost Optimization (06/12/2026) — XONG (chờ API key để benchmark thật)
+Yêu cầu bổ sung 1–9 của CEO. Kế hoạch:
+- [x] 2.1 Migration 0005: model_routes, llm_calls (ledger), llm_cache, llm_batch_items/llm_batches, benchmark, cột giới hạn trong agent_configs, giá cache/batch
+- [x] 2.2 AI Gateway: router theo độ khó (cheap → strong khi chất lượng không đạt), result cache, prompt caching, giới hạn token/lượt gọi, ledger từng lượt
+- [x] 2.3 Token Budget Manager: hạn mức ngày/tháng theo AI/Agent/campaign, cảnh báo 80%, chặn 100%
+- [x] 2.4 Batch API (Anthropic + OpenAI) cho việc không gấp, event-driven (LISTEN/NOTIFY, claim duyệt → mở lại việc bị chặn)
+- [x] 2.5 Context tối thiểu: RAG trên kho kiến thức đã duyệt, cắt nguồn web theo đoạn liên quan; Agent trao đổi bằng ID
+- [x] 2.6 Rule-first: A01 lập kế hoạch bằng luật trước; dàn ý mẫu; AI review chỉ khi luật đã pass; tắt narrative mặc định
+- [x] 2.7 Màn hình Token & chi phí, cấu hình route
+- [x] 2.8 Benchmark ≥2 cấu hình model (harness + chấm chất lượng bằng luật)
+- [x] 2.9 Test, áp Supabase, cập nhật tài liệu, push
+
+Kết quả đợt 2: 56/56 test pass (thêm `tests/uat_cost.test.ts` 9 ca, `tests/benchmark.test.ts`, test đọc số). Migration 0005 đã áp Supabase staging, advisor bảo mật 0 cảnh báo.
+Dữ liệu CEO chốt (06/12/2026) đã ghi Supabase: ai:month 2.000.000 đ, ai:day 70.000 đ, trần từng Agent; tỉnh mục tiêu Ninh Bình, Phú Thọ, Hà Nội, Bắc Ninh (gồm Bắc Giang cũ), Thái Nguyên; GĐKD Nguyễn Trường Giang 0965639719.
+Còn mở: benchmark THẬT (cần API key + giá model đã xác minh) → chọn tuyến cheap/strong. Kết quả mô phỏng chỉ chứng minh bộ đo: `docs/evidence/benchmark-simulated.json`.
+
+## Đợt 3 — Chạy web + worker trên Vercel — CHƯA LÀM
+- [ ] 3.1 /api/cron/tick (CRON_SECRET) chạy bảo trì + lịch + outbox + batch + xử lý việc trong ~45 giây
+- [ ] 3.2 Xử lý ngay sau sự kiện (after()) khi tạo việc / nhận webhook
+- [ ] 3.3 Role đăng nhập riêng `kmc_app` qua Supabase pooler
+- [ ] 3.4 Deploy bằng Chrome, đặt biến môi trường, tạo tài khoản CEO
+- [ ] 3.5 kavix.vn: sao lưu → tắt Yoast (giữ Rank Math) → cài plugin nối form → thử đầu-cuối

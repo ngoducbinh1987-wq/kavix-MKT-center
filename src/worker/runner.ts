@@ -3,7 +3,8 @@ import parser from "cron-parser";
 import { withOrg, withSystem } from "@/lib/db";
 import { AppError, randomToken, sha256 } from "@/lib/util";
 import { redactSecretsInText } from "@/lib/audit";
-import { generateStructured, ProviderRejected, type AgentConfigRow } from "@/core/ai/gateway";
+import { generateStructured, ProviderRejected, DeferredToBatch, type AgentConfigRow } from "@/core/ai/gateway";
+import { processBatches } from "@/core/ai/batch";
 import { AgentOutputSchema, sanitizeProposals, type AgentOutput } from "@/core/ai/schema";
 import { createWorkflowRun, propagateBlocked } from "@/core/workflows";
 import { dispatchOutbox } from "@/core/outbox";
@@ -18,7 +19,8 @@ const TASK_TIMEOUT_MS = Number(process.env.TASK_TIMEOUT_MS ?? 5 * 60_000);
 class CancelledError extends Error {}
 
 /** Errors that must not be retried: they need a human (budget, price, config, permissions). */
-const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|RESERVATION_)/;
+const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE)/;
+const BATCH_POLL_SEC = Number(process.env.BATCH_POLL_SEC ?? 600);
 
 function errCode(e: unknown): string {
   if (e instanceof AppError) return e.code;
@@ -48,7 +50,7 @@ export async function runTask(task: TaskRow) {
     )).rows[0].id,
   );
 
-  const usage: Usage = { real: 0, mock: 0, provider: null, model: null, inputTokens: 0, outputTokens: 0, costVnd: 0, requestIds: [] };
+  const usage: Usage = { calls: 0, cacheHits: 0, escalations: 0, real: 0, mock: 0, provider: null, model: null, inputTokens: 0, outputTokens: 0, costVnd: 0, requestIds: [] };
   const started = Date.now();
   let leaseLost = false;
   const hb = setInterval(async () => {
@@ -88,8 +90,16 @@ export async function runTask(task: TaskRow) {
       },
       async llm(a) {
         await this.checkpoint();
-        const res = await generateStructured({ ...a, orgId: task.org_id, taskId: task.id, maxCostVnd: Number(task.max_cost_vnd) - usage.costVnd, config });
-        if (res.mode === "real") { usage.real++; usage.provider = res.provider; usage.model = res.model; usage.inputTokens += res.inputTokens ?? 0; usage.outputTokens += res.outputTokens ?? 0; usage.costVnd += res.costVnd; if (res.requestId) usage.requestIds.push(res.requestId); }
+        // per-task cap on LLM calls (escalations count inside the gateway); logic work never needs a model
+        if (usage.calls >= (config.max_llm_calls ?? 3)) throw new AppError("LLM_CALL_LIMIT", `Vượt giới hạn ${config.max_llm_calls ?? 3} lượt gọi AI cho một nhiệm vụ`);
+        usage.calls++;
+        const res = await generateStructured({ ...a, orgId: task.org_id, taskId: task.id, campaignId: task.campaign_id, maxCostVnd: Number(task.max_cost_vnd) - usage.costVnd, config });
+        if (res.mode === "real" || res.mode === "batch" || res.mode === "cache_hit") {
+          usage.real++; usage.provider = res.provider; usage.model = res.model; usage.inputTokens += res.inputTokens ?? 0; usage.outputTokens += res.outputTokens ?? 0; usage.costVnd += res.costVnd;
+          if (res.requestId) usage.requestIds.push(res.requestId);
+          if (res.mode === "cache_hit") usage.cacheHits++;
+          if (res.escalated) usage.escalations++;
+        }
         if (res.mode === "mock") usage.mock++;
         return res;
       },
@@ -120,7 +130,11 @@ export async function runTask(task: TaskRow) {
   } catch (e) {
     const code = errCode(e);
     const msg = e instanceof Error ? e.message : String(e);
-    if (e instanceof CancelledError) {
+    if (e instanceof DeferredToBatch) {
+      // waiting for the provider Batch API: not a failure, does not consume an attempt
+      await finalize(async (c) => { await c.query("update kmc.tasks set status = 'queued', attempts = greatest(0, attempts - 1), lease_owner = null, last_error = $2, next_run_at = now() + make_interval(secs => $3) where id = $1", [task.id, "Đang chờ kết quả Batch API (rẻ hơn, không gấp)", BATCH_POLL_SEC]); });
+      await finishRun("blocked", "DEFERRED_BATCH", msg);
+    } else if (e instanceof CancelledError) {
       await finalize(async (c) => { await c.query("update kmc.tasks set status = 'cancelled', lease_owner = null, last_error = $2 where id = $1", [task.id, msg]); await propagateBlocked(c, task.id, "Bước trước bị hủy"); });
       await finishRun("cancelled", "CANCELLED", msg);
     } else if (BLOCKING_CODES.test(code) || code === "AGENT_DISABLED" || code === "NO_HANDLER") {
@@ -169,6 +183,10 @@ export async function fireSchedules(now = new Date()) {
     fired++;
   }
   return fired;
+}
+
+export async function batchWork() {
+  return processBatches();
 }
 
 export async function maintenance() {

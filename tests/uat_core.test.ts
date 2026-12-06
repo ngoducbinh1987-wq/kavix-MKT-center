@@ -174,7 +174,7 @@ describe("Orchestrator", () => {
   it("U09: repeated 429/5xx → bounded retries with backoff → DLQ, visible to admin", async () => {
     let calls = 0;
     const srv = await fakeServer((_req, _b, res) => { calls++; res.writeHead(503, { "retry-after": "0" }); res.end("busy"); });
-    process.env.ANTHROPIC_BASE_URL = srv.url + "/v1/messages";
+    process.env.ANTHROPIC_API_BASE = srv.url;
     process.env.ANTHROPIC_API_KEY = "sk-ant-test-key-should-never-leak-0000";
     await approveBudget(org);
     await withOrg(ctxOf(org), async (c) => {
@@ -183,7 +183,7 @@ describe("Orchestrator", () => {
       await c.query(`insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by)
         select org_id, agent_id, 2, name, priority, mission, system_prompt, 'v2-test', model_tier, 'anthropic', 'test-model', tools, 500, daily_cap_vnd, true, 'test' from kmc.agent_configs where agent_id = 'A01' and version = 1`);
     });
-    const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10", params: { request: "Báo cáo KPI tuần" }, createdBy: "test", runKey: "retry" }));
+    const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10", params: { request: "Đề xuất hướng đi cho tháng tới" }, createdBy: "test", runKey: "retry" }));
     for (let i = 0; i < 3; i++) {
       await withOrg(ctxOf(org), (c) => c.query("update kmc.tasks set next_run_at = now() where id = $1", [run.rootId]));
       await runOnce();
@@ -209,33 +209,38 @@ describe("Orchestrator", () => {
       if (n === 1) { setTimeout(() => { res.writeHead(200); res.end(anthropicReply({})); }, 3000); return; } // timeout after sending
       res.writeHead(200, { "content-type": "application/json" }); res.end(anthropicReply({ workflows: [{ workflow_id: "W09", params: {}, rationale: "r" }], clarifications: [] }));
     });
-    process.env.ANTHROPIC_BASE_URL = srv.url + "/v1/messages";
+    process.env.ANTHROPIC_API_BASE = srv.url;
     const { generateStructured } = await import("@/core/ai/gateway");
     const cfg = (await q(org, "select * from kmc.agent_configs where agent_id = 'A01' and is_current"))[0] as never;
     const { z } = await import("zod");
     const S = z.object({ workflows: z.array(z.any()), clarifications: z.array(z.string()) });
     // 1) timeout after send → cost unknown → reservation 'unknown'
-    await expect(generateStructured({ orgId: org, taskId: "00000000-0000-0000-0000-000000000000", maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t", timeoutMs: 500 })).rejects.toThrow();
+    await expect(generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t", timeoutMs: 500 })).rejects.toThrow();
     expect((await q<{ n: number }>(org, "select count(*)::int n from kmc.cost_reservations where status = 'unknown'"))[0].n).toBe(1);
     // 2) next paid call is refused without contacting the provider
     const before = calls;
-    await expect(generateStructured({ orgId: org, taskId: "00000000-0000-0000-0000-000000000000", maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t" })).rejects.toThrow(/BUDGET_COST_UNKNOWN/);
+    await expect(generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t" })).rejects.toThrow(/BUDGET_COST_UNKNOWN/);
     expect(calls).toBe(before);
     // 3) admin reconciles → calls allowed; actual cost from API usage, not model
     const rid = (await q<{ id: string }>(org, "select id from kmc.cost_reservations where status = 'unknown'"))[0].id;
     await withOrg(ctxOf(org), (c) => c.query("select kmc.reconcile_reservation($1, 120)", [rid]));
-    const ok = await generateStructured({ orgId: org, taskId: "00000000-0000-0000-0000-000000000000", maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t" });
+    const ok = await generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t" });
     expect(ok.mode).toBe("real");
     if (ok.mode === "real") expect(Math.round(ok.costVnd)).toBe(Math.round(((1200 * 3 + 300 * 15) / 1e6) * 26000));
+    // identical request again → served from the result cache: no provider call, no spend
+    const callsBefore = calls;
+    const again = await generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t" });
+    expect(again.mode).toBe("cache_hit");
+    expect(calls).toBe(callsBefore);
     // 4) cap exhausted → refused; 5) unapproved cap → refused
     await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set limit_amount = 1 where scope = 'ai:day'"));
-    await expect(generateStructured({ orgId: org, taskId: "00000000-0000-0000-0000-000000000000", maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t" })).rejects.toThrow(/BUDGET_EXCEEDED/);
+    await expect(generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: cfg, instructions: "x2", schema: S, toolName: "t" })).rejects.toThrow(/BUDGET_EXCEEDED/);
     await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set limit_amount = 1000000, approved_by = null where scope = 'ai:day'"));
-    await expect(generateStructured({ orgId: org, taskId: "00000000-0000-0000-0000-000000000000", maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t" })).rejects.toThrow(/BUDGET_NOT_APPROVED/);
+    await expect(generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: cfg, instructions: "x3", schema: S, toolName: "t" })).rejects.toThrow(/BUDGET_NOT_APPROVED/);
     // 6) no price registered → refused
     await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set approved_by = 'ceo' where scope = 'ai:day'"));
     await asOwner(org, (c) => c.query("delete from kmc.model_prices"));
-    await expect(generateStructured({ orgId: org, taskId: "00000000-0000-0000-0000-000000000000", maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t" })).rejects.toMatchObject({ code: "PRICE_UNKNOWN" });
+    await expect(generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: cfg, instructions: "x4", schema: S, toolName: "t" })).rejects.toMatchObject({ code: "PRICE_UNKNOWN" });
     await srv.close();
     // restore rules-only A01
     await withOrg(ctxOf(org), async (c) => {
