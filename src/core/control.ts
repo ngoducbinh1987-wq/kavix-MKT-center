@@ -28,3 +28,14 @@ export async function setKillSwitch(c: PoolClient, orgId: string, scope: string,
     [orgId, actor, active ? "killswitch.on" : "killswitch.off", scope, JSON.stringify({ reason })],
   );
 }
+
+/** Live publishing to kavix.vn. Allowed when the CEO switched it on (org_settings wp_publish_live.enabled — CEO 07/12/2026)
+ *  or the server env says WP_ALLOW_PRODUCTION=yes. WP_ALLOW_PRODUCTION=off on the server always wins (emergency lock),
+ *  and the channel kill switch still stops every send. */
+export async function wpLiveAllowed(c: PoolClient): Promise<boolean> {
+  const env = process.env.WP_ALLOW_PRODUCTION;
+  if (env === "off") return false;
+  if (env === "yes") return true;
+  const r = await c.query("select value from kmc.org_settings where key = 'wp_publish_live'");
+  return r.rows[0]?.value?.enabled === true;
+}

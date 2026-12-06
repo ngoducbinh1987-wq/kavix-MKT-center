@@ -246,7 +246,13 @@ export function rulePlan(text: string): z.infer<typeof Plan> {
   const clar: string[] = [];
   // "nhà thầu" alone is an AUDIENCE (e.g. "thu hút nhà thầu PCCC vào website"), not a request to build a dealer list.
   if (DEALER_INTENT.test(s) || (/nha thau/.test(s) && !SEO_INTENT.test(s))) wf.push({ workflow_id: "W02", params: urls.length ? { provinces, company_urls: urls } : { provinces }, rationale: "Yêu cầu phát triển đại lý/nhà phân phối" });
-  if (SEO_INTENT.test(s)) {
+  // Tin nội bộ KAVIX (menu Tin tức → Tin nội bộ Kavix): only facts the CEO gives in the request are written.
+  const internalNews = /tin noi bo/.test(s);
+  if (internalNews) {
+    if (quoted) wf.push({ workflow_id: "W03", params: { keyword: quoted, audience: inferAudience(text), news_type: "noi_bo", ceo_note: text.slice(0, 1500) }, rationale: "Tin nội bộ KAVIX" });
+    else clar.push("Cần tiêu đề tin nội bộ (đặt trong ngoặc kép) và sự kiện, thời gian, con số cụ thể — hệ thống chỉ viết đúng thông tin được cung cấp");
+  }
+  if (SEO_INTENT.test(s) && !internalNews) {
     if (quoted) wf.push({ workflow_id: "W03", params: { keyword: quoted, audience: inferAudience(text) }, rationale: "Yêu cầu nội dung/SEO" });
     else clar.push(NEED_KEYWORD);
   }
@@ -350,7 +356,7 @@ export const a01Plan: Handler = async (h) => {
   // Rule-first planner; the model is consulted only when the rules cannot route the request.
   const ruled = rulePlan(text);
   const gen = ruled.workflows.length || SEO_INTENT.test(stripAccents(text)) ? ({ mode: "unavailable", reason: "lập kế hoạch bằng luật", inputHash: "" } as const) : await h.llm({
-    instructions: "Chọn quy trình mẫu phù hợp cho yêu cầu của CEO và tham số. W02: phát triển đại lý (params.provinces, params.csv_text nếu có). W03: bài SEO (params.keyword, params.audience dai_ly|nha_thau|chu_nha). W01: nghiên cứu (params.urls bắt buộc). W09: báo cáo. Không bao giờ điền giá trị giữ chỗ như <UNKNOWN>; chưa biết thì bỏ trống tham số — hệ thống tự đề xuất từ dữ liệu thật.",
+    instructions: "Chọn quy trình mẫu phù hợp cho yêu cầu của CEO và tham số. W02: phát triển đại lý (params.provinces, params.csv_text nếu có). W03: bài SEO (params.keyword, params.audience dai_ly|nha_thau|chu_nha); tin nội bộ KAVIX cũng là W03 với params.news_type = noi_bo và params.ceo_note = nguyên văn sự kiện CEO cung cấp. W01: nghiên cứu (params.urls bắt buộc). W09: báo cáo. Không bao giờ điền giá trị giữ chỗ như <UNKNOWN>; chưa biết thì bỏ trống tham số — hệ thống tự đề xuất từ dữ liệu thật.",
     data: { request: text, enabled_agents: enabled },
     schema: Plan, toolName: "director_plan", mock: () => rulePlan(text),
   });

@@ -7,6 +7,7 @@ import { addVersion, createContentItem, latestVersion, loadClaims, runContentQa 
 import { isClaimUsable, extractUrls, type ApprovedClaim, type Finding } from "@/core/qa/rules";
 import { requestApproval, executeAction } from "@/core/approvals";
 import { stripAccents } from "@/lib/util";
+import { wpLiveAllowed } from "@/core/control";
 import { appUrl } from "@/core/mailer";
 import { loadSeoSignals, proposeSeoKeywords } from "./research_director";
 
@@ -224,6 +225,8 @@ export const a04Draft: Handler = async (h) => {
     knowledge: await retrieveKnowledge(c, b.keyword, b.product_sku, 3, 900),
     inv: (await c.query("select value from kmc.org_settings where key = 'site_inventory'")).rows[0]?.value ?? {},
   }));
+  const newsType = await h.db(async (c) => (await c.query("select input_json->>'news_type' as t from kmc.tasks where root_id = $1 and step_key = 'brief' order by created_at limit 1", [h.task.root_id])).rows[0]?.t ?? null) as string | null;
+  const internal = newsType === "noi_bo";
   const claimsBlock = usable.map((x) => `- [${x.id}] ${x.statement}${x.standard_ref ? ` (${x.standard_ref})` : ""}`).join("\n");
   const allowedLinks = [...new Set([b.cta.url, b.target_url, ...(b.internal_links ?? []).map((l) => l.url)].filter(Boolean) as string[])];
   const gen = await h.llm({
@@ -239,7 +242,7 @@ Chất lượng:
 - Cụ thể, dùng được ngay tại công trình: tình huống, tiêu chí chọn, bước kiểm tra, lỗi hay gặp. Cấm câu chung chung đúng với mọi sản phẩm.
 - Có ít nhất một bảng hoặc danh sách so sánh, và mục "Câu hỏi thường gặp" 3–4 câu.
 - Gắn 2–3 link nội bộ phù hợp từ allowed_links (internal_links có tiêu đề trang).
-${b.related?.length ? `- Đã có các nội dung gần chủ đề (related): chọn góc khác, không lặp lại.\n` : ""}- meta_title 50–65 ký tự; meta_description 120–155 ký tự.${b.ceo_note ? `\nYÊU CẦU CỦA CEO cho bài này (làm theo, trừ khi trái quy tắc claim): ${b.ceo_note}` : ""}`,
+${internal ? `- ĐÂY LÀ TIN NỘI BỘ KAVIX (chuyên mục "Tin nội bộ Kavix"): 300–600 từ, giọng tin tức. Chỉ viết sự kiện, thời gian, địa điểm, tên người, con số có trong YÊU CẦU CỦA CEO; không thêm chi tiết nào khác, không bịa trích dẫn. Bỏ qua yêu cầu về độ sâu kỹ thuật, bảng so sánh và mục câu hỏi thường gặp ở trên.\n` : ""}${b.related?.length ? `- Đã có các nội dung gần chủ đề (related): chọn góc khác, không lặp lại.\n` : ""}- meta_title 50–65 ký tự; meta_description 120–155 ký tự.${b.ceo_note ? `\nYÊU CẦU CỦA CEO cho bài này (làm theo, trừ khi trái quy tắc claim): ${b.ceo_note}` : ""}`,
     data: { keyword: b.keyword, intent: b.intent, audience: b.audience, outline: b.outline, cta: b.cta, target_url: b.target_url, allowed_links: allowedLinks, internal_links: b.internal_links ?? [], related: b.related ?? [], knowledge: ctx.knowledge.map((k) => ({ source: k.source_ref, text: k.text })) },
     schema: Draft, toolName: "content_draft", batch: nonUrgent(h),
     // escalate cheap → strong only when the draft breaks a hard rule (technical accuracy first)
@@ -266,7 +269,7 @@ ${b.related?.length ? `- Đã có các nội dung gần chủ đề (related): c
 
   const res = await h.db(async (c) => {
     let item = await contentItemForRun(c, h);
-    if (!item) item = await createContentItem(c, h.orgId, { channel: "website", keyword: b.keyword, target_url: b.target_url, title: d.title, task_id: h.task.id, campaign_id: h.task.campaign_id, created_by: h.actor });
+    if (!item) item = await createContentItem(c, h.orgId, { channel: "website", keyword: b.keyword, target_url: b.target_url, title: d.title, task_id: h.task.id, campaign_id: h.task.campaign_id, created_by: h.actor, content_type: internal ? "internal_news" : "seo_article" });
     const v = await addVersion(c, h.orgId, item.id, {
       title: d.title, body: d.body_markdown,
       meta: { meta_title: d.meta_title, meta_description: d.meta_description, slug: d.slug, cta: b.cta.text, sku: b.product_sku, generated_by: gen.mode === "unavailable" ? "rules" : gen.mode },
@@ -413,7 +416,7 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
 
 /** A01 — W03 final step (CEO 06/12/2026: "A01 tự duyệt đăng bài lên kavix.vn").
  *  The exact QA-passed hash is approved by A01 itself and queued for WordPress. Live publishing needs
- *  WP_ALLOW_PRODUCTION=yes and an account allowed to publish; otherwise the post is created as a draft on kavix.vn. */
+ *  the live switch (control.wpLiveAllowed) and an account allowed to publish; otherwise the post is created as a draft on kavix.vn. */
 export const a01RequestApproval: Handler = async (h) =>
   h.db(async (c) => {
     const item = await contentItemForRun(c, h);
@@ -425,7 +428,7 @@ export const a01RequestApproval: Handler = async (h) =>
       `select output_json from kmc.tasks where root_id = $1 and step_key = 'qa' and status = 'succeeded' order by finished_at desc nulls last limit 1`,
       [h.task.root_id ?? h.task.id])).rows[0]?.output_json as { summary?: string; warnings?: string[] } | undefined;
     const qaWarnings = qaOut && String(qaOut.summary ?? "").includes(`v${v.version}`) ? (qaOut.warnings ?? []) : [];
-    const live = process.env.WP_ALLOW_PRODUCTION === "yes" && !!process.env.WP_PRODUCTION_APP_PASSWORD && qaWarnings.length === 0;
+    const live = (await wpLiveAllowed(c)) && !!process.env.WP_PRODUCTION_APP_PASSWORD && qaWarnings.length === 0;
     const env = live ? "production" : "staging";
     const wpStatus = live ? "publish" : "draft";
     const ap = await requestApproval(c, {

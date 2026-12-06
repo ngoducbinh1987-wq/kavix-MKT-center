@@ -14,13 +14,14 @@ export interface WpConfig {
 
 export class UnknownOutcomeError extends Error {}
 
-export function wpConfigFromEnv(env: "staging" | "production"): WpConfig | null {
+/** production needs allowProduction (see control.wpLiveAllowed); without it, WP_ALLOW_PRODUCTION=yes is required. */
+export function wpConfigFromEnv(env: "staging" | "production", allowProduction?: boolean): WpConfig | null {
   const p = env === "staging" ? "WP_STAGING" : "WP_PRODUCTION";
   const baseUrl = process.env[`${p}_URL`];
   const user = process.env[`${p}_USER`];
   const appPassword = process.env[`${p}_APP_PASSWORD`];
   if (!baseUrl || !user || !appPassword) return null;
-  if (env === "production" && process.env.WP_ALLOW_PRODUCTION !== "yes") return null;
+  if (env === "production" && !(allowProduction ?? process.env.WP_ALLOW_PRODUCTION === "yes")) return null;
   return { baseUrl: baseUrl.replace(/\/+$/, ""), user, appPassword, environment: env };
 }
 
@@ -59,8 +60,26 @@ export async function findPostBySlug(cfg: WpConfig, slug: string): Promise<{ id:
   return p ?? null;
 }
 
-export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string; html: string; status: "draft" | "publish"; excerpt?: string }) {
+/** kavix.vn menu "Tin tức" (CEO 07/12/2026): every system article goes into one of its two sub-categories. */
+export const WP_CATEGORY = { chuyen_nganh: "tin-chuyen-nganh", noi_bo: "tin-noi-bo-kavix" } as const;
+export function wpCategoryFor(contentType: string | null | undefined): string {
+  return contentType === "internal_news" ? WP_CATEGORY.noi_bo : WP_CATEGORY.chuyen_nganh;
+}
+
+/** Category slugs → ids (existing categories only; a missing one is skipped, never created). */
+export async function categoryIds(cfg: WpConfig, slugs: string[]): Promise<number[]> {
+  if (!slugs.length) return [];
+  let r: Awaited<ReturnType<typeof call>>;
+  try { r = await call(cfg, `/wp/v2/categories?slug=${slugs.map(encodeURIComponent).join(",")}&_fields=id,slug&per_page=20`, { timeoutMs: 8000 }); }
+  catch { return []; } // a category is nice to have; never block publishing on it
+  if (r.status !== 200 || !Array.isArray(r.json)) return [];
+  return (r.json as { id: number }[]).map((x) => x.id);
+}
+
+export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string; html: string; status: "draft" | "publish"; excerpt?: string; categories?: string[] }) {
   if (cfg.draftOnly && a.status !== "draft") throw new Error("Chế độ chỉ-bản-nháp: không được đăng bài lên kavix.vn");
+  const cats = await categoryIds(cfg, a.categories ?? []);
+  const catBody = cats.length ? { categories: cats } : {};
   const existing = await findPostBySlug(cfg, a.slug);
   if (existing && cfg.draftOnly && !["draft", "pending"].includes(existing.status)) {
     throw new Error(`Đường dẫn "${a.slug}" đã có bài ${existing.status} trên web — đổi slug trước khi tạo nháp`);
@@ -68,7 +87,7 @@ export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string
   if (existing && ["draft", "pending"].includes(existing.status)) {
     // A newer approved version replaces the old draft text (a retry simply writes the same text again); when the approval
     // says publish, the same post goes live — no second copy. 403/404 = not our draft.
-    const body: Record<string, unknown> = { title: a.title, content: a.html, excerpt: a.excerpt ?? "" };
+    const body: Record<string, unknown> = { title: a.title, content: a.html, excerpt: a.excerpt ?? "", ...catBody };
     if (a.status === "publish") body.status = "publish";
     const r = await call(cfg, `/wp/v2/posts/${existing.id}`, { method: "POST", body: JSON.stringify(body), timeoutMs: 25000 });
     if (r.status >= 500 || r.status === 429) throw new UnknownOutcomeError(`WP HTTP ${r.status}`);
@@ -80,7 +99,7 @@ export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string
   try {
     const r = await call(cfg, "/wp/v2/posts", {
       method: "POST",
-      body: JSON.stringify({ slug: a.slug, title: a.title, content: a.html, status: a.status, excerpt: a.excerpt ?? "" }),
+      body: JSON.stringify({ slug: a.slug, title: a.title, content: a.html, status: a.status, excerpt: a.excerpt ?? "", ...catBody }),
       timeoutMs: 25000,
     });
     if (r.status === 201 || r.status === 200) {

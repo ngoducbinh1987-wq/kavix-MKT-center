@@ -1,7 +1,7 @@
 import { withOrg } from "@/lib/db";
-import { killSwitchActive } from "./control";
+import { killSwitchActive, wpLiveAllowed } from "./control";
 import { renderMarkdownToHtml } from "./content";
-import { upsertPost, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
+import { upsertPost, wpCategoryFor, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
 
 /** Outbox dispatcher. Re-validates kill switch + approval + hash right before the side effect.
  *  'unknown' rows are reconciled (lookup) before any retry. */
@@ -23,9 +23,9 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
           if (!ap || !["approved", "used"].includes(ap.status) || ap.artifact_hash !== o.artifact_hash) return { blocked: "approval không còn hợp lệ" };
         }
         const v = o.payload?.version_id
-          ? (await c.query("select v.*, i.id as item_id from kmc.content_versions v join kmc.content_items i on i.id = v.content_item_id where v.id = $1", [o.payload.version_id])).rows[0]
+          ? (await c.query("select v.*, i.id as item_id, i.content_type from kmc.content_versions v join kmc.content_items i on i.id = v.content_item_id where v.id = $1", [o.payload.version_id])).rows[0]
           : null;
-        return { v };
+        return { v, live: await wpLiveAllowed(c) };
       });
       if ("blocked" in prep) {
         await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = $2 where id = $1", [o.id, prep.blocked]));
@@ -35,13 +35,13 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
       if (o.action_type === "publish_website") {
         const env = (o.scope?.env ?? "staging") as "staging" | "production";
         // "staging" scope = draft target (staging site, or kavix.vn in draft-only mode). Real production publishing stays locked.
-        const cfg = env === "staging" ? wpDraftConfig() : wpConfigFromEnv(env);
+        const cfg = env === "staging" ? wpDraftConfig() : wpConfigFromEnv(env, prep.live);
         if (!cfg) {
           await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = $2 where id = $1", [o.id, env === "staging" ? "Chưa cấu hình nơi tạo bản nháp WordPress (staging hoặc WP_DRAFTS_ON_PRODUCTION)" : "Production bị khóa"]));
           continue;
         }
         const slug = (v.meta?.slug as string) || `kmc-${String(v.item_id).slice(0, 8)}`;
-        const res = await upsertPost(cfg, { slug, title: v.title, html: renderMarkdownToHtml(v.body), status: !cfg.draftOnly && o.scope?.wp_status === "publish" ? "publish" : "draft", excerpt: v.meta?.meta_description });
+        const res = await upsertPost(cfg, { slug, title: v.title, html: renderMarkdownToHtml(v.body), status: !cfg.draftOnly && o.scope?.wp_status === "publish" ? "publish" : "draft", excerpt: v.meta?.meta_description, categories: [wpCategoryFor(v.content_type)] });
         await withOrg(ctx, async (c) => {
           await c.query("update kmc.outbox set status = 'sent', external_id = $2, last_error = null where id = $1", [o.id, String(res.id)]);
           await c.query(

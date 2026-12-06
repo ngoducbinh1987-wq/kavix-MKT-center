@@ -119,8 +119,10 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
 
     // Fake WP staging: first create times out AFTER WordPress stored the post (U07)
     const posts: { id: number; slug: string; link: string; status: string }[] = [];
-    const wp = await fakeServer(async (req, body, res, n) => {
+    let creates = 0;
+    const wp = await fakeServer(async (req, body, res) => {
       const url = new URL(req.url!, "http://x");
+      if (req.method === "GET" && url.pathname === "/wp-json/wp/v2/categories") { res.writeHead(200); res.end("[]"); return; } // staging has no Tin tức categories
       if (req.method === "GET" && url.pathname === "/wp-json/wp/v2/posts") {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(posts.filter((p) => p.slug === url.searchParams.get("slug"))));
@@ -130,7 +132,7 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
         const j = JSON.parse(body);
         const p = { id: 500 + posts.length, slug: j.slug, link: `https://staging.kavix.vn/${j.slug}/`, status: j.status };
         posts.push(p);
-        if (n <= 2) return; // never answer → client times out, but the post exists
+        if (++creates <= 1) return; // never answer → client times out, but the post exists
         res.writeHead(201, { "content-type": "application/json" });
         res.end(JSON.stringify(p));
       }

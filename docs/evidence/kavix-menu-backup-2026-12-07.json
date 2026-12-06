@@ -1,0 +1,5 @@
+{"taken_at":"2026-12-07T00:10+07:00","site":"https://kavix.vn","note":"Sao lưu trước khi thêm mục Tin tức vào header (thay đổi chỉ thêm mới, không sửa mục cũ)",
+"menu_locations":{"primary":"Menu Trang chủ (23)","primary_mobile":"Menu Trang chủ (23)","top_bar_nav":"Top menu (57)"},
+"menu_trang_chu_items":[[1443,"Trang chủ",1],[1542,"Về chúng tôi",2],[1455,"Sản phẩm",3],[1585,"Cáp Tín Hiệu KAVIX F120",4],[1693,"Cáp Điều Khiển KAVIX CTRL",5],[1726,"Dây điện KAVIX HOMESAFE",6],[309,"Chứng Nhận",7],[1889,"Ước tính kl",8],[237,"Liên hệ",9]],
+"categories":[{"id":24,"name":"Dịch vụ","slug":"dich-vu","parent":0,"count":0},{"id":17,"name":"Tin tức","slug":"tin-tuc","parent":0,"count":6},{"id":1,"name":"Hỗ trợ khách hàng","slug":"ho-tro-khach-hang","parent":17,"count":1}],
+"wp_users":[{"ID":6,"login":"admin","role":"administrator"},{"ID":8,"login":"kmc-ai","role":"contributor"}]}
