@@ -7,6 +7,7 @@ import { addVersion, createContentItem, latestVersion, loadClaims, runContentQa 
 import { isClaimUsable, extractUrls, type ApprovedClaim, type Finding } from "@/core/qa/rules";
 import { requestApproval } from "@/core/approvals";
 import { stripAccents } from "@/lib/util";
+import { appUrl } from "@/core/mailer";
 
 interface InventoryPage { url: string; title: string }
 async function inventory(c: PoolClient): Promise<{ urls: string[]; pages: InventoryPage[] }> {
@@ -144,10 +145,32 @@ export const a04Draft: Handler = async (h) => {
   const usable = prep.claims.filter((cl) => b.approved_claims.some((x) => x.id === cl.id) && isClaimUsable(cl, b.product_sku));
   const technical = !!b.product_sku || TECH_TOPIC.test(stripAccents(b.keyword));
   if (technical && !usable.length) {
+    // Do not just stop: say exactly what would unblock this draft, with links (it re-runs by itself once a claim is approved).
+    const base = appUrl();
+    const fix = await h.db(async (c) => ({
+      pending: (await c.query(
+        `select cl.code, p.sku, (select a.id from kmc.approvals a where a.target_id = cl.id and a.status = 'pending' order by a.created_at desc limit 1) as approval_id
+           from kmc.claims cl left join kmc.products p on p.id = cl.product_id where cl.status = 'pending' order by cl.created_at limit 5`)).rows,
+      otherSkus: [...new Set(prep.claims.filter((cl) => isClaimUsable(cl, null) && cl.product_sku && cl.product_sku !== b.product_sku).map((cl) => cl.product_sku as string))],
+    }));
+    const proposals: { type: string; description: string; owner_role: string; due_in_hours: number }[] = [];
+    for (const pc of fix.pending) {
+      proposals.push({ type: "request_approval", owner_role: "ceo", due_in_hours: 24,
+        description: `Duyệt claim ${pc.code}${pc.sku ? ` (${pc.sku})` : ""}${pc.approval_id ? `: ${base}/approvals/${pc.approval_id}` : ""} — duyệt xong bài này tự chạy lại.` });
+    }
+    if (b.product_sku && fix.otherSkus.length) {
+      proposals.push({ type: "update_brief", owner_role: "marketing", due_in_hours: 48,
+        description: `Viết cho mã đã có claim duyệt thay vì ${b.product_sku}: ${fix.otherSkus.join(", ")}.` });
+    }
+    if (!fix.pending.length) {
+      proposals.push({ type: "flag_for_review", owner_role: "technical", due_in_hours: 72,
+        description: `Kỹ thuật nhập phiếu thử nghiệm / datasheet cho ${b.product_sku ?? `chủ đề "${b.keyword}"`} rồi đề xuất claim ở Kho kiến thức: ${base}/knowledge` });
+    }
     return out({
       status: "blocked",
-      summary: `Chủ đề kỹ thuật "${b.keyword}" nhưng chưa có claim nào được Kỹ thuật duyệt — không viết để tránh nêu thông số/tiêu chuẩn chưa kiểm chứng.`,
-      missing_inputs: [`Claim kỹ thuật đã duyệt cho ${b.product_sku ?? b.keyword} (datasheet / biên bản thử nghiệm / chứng nhận)`],
+      summary: `Bài "${b.keyword}" là chủ đề kỹ thuật nhưng chưa có claim nào được duyệt${b.product_sku ? ` cho ${b.product_sku}` : ""} — chưa viết để tránh nêu thông số/tiêu chuẩn chưa kiểm chứng.${fix.pending.length ? ` Có ${fix.pending.length} claim đang chờ duyệt.` : ""}`,
+      missing_inputs: [`Claim kỹ thuật đã duyệt cho ${b.product_sku ?? `"${b.keyword}"`} (datasheet / biên bản thử nghiệm / chứng nhận)`],
+      proposed_actions: proposals,
     });
   }
   // Minimal context: brief fields + approved claims (stable prefix → prompt cache) + top-3 approved knowledge chunks (RAG).

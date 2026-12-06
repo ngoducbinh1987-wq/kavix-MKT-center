@@ -41,3 +41,11 @@ export function sanitizeProposals(out: AgentOutput): AgentOutput {
   }
   return { ...out, proposed_actions: kept, warnings };
 }
+
+/** Notification text for a task that needs a person: what happened, what the agent proposes, what is still missing. */
+export function notificationBody(out: Pick<AgentOutput, "summary" | "proposed_actions" | "missing_inputs">): string {
+  const parts = [out.summary];
+  if (out.proposed_actions.length) parts.push("", "Đề xuất:", ...out.proposed_actions.slice(0, 6).map((a, i) => `${i + 1}. ${a.description}`));
+  if (out.missing_inputs.length) parts.push("", "Cần bổ sung:", ...out.missing_inputs.slice(0, 6).map((m) => `- ${m}`));
+  return parts.join("\n").slice(0, 3000);
+}

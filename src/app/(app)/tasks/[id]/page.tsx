@@ -61,11 +61,11 @@ export default async function TaskDetail({ params, searchParams }: { params: P; 
                 <Chip map={TASK_STATUS} value={t.status} />
               </div>
               <div className="muted">Lần thử {t.attempts}/{t.max_attempts}{t.qa_rounds ? ` · vòng sửa ${t.qa_rounds}` : ""} · hạn <When d={t.due_at} /></div>
-              {o?.summary && <p style={{ marginTop: 4 }}>{o.summary}</p>}
+              {o?.summary && <p style={{ marginTop: 4, whiteSpace: "pre-line" }}>{o.summary}</p>}
               {!o && t.last_error && <p className="muted" style={{ wordBreak: "break-word" }}>{t.last_error}</p>}
-              {o?.missing_inputs?.length ? <div className="banner warn" style={{ marginTop: 6 }}><b>Thiếu đầu vào:</b> {o.missing_inputs.join("; ")}</div> : null}
+              {o?.missing_inputs?.length ? <div className="banner warn" style={{ marginTop: 6 }}><b>Cần bổ sung:</b><ul style={{ margin: "4px 0 0 16px" }}>{o.missing_inputs.map((m, i) => <li key={i}>{m}</li>)}</ul></div> : null}
               {o?.warnings?.length ? <details><summary className="muted">{o.warnings.length} lưu ý</summary><ul>{o.warnings.map((w, i) => <li key={i} className="muted" style={{ wordBreak: "break-word" }}>{w}</li>)}</ul></details> : null}
-              {o?.proposed_actions?.length ? <details><summary className="muted">{o.proposed_actions.length} đề xuất (chỉ đề xuất, không tự thực hiện)</summary><ul>{o.proposed_actions.map((a, i) => <li key={i}>{a.description} {a.owner_role && <span className="muted">· {a.owner_role}</span>}</li>)}</ul></details> : null}
+              {o?.proposed_actions?.length ? <details open={t.status !== "succeeded"}><summary className="muted">{o.proposed_actions.length} đề xuất (chỉ đề xuất, không tự thực hiện)</summary><ul>{o.proposed_actions.map((a, i) => <li key={i}>{a.description} {a.owner_role && <span className="muted">· {a.owner_role}</span>}</li>)}</ul></details> : null}
               {runs.length > 0 && (
                 <div className="row" style={{ marginTop: 4 }}>
                   {runs.map((r) => (

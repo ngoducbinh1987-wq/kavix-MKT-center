@@ -4,7 +4,7 @@
 import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
 import { ictDate } from "@/lib/util";
-import { ga4AdsLinks, ga4Daily, gscDaily, serviceAccountFromEnv, type MetricRow, type ServiceAccount } from "./adapters/google";
+import { ga4AdsLinks, ga4Daily, gscDaily, gscTopQueries, serviceAccountFromEnv, type MetricRow, type ServiceAccount } from "./adapters/google";
 
 const SYNC_EVERY_H = 20;
 const LOOKBACK_DAYS = 30; // re-read the last 30 days every run: GSC data lands 2–3 days late and gets revised
@@ -63,6 +63,18 @@ export async function syncGoogle(orgId: string, opts: { force?: boolean; now?: D
       const { rows, source } = await fetchProvider(sa, d.provider, d.config ?? {}, from, to);
       await withOrg(ctx, async (c) => {
         await saveRows(c, orgId, d.provider, rows, source);
+        if (d.provider === "gsc") {
+          // Real search queries → A01 keyword proposals. A failure here must not break the daily metrics sync.
+          const site = String(d.config?.site_url ?? "");
+          const queries = await gscTopQueries(sa, site, from, to).catch(() => null);
+          if (queries) {
+            await c.query(
+              `insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'gsc_top_queries',$2,'approved','system:sync')
+               on conflict (org_id, key) do update set value = excluded.value, status = 'approved', updated_by = 'system:sync', updated_at = now()`,
+              [orgId, JSON.stringify({ site, from, to, synced_at: new Date().toISOString(), rows: queries })],
+            );
+          }
+        }
         if (d.provider === "ga4") {
           const adRows = rows.filter((r) => r.channel === "google_ads" && r.metric === "ad_spend_vnd");
           const links = await ga4AdsLinks(sa, String(d.config?.property_id ?? "")).catch(() => null);

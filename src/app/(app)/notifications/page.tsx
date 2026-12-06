@@ -17,7 +17,7 @@ export default async function NotificationsPage() {
             <li key={n.id} style={{ opacity: n.read_at ? 0.65 : 1 }}>
               {n.link?.startsWith("/") ? <Link href={n.link} className="item-title">{n.title}</Link> : <span className="item-title">{n.title}</span>}
               {!n.read_at && <span className="chip info" style={{ marginLeft: 6 }}>Mới</span>}
-              {n.body && <div className="muted" style={{ wordBreak: "break-word" }}>{n.body}</div>}
+              {n.body && <div className="muted" style={{ wordBreak: "break-word", whiteSpace: "pre-line" }}>{n.body}</div>}
               <When d={n.created_at} />
             </li>
           ))}</ul>

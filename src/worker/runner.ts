@@ -5,7 +5,7 @@ import { AppError, randomToken, sha256 } from "@/lib/util";
 import { redactSecretsInText } from "@/lib/audit";
 import { generateStructured, ProviderRejected, DeferredToBatch, type AgentConfigRow } from "@/core/ai/gateway";
 import { processBatches } from "@/core/ai/batch";
-import { AgentOutputSchema, sanitizeProposals, type AgentOutput } from "@/core/ai/schema";
+import { AgentOutputSchema, notificationBody, sanitizeProposals, type AgentOutput } from "@/core/ai/schema";
 import { createWorkflowRun, propagateBlocked } from "@/core/workflows";
 import { dispatchOutbox } from "@/core/outbox";
 import { handlerFor } from "@/agents/registry";
@@ -123,7 +123,7 @@ export async function runTask(task: TaskRow) {
         [task.id, status, JSON.stringify(output), status === "succeeded" ? null : output.summary]);
       if (status === "blocked" || status === "failed") await propagateBlocked(c, task.id, `Bước trước (${task.title}) ${status}: ${output.summary}`);
       if (status === "needs_review" || status === "blocked") {
-        await notifyRoles(c, task.org_id, ["ceo", "marketing"], `task_${status}`, `${status === "blocked" ? "Bị chặn" : "Cần xem"}: ${task.title}`, output.summary, `/tasks/${task.root_id}`, `task:${task.id}:${status}`);
+        await notifyRoles(c, task.org_id, ["ceo", "marketing"], `task_${status}`, `${status === "blocked" ? "Bị chặn" : "Cần xem"}: ${task.title}`, notificationBody(output), `/tasks/${task.root_id}`, `task:${task.id}:${status}`);
       }
     });
     await finishRun(written ? (status === "blocked" ? "blocked" : status === "failed" ? "failed" : "succeeded") : "cancelled", written ? undefined : "LEASE_LOST");

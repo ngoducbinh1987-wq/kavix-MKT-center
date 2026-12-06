@@ -77,10 +77,30 @@ export interface CreatedRun {
   duplicate: boolean;
 }
 
+const PLACEHOLDER_VALUE = /^\s*<?\s*(unknown|n\/?a|null|none|undefined|tbd|todo|\?+|chưa rõ|chua ro|không rõ|khong ro|chưa có|chua co)\s*>?\s*$/i;
+
+/** Drop empty / placeholder values ("<UNKNOWN>", "N/A", "chưa rõ"…) so a missing input stays visibly missing
+ *  instead of being passed downstream as if it were real data. */
+export function cleanParams(params: Record<string, unknown>): Record<string, unknown> {
+  const outp: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(params ?? {})) {
+    if (v === null || v === undefined) continue;
+    if (typeof v === "string") {
+      if (!v.trim() || PLACEHOLDER_VALUE.test(v)) continue;
+      outp[k] = v.trim();
+    } else if (Array.isArray(v)) {
+      const arr = v.filter((x) => !(typeof x === "string" && (!x.trim() || PLACEHOLDER_VALUE.test(x))));
+      outp[k] = arr;
+    } else outp[k] = v;
+  }
+  return outp;
+}
+
 /** Create all tasks of a workflow run in one transaction. Idempotent on runKey. */
 export async function createWorkflowRun(c: PoolClient, input: CreateRunInput): Promise<CreatedRun> {
   const wf = WORKFLOWS[input.workflowId];
   if (!wf) throw new AppError("WORKFLOW_UNKNOWN", `Workflow ${input.workflowId} không tồn tại`);
+  input = { ...input, params: cleanParams(input.params) };
   const runKey = input.runKey ?? `run:${input.workflowId}:${hashJson({ p: input.params, t: Date.now(), r: Math.random() })}`;
   const first = await c.query("select id, root_id from kmc.tasks where org_id = $1 and idempotency_key = $2", [input.orgId, `${runKey}:${wf.steps[0].key}`]);
   if (first.rowCount) {

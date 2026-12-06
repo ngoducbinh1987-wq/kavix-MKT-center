@@ -76,6 +76,17 @@ export async function gscDaily(sa: ServiceAccount, siteUrl: string, from: string
   return out;
 }
 
+export interface GscQuery { query: string; clicks: number; impressions: number; ctr: number; position: number }
+
+/** Search Console: real search queries that showed kavix.vn (whole period, top 200 by impressions).
+ *  Used by A01 to propose SEO keywords from actual demand instead of guessing. */
+export async function gscTopQueries(sa: ServiceAccount, siteUrl: string, from: string, to: string): Promise<GscQuery[]> {
+  const url = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
+  const j = await gpost<{ rows?: { keys: string[]; clicks: number; impressions: number; ctr: number; position: number }[] }>(sa, url, { startDate: from, endDate: to, dimensions: ["query"], rowLimit: 200 });
+  return (j.rows ?? []).map((r) => ({ query: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: Math.round(r.ctr * 10000) / 10000, position: Math.round(r.position * 10) / 10 }))
+    .sort((a, b) => b.impressions - a.impressions);
+}
+
 const GA4_METRICS = ["sessions", "newUsers", "screenPageViews", "engagedSessions", "keyEvents"] as const;
 const gaDate = (d: string) => `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
 

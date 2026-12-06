@@ -4,7 +4,12 @@ import { out, saveArtifact, runArtifact, notifyRoles, aiFeatures, nonUrgent, typ
 import { relevantChunks } from "@/core/ai/context";
 import { safeFetch, type FetchedPage } from "@/core/research/fetch";
 import { buildKpiSnapshot, type KpiSnapshot } from "@/core/reports";
-import { createWorkflowRun, WORKFLOWS } from "@/core/workflows";
+import { cleanParams, createWorkflowRun, WORKFLOWS } from "@/core/workflows";
+import { loadClaims } from "@/core/content";
+import { isClaimUsable } from "@/core/qa/rules";
+import { appUrl } from "@/core/mailer";
+import { notificationBody } from "@/core/ai/schema";
+import type { PoolClient } from "pg";
 import { normalizeProvince, PROVINCES } from "@/core/dealer/provinces";
 import { ictDate, sha256, stripAccents } from "@/lib/util";
 
@@ -124,6 +129,78 @@ const Plan = z.object({
   clarifications: z.array(z.string()).max(5),
 });
 
+const SEO_INTENT = /(seo|bai viet|noi dung|landing|tu khoa|content|luu luong|truy cap|traffic|website|\bweb\b|google|tim kiem)/;
+const DEALER_INTENT = /(dai ly|nha phan phoi|\bnpp\b|dealer|phan phoi)/;
+const HOMEOWNER = /(xay nha|nha o|chu nha|biet thu|gia dinh|ho gia dinh|can ho)/;
+const NEED_KEYWORD = "Cần từ khóa mục tiêu cho bài viết (đặt trong ngoặc kép)";
+
+/** Who the article is for. "chu_nha" = people building their own house (CTA: báo giá, same as contractors). */
+export function inferAudience(text: string): "dai_ly" | "nha_thau" | "chu_nha" {
+  const s = stripAccents(text);
+  if (DEALER_INTENT.test(s) && !/nha thau/.test(s)) return "dai_ly";
+  if (HOMEOWNER.test(s) && !/nha thau/.test(s)) return "chu_nha";
+  return "nha_thau";
+}
+
+const AUDIENCE_LABEL: Record<string, string> = { dai_ly: "đại lý", nha_thau: "nhà thầu", chu_nha: "chủ nhà" };
+
+export interface SeoSignals {
+  queries: { query: string; clicks: number; impressions: number; position: number }[];
+  gscAsOf: string | null;
+  existingKeywords: string[];
+  approvedLines: string[];   // product lines (e.g. "KAVIX F120") that have at least one approved, valid claim
+  anyApprovedClaim: boolean;
+  pendingClaims: { code: string; approvalId: string | null }[];
+}
+export interface SeoProposal { keyword: string; audience: string; source: string; technical: boolean }
+
+const TECH = /(chong chay|iec|tieu chuan|chung nhan|lszh|chong nhieu|silicone|ph\s?\d{2,3}|f\s?120)/;
+
+/** Keyword templates per audience × product line. Used only when Search Console has no usable query yet. */
+const TEMPLATES: { keyword: string; audience: string[]; line: string | null }[] = [
+  { keyword: "cáp tín hiệu chống cháy cho hệ thống báo cháy", audience: ["nha_thau"], line: "KAVIX F120" },
+  { keyword: "cáp chống cháy cho hệ thống loa thông báo khẩn PA/VA", audience: ["nha_thau"], line: "KAVIX F120" },
+  { keyword: "cách chọn cáp tín hiệu chống cháy cho công trình", audience: ["nha_thau"], line: "KAVIX F120" },
+  { keyword: "dây điện chống cháy cho nhà ở", audience: ["chu_nha", "nha_thau"], line: "KAVIX HOMESAFE" },
+  { keyword: "chọn dây điện an toàn khi xây nhà", audience: ["chu_nha"], line: null },
+  { keyword: "cáp điều khiển chống nhiễu cho hệ thống BMS", audience: ["nha_thau"], line: "KAVIX CTRL" },
+  { keyword: "làm đại lý dây cáp điện chống cháy", audience: ["dai_ly"], line: null },
+  { keyword: "nhà phân phối cáp chống cháy tại miền Bắc", audience: ["dai_ly"], line: null },
+];
+
+/** Pick SEO keywords from REAL data first (Search Console queries), then from templates. Never invents an SKU.
+ *  Returns at most one keyword to run now (budget) and the rest as proposals for the CEO. */
+export function proposeSeoKeywords(text: string, sig: SeoSignals): { run: SeoProposal | null; alternatives: SeoProposal[]; notes: string[] } {
+  const audience = inferAudience(text);
+  const taken = new Set(sig.existingKeywords.map((k) => stripAccents(k)));
+  const notes: string[] = [];
+  const fromGsc: SeoProposal[] = sig.queries
+    .filter((q) => q.impressions >= 2 && q.query.trim().split(/\s+/).length >= 2 && !/kavix/.test(stripAccents(q.query)) && !taken.has(stripAccents(q.query)))
+    .map((q) => ({ q, score: q.impressions * (q.position > 3 ? 1.5 : 1) + q.clicks * 5 }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ q }) => ({ keyword: q.query.trim(), audience, technical: TECH.test(stripAccents(q.query)),
+      source: `Search Console${sig.gscAsOf ? ` (đến ${sig.gscAsOf})` : ""}: ${q.impressions} lượt hiển thị, ${q.clicks} click, vị trí TB ${q.position}` }));
+  const fromTpl: SeoProposal[] = TEMPLATES
+    .filter((t) => t.audience.includes(audience) && !taken.has(stripAccents(t.keyword)))
+    .map((t) => ({ keyword: t.keyword, audience, technical: TECH.test(stripAccents(t.keyword)),
+      source: t.line ? `Mẫu từ khóa cho dòng ${t.line}${sig.approvedLines.includes(t.line) ? " (đã có claim duyệt)" : " (chưa có claim duyệt)"}` : "Mẫu từ khóa theo đối tượng",
+      line: t.line }))
+    // lines with an approved claim first: their articles can actually be written
+    .sort((a, b) => Number(!!b.line && sig.approvedLines.includes(b.line)) - Number(!!a.line && sig.approvedLines.includes(a.line)))
+    .map(({ keyword, audience: au, technical, source }) => ({ keyword, audience: au, technical, source }));
+  if (!sig.queries.length) notes.push("Chưa có dữ liệu từ khóa Search Console (đồng bộ lần tới sẽ có) — đề xuất theo mẫu từ khóa của dòng sản phẩm.");
+  const all = [...fromGsc, ...fromTpl];
+  // A technical article without any approved claim would be blocked at the draft step — do not spend budget on it.
+  const runnable = (p: SeoProposal) => !p.technical || sig.anyApprovedClaim;
+  const run = all.find(runnable) ?? null;
+  if (!run && all.length) {
+    notes.push(sig.pendingClaims.length
+      ? `Các từ khóa phù hợp đều là chủ đề kỹ thuật, cần claim đã duyệt. Đang chờ duyệt: ${sig.pendingClaims.map((c) => c.code).join(", ")}.`
+      : "Các từ khóa phù hợp đều là chủ đề kỹ thuật nhưng chưa có claim nào — Kỹ thuật cần nhập phiếu thử nghiệm/datasheet ở Kho kiến thức.");
+  }
+  return { run, alternatives: all.filter((p) => p !== run).slice(0, 4), notes };
+}
+
 /** Rule-based planner: deterministic routing of a CEO request to workflow templates. */
 export function rulePlan(text: string): z.infer<typeof Plan> {
   const s = stripAccents(text);
@@ -134,10 +211,11 @@ export function rulePlan(text: string): z.infer<typeof Plan> {
   const quoted = text.match(/[“"]([^”"]{3,80})[”"]/)?.[1];
   const wf: z.infer<typeof Plan>["workflows"] = [];
   const clar: string[] = [];
-  if (/(dai ly|nha phan phoi|\bnpp\b|nha thau|dealer|phan phoi)/.test(s)) wf.push({ workflow_id: "W02", params: { provinces }, rationale: "Yêu cầu phát triển đại lý/nhà phân phối" });
-  if (/(seo|bai viet|noi dung|landing|tu khoa|content)/.test(s)) {
-    if (quoted) wf.push({ workflow_id: "W03", params: { keyword: quoted, audience: /dai ly/.test(s) ? "dai_ly" : "nha_thau" }, rationale: "Yêu cầu nội dung/SEO" });
-    else clar.push("Cần từ khóa mục tiêu cho bài viết (đặt trong ngoặc kép)");
+  // "nhà thầu" alone is an AUDIENCE (e.g. "thu hút nhà thầu PCCC vào website"), not a request to build a dealer list.
+  if (DEALER_INTENT.test(s) || (/nha thau/.test(s) && !SEO_INTENT.test(s))) wf.push({ workflow_id: "W02", params: { provinces }, rationale: "Yêu cầu phát triển đại lý/nhà phân phối" });
+  if (SEO_INTENT.test(s)) {
+    if (quoted) wf.push({ workflow_id: "W03", params: { keyword: quoted, audience: inferAudience(text) }, rationale: "Yêu cầu nội dung/SEO" });
+    else clar.push(NEED_KEYWORD);
   }
   if (/(thi truong|doi thu|nghien cuu)/.test(s)) {
     if (urls.length) wf.push({ workflow_id: "W01", params: { urls, provinces, question: text.slice(0, 300) }, rationale: "Yêu cầu nghiên cứu thị trường" });
@@ -151,23 +229,88 @@ export function rulePlan(text: string): z.infer<typeof Plan> {
   return { workflows: wf, clarifications: clar };
 }
 
-/** A01 — W10: turn a CEO request into workflow runs (DAG). LLM may choose templates; validated against allowlist. */
+async function loadSeoSignals(c: PoolClient): Promise<SeoSignals & { targetProvinces: string[] }> {
+  const set = async (key: string) => (await c.query("select value from kmc.org_settings where key = $1", [key])).rows[0]?.value ?? null;
+  const gsc = await set("gsc_top_queries");
+  const targets = await set("dealer_targets");
+  const claims = await loadClaims(c);
+  const lines = new Map((await c.query("select sku, product_line from kmc.products")).rows.map((r) => [r.sku as string, r.product_line as string]));
+  const usable = claims.filter((cl) => isClaimUsable(cl, null));
+  const pending = (await c.query(
+    `select cl.code, (select a.id from kmc.approvals a where a.target_id = cl.id and a.status = 'pending' order by a.created_at desc limit 1) as approval_id
+       from kmc.claims cl where cl.status = 'pending' order by cl.created_at`)).rows;
+  return {
+    queries: Array.isArray(gsc?.rows) ? gsc.rows : [],
+    gscAsOf: gsc?.to ?? null,
+    existingKeywords: (await c.query("select keyword from kmc.content_items where keyword is not null and status <> 'cancelled'")).rows.map((r) => r.keyword as string),
+    approvedLines: [...new Set(usable.map((cl) => (cl.product_sku ? lines.get(cl.product_sku) : null)).filter((x): x is string => !!x))],
+    anyApprovedClaim: usable.length > 0,
+    pendingClaims: pending.map((r) => ({ code: r.code as string, approvalId: (r.approval_id as string | null) ?? null })),
+    targetProvinces: Array.isArray(targets?.primary) ? targets.primary : [],
+  };
+}
+
+type PlannedRun = { workflow_id: "W01" | "W02" | "W03" | "W09"; params: Record<string, unknown>; rationale: string };
+type Proposal = { type: string; description: string; owner_role?: string; due_in_hours?: number };
+
+/** Fill what the CEO did not say from real data (GSC queries, approved claims, target provinces) instead of
+ *  running a workflow with placeholders or stopping with a question. Anything not run is returned as a proposal. */
+export function completePlan(text: string, workflows: PlannedRun[], clarifications: string[], sig: SeoSignals & { targetProvinces: string[] }, base: string) {
+  const s = stripAccents(text);
+  const runs: PlannedRun[] = workflows.map((w) => ({ ...w, params: cleanParams(w.params) }));
+  const proposals: Proposal[] = [];
+  const notes: string[] = [];
+  let clar = [...clarifications];
+  const wantsSeo = SEO_INTENT.test(s) || runs.some((w) => w.workflow_id === "W03");
+  const hasKeywordRun = runs.some((w) => w.workflow_id === "W03" && w.params.keyword);
+  if (wantsSeo && !hasKeywordRun) {
+    const p = proposeSeoKeywords(text, sig);
+    for (let i = runs.length - 1; i >= 0; i--) if (runs[i].workflow_id === "W03") runs.splice(i, 1);
+    if (p.run) {
+      runs.push({ workflow_id: "W03", params: { keyword: p.run.keyword, audience: p.run.audience }, rationale: `A01 tự chọn từ khóa "${p.run.keyword}" — ${p.run.source}` });
+      notes.push(`Anh chưa nêu từ khóa nên A01 tự chọn "${p.run.keyword}" (${p.run.source}). Chạy 1 bài trước để giữ ngân sách AI ngày.`);
+    }
+    for (const a of p.alternatives) {
+      proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 72,
+        description: `Viết bài SEO "${a.keyword}" cho ${AUDIENCE_LABEL[a.audience] ?? a.audience} — ${a.source}. Muốn chạy: giao việc «Viết bài SEO "${a.keyword}"».` });
+    }
+    notes.push(...p.notes);
+    clar = clar.filter((c) => c !== NEED_KEYWORD && !/(từ khóa|keyword|đối tượng|audience|sku|sản phẩm)/i.test(c));
+  }
+  for (const w of runs) {
+    if (w.workflow_id === "W03" && !w.params.audience) w.params.audience = inferAudience(text);
+    if (w.workflow_id === "W02" && !(Array.isArray(w.params.provinces) && w.params.provinces.length) && sig.targetProvinces.length) {
+      w.params.provinces = sig.targetProvinces;
+      notes.push(`Chưa nêu tỉnh — dùng tỉnh mục tiêu đã chốt: ${sig.targetProvinces.join(", ")}.`);
+    }
+  }
+  for (const pc of sig.pendingClaims.slice(0, 4)) {
+    proposals.push({ type: "request_approval", owner_role: "ceo", due_in_hours: 24,
+      description: `Duyệt claim ${pc.code} để Agent được viết nội dung kỹ thuật${pc.approvalId ? `: ${base}/approvals/${pc.approvalId}` : " (Kho kiến thức)"}` });
+  }
+  return { runs, proposals, notes, clarifications: clar };
+}
+
+/** A01 — W10: turn a CEO request into workflow runs (DAG). LLM may choose templates; validated against allowlist.
+ *  Missing inputs are filled from real data or turned into concrete proposals — never run with placeholders. */
 export const a01Plan: Handler = async (h) => {
   const text = String(h.task.input_json.request ?? "").slice(0, 2000);
   if (!text.trim()) return out({ status: "blocked", summary: "Yêu cầu trống", missing_inputs: ["Nội dung yêu cầu"] });
   const enabled = await h.db(async (c) => (await c.query("select agent_id from kmc.agent_configs where is_current and enabled")).rows.map((r) => r.agent_id as string));
   // Rule-first planner; the model is consulted only when the rules cannot route the request.
   const ruled = rulePlan(text);
-  const gen = ruled.workflows.length ? ({ mode: "unavailable", reason: "lập kế hoạch bằng luật", inputHash: "" } as const) : await h.llm({
-    instructions: "Chọn quy trình mẫu phù hợp cho yêu cầu của CEO và tham số. W02: phát triển đại lý (params.provinces, params.csv_text nếu có). W03: bài SEO (params.keyword bắt buộc, params.audience dai_ly|nha_thau, params.product_sku). W01: nghiên cứu (params.urls bắt buộc). W09: báo cáo. Thiếu dữ liệu bắt buộc thì đưa vào clarifications.",
+  const gen = ruled.workflows.length || SEO_INTENT.test(stripAccents(text)) ? ({ mode: "unavailable", reason: "lập kế hoạch bằng luật", inputHash: "" } as const) : await h.llm({
+    instructions: "Chọn quy trình mẫu phù hợp cho yêu cầu của CEO và tham số. W02: phát triển đại lý (params.provinces, params.csv_text nếu có). W03: bài SEO (params.keyword, params.audience dai_ly|nha_thau|chu_nha). W01: nghiên cứu (params.urls bắt buộc). W09: báo cáo. Không bao giờ điền giá trị giữ chỗ như <UNKNOWN>; chưa biết thì bỏ trống tham số — hệ thống tự đề xuất từ dữ liệu thật.",
     data: { request: text, enabled_agents: enabled },
     schema: Plan, toolName: "director_plan", mock: () => rulePlan(text),
   });
   const plan = gen.mode === "unavailable" ? ruled : gen.output;
+  const sig = await h.db(loadSeoSignals);
+  const done = completePlan(text, plan.workflows, plan.clarifications, sig, appUrl());
   const created: string[] = [];
   const warnings: string[] = [];
   await h.db(async (c) => {
-    for (const w of plan.workflows) {
+    for (const w of done.runs) {
       const tpl = WORKFLOWS[w.workflow_id];
       const missingAgent = tpl.steps.map((s) => s.agent).filter((a) => !enabled.includes(a));
       if (missingAgent.length) { warnings.push(`${w.workflow_id} cần Agent chưa bật: ${missingAgent.join(", ")}`); continue; }
@@ -176,15 +319,25 @@ export const a01Plan: Handler = async (h) => {
         runKey: `plan:${h.task.id}:${w.workflow_id}:${sha256(JSON.stringify(w.params)).slice(0, 10)}`, title: tpl.name,
       });
       await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [h.task.id, run.rootId]);
-      created.push(`${w.workflow_id} (${tpl.name}) → ${run.rootId}`);
+      created.push(`${w.workflow_id} (${tpl.name}${w.params.keyword ? ` "${w.params.keyword}"` : ""}) → ${run.rootId}`);
     }
   });
+  const summary = [
+    created.length ? `Đã lập ${created.length} chuỗi việc: ${created.join("; ")}` : "Chưa chạy được việc nào — xem đề xuất bên dưới.",
+    ...done.notes,
+  ].join("\n");
   const status = created.length ? "succeeded" : "needs_review";
+  // Proposals must reach the CEO even when the plan itself succeeded (the runner only notifies needs_review/blocked).
+  if (status === "succeeded" && (done.proposals.length || done.clarifications.length)) {
+    await h.db((c) => notifyRoles(c, h.orgId, ["ceo"], "plan_proposals", `Đề xuất của Giám đốc AI: ${text.slice(0, 80)}`,
+      notificationBody({ summary, proposed_actions: done.proposals, missing_inputs: done.clarifications }), `/tasks/${h.task.root_id}`, `plan:${h.task.id}`));
+  }
   return out({
     status,
-    summary: created.length ? `Đã lập ${created.length} chuỗi việc: ${created.join("; ")}` : "Chưa lập được kế hoạch — cần CEO làm rõ",
+    summary,
     warnings: [...warnings, ...(gen.mode === "unavailable" ? [`Lập kế hoạch bằng luật (${gen.reason})`] : [])],
-    missing_inputs: plan.clarifications,
-    artifacts: [{ kind: "dag_plan", title: "Kế hoạch", body: plan }],
+    missing_inputs: done.clarifications,
+    proposed_actions: done.proposals,
+    artifacts: [{ kind: "dag_plan", title: "Kế hoạch", body: { workflows: done.runs, clarifications: done.clarifications } }],
   });
 };

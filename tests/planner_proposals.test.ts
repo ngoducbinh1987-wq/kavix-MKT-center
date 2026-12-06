@@ -1,0 +1,100 @@
+import { describe, it, expect } from "vitest";
+import { rulePlan, inferAudience, proposeSeoKeywords, completePlan, type SeoSignals } from "@/agents/research_director";
+import { cleanParams } from "@/core/workflows";
+import { looksLikeApproval } from "@/core/approvals";
+import { notificationBody } from "@/core/ai/schema";
+import { bodyHtml } from "@/core/mailer";
+
+const BASE = "https://kavix-mkt-center.vercel.app";
+const sig = (p: Partial<SeoSignals & { targetProvinces: string[] }> = {}): SeoSignals & { targetProvinces: string[] } => ({
+  queries: [], gscAsOf: null, existingKeywords: [], approvedLines: [], anyApprovedClaim: false, pendingClaims: [], targetProvinces: [], ...p,
+});
+
+describe("A01 không chạy với tham số giữ chỗ", () => {
+  it("cleanParams bỏ <UNKNOWN>, N/A, chuỗi rỗng", () => {
+    expect(cleanParams({ keyword: "<UNKNOWN>", audience: "<UNKNOWN>", product_sku: "N/A", x: " a ", provinces: ["Hà Nội", "<UNKNOWN>"] }))
+      .toEqual({ x: "a", provinces: ["Hà Nội"] });
+  });
+
+  it("yêu cầu tăng lưu lượng web cho nhà thầu PCCC là SEO, không phải tìm đại lý", () => {
+    const p = rulePlan("tăng lưu lượng truy cập website kavix.vn, thu hút đối tượng khách hàng tiềm năng là nhà thầu PCCC, người xây nhà có thu nhập cao");
+    expect(p.workflows.find((w) => w.workflow_id === "W02")).toBeUndefined();
+    expect(p.clarifications.join(" ")).toContain("từ khóa");
+    // vẫn giữ: phát triển đại lý → W02
+    expect(rulePlan("Phát triển đại lý PCCC tại tỉnh Hưng Yên").workflows[0].workflow_id).toBe("W02");
+  });
+
+  it("đoán đối tượng", () => {
+    expect(inferAudience("thu hút nhà thầu PCCC")).toBe("nha_thau");
+    expect(inferAudience("bài cho người xây nhà")).toBe("chu_nha");
+    expect(inferAudience("tuyển đại lý tại Ninh Bình")).toBe("dai_ly");
+  });
+});
+
+describe("A01 tự đề xuất từ khóa từ dữ liệu thật", () => {
+  const gsc = [
+    { query: "kavix", clicks: 9, impressions: 40, position: 1.2 },                       // thương hiệu → bỏ
+    { query: "dây điện chống cháy cho nhà ở", clicks: 1, impressions: 18, position: 14.2 },
+    { query: "cáp tín hiệu chống cháy 2x1.5", clicks: 0, impressions: 9, position: 22 },
+    { query: "cáp", clicks: 0, impressions: 50, position: 60 },                           // 1 từ → bỏ
+  ];
+
+  it("ưu tiên truy vấn Search Console, bỏ truy vấn thương hiệu và 1 từ", () => {
+    const r = proposeSeoKeywords("phát triển SEO web kavix.vn", sig({ queries: gsc, anyApprovedClaim: true, gscAsOf: "2026-12-05" }));
+    expect(r.run?.keyword).toBe("dây điện chống cháy cho nhà ở");
+    expect(r.run?.source).toContain("Search Console");
+    expect(r.alternatives.map((a) => a.keyword)).toContain("cáp tín hiệu chống cháy 2x1.5");
+    expect(r.alternatives.map((a) => a.keyword)).not.toContain("kavix");
+  });
+
+  it("không có claim duyệt thì không tốn ngân sách cho bài kỹ thuật, nêu claim đang chờ", () => {
+    const r = proposeSeoKeywords("phát triển SEO web kavix.vn", sig({ queries: gsc, pendingClaims: [{ code: "CLM-X", approvalId: "a1" }] }));
+    expect(r.run).toBeNull();
+    expect(r.notes.join(" ")).toContain("CLM-X");
+    expect(r.alternatives.length).toBeGreaterThan(0);
+  });
+
+  it("chưa có dữ liệu GSC: dùng mẫu từ khóa, ưu tiên dòng đã có claim", () => {
+    const r = proposeSeoKeywords("phát triển SEO web kavix.vn", sig({ anyApprovedClaim: true, approvedLines: ["KAVIX F120"] }));
+    expect(r.run?.keyword).toContain("cáp tín hiệu chống cháy");
+    expect(r.notes.join(" ")).toContain("Chưa có dữ liệu từ khóa");
+  });
+
+  it("completePlan thay W03 <UNKNOWN> bằng từ khóa thật, kèm đề xuất và link duyệt claim", () => {
+    const d = completePlan(
+      "phát triển SEO web kavix.vn",
+      [{ workflow_id: "W03", params: { keyword: "<UNKNOWN>", audience: "<UNKNOWN>", product_sku: "<UNKNOWN>" }, rationale: "x" }],
+      ["Từ khóa SEO mục tiêu là gì?", "Có cần W02 không?"],
+      sig({ queries: gsc, anyApprovedClaim: true, pendingClaims: [{ code: "CLM-F120-KV15S2LZ-IEC60331-21", approvalId: "ap-1" }] }),
+      BASE,
+    );
+    const w03 = d.runs.filter((w) => w.workflow_id === "W03");
+    expect(w03).toHaveLength(1);
+    expect(w03[0].params).toEqual({ keyword: "dây điện chống cháy cho nhà ở", audience: "nha_thau" });
+    expect(JSON.stringify(d.runs)).not.toContain("UNKNOWN");
+    expect(d.proposals.some((p) => p.description.includes(`${BASE}/approvals/ap-1`))).toBe(true);
+    expect(d.clarifications).toEqual(["Có cần W02 không?"]);
+  });
+
+  it("W02 thiếu tỉnh thì dùng tỉnh mục tiêu đã chốt", () => {
+    const d = completePlan("phát triển đại lý", [{ workflow_id: "W02", params: { provinces: [] }, rationale: "x" }], [], sig({ targetProvinces: ["Ninh Bình", "Hà Nội"] }), BASE);
+    expect(d.runs[0].params.provinces).toEqual(["Ninh Bình", "Hà Nội"]);
+  });
+});
+
+describe("Duyệt và thông báo", () => {
+  it("ghi chú kiểu 'ok' khi bấm Từ chối bị coi là bấm nhầm", () => {
+    for (const n of ["ok", "OK", "Ok.", "đồng ý", "duyệt", "oke"]) expect(looksLikeApproval(n)).toBe(true);
+    for (const n of ["Sai số phiếu thử nghiệm", "không ok vì thiếu SKU", "chưa đủ chứng cứ"]) expect(looksLikeApproval(n)).toBe(false);
+  });
+
+  it("thông báo gồm đề xuất và việc cần bổ sung; email giữ xuống dòng và link", () => {
+    const body = notificationBody({ summary: "Bị chặn", proposed_actions: [{ type: "request_approval", description: `Duyệt claim X: ${BASE}/approvals/1` }], missing_inputs: ["Claim kỹ thuật"] });
+    expect(body).toContain("Đề xuất:\n1. Duyệt claim X");
+    expect(body).toContain("Cần bổ sung:\n- Claim kỹ thuật");
+    const html = bodyHtml(body);
+    expect(html).toContain("<br>");
+    expect(html).toContain(`<a href="${BASE}/approvals/1">/approvals/1</a>`);
+    expect(bodyHtml("<script>")).toBe("&lt;script&gt;");
+  });
+});

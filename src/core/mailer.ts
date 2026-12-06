@@ -7,7 +7,7 @@ import { killSwitchActive } from "./control";
 import { sendMail, smtpConfigFromEnv } from "./adapters/email";
 import type { Kpi, ReportItem } from "./reports";
 
-export const DEFAULT_KINDS = ["ceo_report", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned"];
+export const DEFAULT_KINDS = ["ceo_report", "plan_proposals", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned"];
 const MAX_PER_TICK = 20;
 const MAX_AGE_H = 24; // never email stale notifications (e.g. a backlog from before email was turned on)
 
@@ -16,13 +16,21 @@ export function appUrl() {
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
+/** Plain-text notification body → HTML: keeps line breaks, turns links to this app into clickable links. */
+export function bodyHtml(body: string): string {
+  const base = appUrl();
+  return esc(body)
+    .replace(/https?:\/\/[^\s<]+/g, (u) => (u.startsWith(base) ? `<a href="${u}">${u.slice(base.length) || "/"}</a>` : u))
+    .replace(/\n/g, "<br>");
+}
+
 const fmt = (k: Kpi) => (k.value === null ? "N/A" : k.unit === "vnd" ? `${Math.round(k.value).toLocaleString("vi-VN")} đ` : k.value.toLocaleString("vi-VN"));
 
 /** Text + HTML for one notification. CEO reports include the KPI table from kmc.reports. */
 export async function renderEmail(c: PoolClient, n: { kind: string; title: string; body: string | null; link: string | null; dedupe_key: string | null }) {
   const link = n.link ? appUrl() + (n.link.startsWith("/") ? n.link : `/${n.link}`) : appUrl();
   const lines: string[] = [n.title, "", n.body ?? ""];
-  let html = `<p style="font:15px/1.5 Arial,sans-serif"><b>${esc(n.title)}</b></p>${n.body ? `<p style="font:14px/1.5 Arial,sans-serif">${esc(n.body)}</p>` : ""}`;
+  let html = `<p style="font:15px/1.5 Arial,sans-serif"><b>${esc(n.title)}</b></p>${n.body ? `<p style="font:14px/1.5 Arial,sans-serif">${bodyHtml(n.body)}</p>` : ""}`;
   const date = n.kind === "ceo_report" ? n.dedupe_key?.match(/^report:(\d{4}-\d{2}-\d{2})/)?.[1] : undefined;
   if (date) {
     const r = (await c.query("select body from kmc.reports where report_type = 'ceo_daily' and report_date = $1", [date])).rows[0];

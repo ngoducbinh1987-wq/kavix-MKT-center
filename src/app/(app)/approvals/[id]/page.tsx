@@ -87,12 +87,17 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
           <h2>Quyết định</h2>
           <form action={decideApprovalAction} className="stack">
             <Hidden name="id" value={a.id} /><Hidden name="hash" value={a.artifact_hash} />
-            <textarea name="note" placeholder="Ghi chú (bắt buộc khi từ chối)" maxLength={1000} />
-            <div className="row">
-              <button name="decision" value="approve" className="primary" style={{ flex: 1 }}>Duyệt phiên bản này</button>
-              <button name="decision" value="reject" className="danger" style={{ flex: 1 }}>Từ chối</button>
-            </div>
+            <textarea name="note" placeholder="Ghi chú khi duyệt (không bắt buộc)" maxLength={1000} />
+            <button name="decision" value="approve" className="primary full">Duyệt phiên bản này</button>
           </form>
+          <details style={{ marginTop: 12 }}>
+            <summary className="muted">Từ chối…</summary>
+            <form action={decideApprovalAction} className="stack" style={{ marginTop: 8 }}>
+              <Hidden name="id" value={a.id} /><Hidden name="hash" value={a.artifact_hash} />
+              <textarea name="note" placeholder="Lý do từ chối (bắt buộc)" maxLength={1000} required minLength={5} />
+              <button name="decision" value="reject" className="danger full">Xác nhận từ chối</button>
+            </form>
+          </details>
         </section>
       ) : a.status === "pending" && !a.stale ? (
         <p className="muted">{a.requested_by_user === u.userId ? "Bạn là người đề xuất nên không được tự duyệt." : "Vai trò của bạn không có quyền duyệt loại này."}</p>

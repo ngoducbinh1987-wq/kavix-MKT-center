@@ -50,6 +50,12 @@ export interface Decider {
   orgId: string;
 }
 
+/** A rejection whose note only says "ok / đồng ý / duyệt" is almost certainly a mis-click on the wrong button. */
+export function looksLikeApproval(note: string): boolean {
+  const n = note.trim().toLowerCase().normalize("NFC").replace(/[.!,\s]+$/g, "");
+  return /^(ok|oke|okay|okie|ok\s?nhé|ok\s?nhe|yes|y|đồng ý|dong y|duyệt|duyet|được|duoc|đạt|dat|chuẩn|chuan|good|👍)$/.test(n);
+}
+
 /** Approve/reject exactly one hash. The approver must hold the right permission and cannot be the requester. */
 export async function decideApproval(c: PoolClient, who: Decider, approvalId: string, decision: "approved" | "rejected", note: string, expectedHash: string) {
   const ap = (await c.query("select * from kmc.approvals where id = $1 for update", [approvalId])).rows[0];
@@ -66,6 +72,9 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
     if (!v || v.hash !== ap.artifact_hash) throw await deny("SUPERSEDED", "Nội dung đã được sửa sau khi gửi duyệt — cần QA và gửi duyệt lại", 409);
   }
   if (decision === "rejected" && !note.trim()) throw new AppError("NOTE_REQUIRED", "Từ chối phải ghi lý do", 422);
+  if (decision === "rejected" && looksLikeApproval(note)) {
+    throw new AppError("NOTE_LOOKS_LIKE_APPROVAL", `Ghi chú "${note.trim()}" giống đồng ý nhưng bạn bấm Từ chối. Muốn duyệt thì bấm "Duyệt"; muốn từ chối thì ghi rõ lý do.`, 422);
+  }
 
   await c.query("update kmc.approvals set status = $2, approver_id = $3, decision_note = $4, decided_at = now() where id = $1", [approvalId, decision, who.userId, note || null]);
   if (ap.target_type === "content_item" && decision === "approved") {

@@ -85,7 +85,7 @@ export default async function KnowledgePage({ searchParams }: { searchParams: SP
               {x.status === "pending" && can(u.role, "knowledge.approve") && (
                 <div className="row" style={{ marginTop: 4 }}>
                   <form action={decideDocAction}><Hidden name="id" value={x.id} /><Hidden name="decision" value="approve" /><button className="small primary">Duyệt</button></form>
-                  <form action={decideDocAction}><Hidden name="id" value={x.id} /><Hidden name="decision" value="reject" /><button className="small">Từ chối</button></form>
+                  <details><summary className="muted">Từ chối…</summary><form action={decideDocAction}><Hidden name="id" value={x.id} /><Hidden name="decision" value="reject" /><button className="small danger">Xác nhận từ chối</button></form></details>
                 </div>
               )}
             </li>
