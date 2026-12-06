@@ -4,6 +4,7 @@ import { testConnection, wpDraftConfig } from "./adapters/wordpress";
 import { serviceAccountFromEnv } from "./adapters/google";
 import { smtpConfigFromEnv, verifySmtp } from "./adapters/email";
 import { fetchProvider } from "./sync";
+import { aiMode, providerHeaders, providerUrl } from "./ai/gateway";
 import { AppError, ictDate } from "@/lib/util";
 
 export const TESTABLE = ["wordpress", "anthropic", "openai", "website_form", "gsc", "ga4", "email_internal"];
@@ -19,8 +20,20 @@ export async function testIntegration(c: PoolClient, provider: string): Promise<
     return r;
   }
   if (provider === "anthropic" || provider === "openai") {
-    const has = !!process.env[provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"];
-    return { ok: has, detail: has ? "Có API key trên máy chủ (chưa gọi model — tránh phát sinh chi phí)" : "Chưa có API key trên máy chủ" };
+    const env = provider === "anthropic" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
+    if (!process.env[env]) return { ok: false, detail: `Chưa có ${env} trên máy chủ` };
+    // Free check: list models (no tokens billed). Also confirm the routed models exist for this key.
+    const res = await fetch(providerUrl(provider, "/v1/models?limit=1000"), { headers: providerHeaders(provider), signal: AbortSignal.timeout(15_000) }).catch((e) => e as Error);
+    if (res instanceof Error) return { ok: false, detail: `Không gọi được ${provider}: ${res.message}` };
+    if (!res.ok) return { ok: false, detail: `${provider} từ chối key: HTTP ${res.status}` };
+    const ids = new Set((((await res.json().catch(() => ({}))) as { data?: { id: string }[] }).data ?? []).map((m) => m.id));
+    const wanted = (await c.query("select distinct model from kmc.model_prices where provider = $1", [provider])).rows.map((r) => r.model as string);
+    const missing = wanted.filter((m) => !ids.has(m));
+    const routes = (await c.query("select tier, model from kmc.model_routes where enabled and provider = $1 order by tier", [provider])).rows.map((r) => `${r.tier}=${r.model}`);
+    return {
+      ok: true, // key works; an unlisted model is only a warning (aliases may not appear in the list)
+      detail: `Key hợp lệ (${ids.size} model, AI_MODE=${aiMode()}). ${routes.length ? `Đang dùng: ${routes.join(", ")}.` : "Chưa gán tầng nào."}${missing.length ? ` Lưu ý: danh sách model của key không có ${missing.join(", ")} — kiểm tra tên model` : ""}`,
+    };
   }
   if (provider === "website_form") {
     const has = !!process.env.WEBHOOK_SECRET_WEBSITE_FORM;
