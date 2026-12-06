@@ -21,15 +21,32 @@ const Extract = z.object({
 /** A02 — fetch permitted public pages, keep evidence, extract facts tied to real URLs. */
 export const a02Research: Handler = async (h) => {
   const inp = h.task.input_json as { urls?: string[]; question?: string; provinces?: string[] };
-  const urls = [...new Set((inp.urls ?? []).filter((u) => /^https?:\/\//.test(u)))].slice(0, 15);
-  if (!urls.length) return out({ status: "blocked", summary: "Chưa có danh sách nguồn công khai", missing_inputs: ["Danh sách URL nguồn công khai được phép thu thập (báo cáo ngành, danh bạ, trang đối thủ)"] });
+  const urls: string[] = [...new Set((inp.urls ?? []).filter((u) => /^https?:\/\//.test(u)))].slice(0, 15);
+  if (!urls.length) {
+    // Proactive: use the org's saved public sources before asking anyone.
+    const saved = await h.db(async (c) => (await c.query("select value from kmc.org_settings where key = 'research_sources'")).rows[0]?.value ?? null);
+    for (const u of (Array.isArray(saved?.urls) ? saved.urls : []) as string[]) if (/^https?:\/\//.test(u) && urls.length < 15) urls.push(u);
+  }
+  if (!urls.length) {
+    const where = (inp.provinces ?? []).join(", ") || "các tỉnh mục tiêu";
+    return out({
+      status: "blocked",
+      summary: `Chưa có nguồn công khai nào để nghiên cứu (${where}). A02 chỉ trích dữ kiện từ trang có thật nên cần ít nhất 1 URL.`,
+      missing_inputs: ["Danh sách URL nguồn công khai được phép thu thập"],
+      proposed_actions: [
+        { type: "create_task", owner_role: "ceo", due_in_hours: 48, description: `Giao lại kèm URL, ví dụ: «Nghiên cứu thị trường cáp chống cháy tại ${where}: https://… , https://…» (website đối thủ, trang tin ngành PCCC/xây dựng, danh bạ hiệp hội).` },
+        { type: "update_brief", owner_role: "marketing", due_in_hours: 72, description: "Lưu danh sách nguồn công khai dùng chung (Cài đặt → research_sources) để lần sau A02 tự dùng, không phải hỏi lại." },
+      ],
+    });
+  }
   const pages: FetchedPage[] = [];
   const warnings: string[] = [];
   for (const u of urls) {
     await h.checkpoint();
     try { pages.push(await safeFetch(u)); } catch (e) { warnings.push(`Không thu thập được ${u}: ${(e as Error).message}`); }
   }
-  if (!pages.length) return out({ status: "failed", summary: "Không thu thập được nguồn nào", warnings });
+  if (!pages.length) return out({ status: "needs_review", summary: `Không đọc được nguồn nào trong ${urls.length} URL (trang chặn, lỗi hoặc không công khai).`, warnings,
+    proposed_actions: [{ type: "create_task", owner_role: "marketing", due_in_hours: 48, description: "Thay bằng URL công khai khác (trang tin, danh bạ, website doanh nghiệp) rồi giao lại; xem lý do từng URL ở mục lưu ý." }] });
   const fetched = new Set(pages.map((p) => p.finalUrl));
   const gen = await h.llm({
     instructions: `Câu hỏi nghiên cứu: ${inp.question ?? "Nhu cầu cáp chống cháy/cáp tín hiệu cho PCCC, M&E theo tỉnh"}. Trích dữ kiện CÓ TRONG nguồn, source_ref phải là URL nguồn. Suy luận đặt is_inference=true.`,
@@ -154,6 +171,7 @@ export interface SeoSignals {
 }
 export interface SeoProposal { keyword: string; audience: string; source: string; technical: boolean }
 
+const BRAND_QUERY = /(kavix|heizka|\bbmt\b|cap chuyen dung|cong ty co phan|ihn)/;
 const TECH = /(chong chay|iec|tieu chuan|chung nhan|lszh|chong nhieu|silicone|ph\s?\d{2,3}|f\s?120)/;
 
 /** Keyword templates per audience × product line. Used only when Search Console has no usable query yet. */
@@ -175,7 +193,9 @@ export function proposeSeoKeywords(text: string, sig: SeoSignals): { run: SeoPro
   const taken = new Set(sig.existingKeywords.map((k) => stripAccents(k)));
   const notes: string[] = [];
   const fromGsc: SeoProposal[] = sig.queries
-    .filter((q) => q.impressions >= 2 && q.query.trim().split(/\s+/).length >= 2 && !/kavix/.test(stripAccents(q.query)) && !taken.has(stripAccents(q.query)))
+    // real demand only: not brand/company-name searches, not ID-like strings; few impressions are fine if already near page 1–3
+    .filter((q) => (q.impressions >= 2 || q.position <= 30) && q.query.trim().split(/\s+/).length >= 2 && !BRAND_QUERY.test(stripAccents(q.query))
+      && !/\d{6,}/.test(q.query) && !taken.has(stripAccents(q.query)))
     .map((q) => ({ q, score: q.impressions * (q.position > 3 ? 1.5 : 1) + q.clicks * 5 }))
     .sort((a, b) => b.score - a.score)
     .map(({ q }) => ({ keyword: q.query.trim(), audience, technical: TECH.test(stripAccents(q.query)),
@@ -212,7 +232,7 @@ export function rulePlan(text: string): z.infer<typeof Plan> {
   const wf: z.infer<typeof Plan>["workflows"] = [];
   const clar: string[] = [];
   // "nhà thầu" alone is an AUDIENCE (e.g. "thu hút nhà thầu PCCC vào website"), not a request to build a dealer list.
-  if (DEALER_INTENT.test(s) || (/nha thau/.test(s) && !SEO_INTENT.test(s))) wf.push({ workflow_id: "W02", params: { provinces }, rationale: "Yêu cầu phát triển đại lý/nhà phân phối" });
+  if (DEALER_INTENT.test(s) || (/nha thau/.test(s) && !SEO_INTENT.test(s))) wf.push({ workflow_id: "W02", params: urls.length ? { provinces, company_urls: urls } : { provinces }, rationale: "Yêu cầu phát triển đại lý/nhà phân phối" });
   if (SEO_INTENT.test(s)) {
     if (quoted) wf.push({ workflow_id: "W03", params: { keyword: quoted, audience: inferAudience(text) }, rationale: "Yêu cầu nội dung/SEO" });
     else clar.push(NEED_KEYWORD);
@@ -229,7 +249,7 @@ export function rulePlan(text: string): z.infer<typeof Plan> {
   return { workflows: wf, clarifications: clar };
 }
 
-async function loadSeoSignals(c: PoolClient): Promise<SeoSignals & { targetProvinces: string[] }> {
+export async function loadSeoSignals(c: PoolClient): Promise<SeoSignals & { targetProvinces: string[] }> {
   const set = async (key: string) => (await c.query("select value from kmc.org_settings where key = $1", [key])).rows[0]?.value ?? null;
   const gsc = await set("gsc_top_queries");
   const targets = await set("dealer_targets");
@@ -283,6 +303,18 @@ export function completePlan(text: string, workflows: PlannedRun[], clarificatio
       w.params.provinces = sig.targetProvinces;
       notes.push(`Chưa nêu tỉnh — dùng tỉnh mục tiêu đã chốt: ${sig.targetProvinces.join(", ")}.`);
     }
+  }
+  if (!runs.length && !wantsSeo) {
+    // Nothing routable (e.g. "lập phương án marketing", "hướng đi tháng tới"): A01 drafts the options itself from data.
+    const seo = proposeSeoKeywords(text, sig);
+    const kws = [seo.run, ...seo.alternatives].filter((x): x is SeoProposal => !!x).slice(0, 3);
+    if (kws.length) proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 72,
+      description: `SEO kéo nhà thầu/chủ nhà vào kavix.vn: viết ${kws.length} bài — ${kws.map((k) => `"${k.keyword}"`).join(", ")}. Muốn chạy: giao việc «Viết bài SEO "${kws[0].keyword}"».` });
+    if (sig.targetProvinces.length) proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 72,
+      description: `Phát triển đại lý tại ${sig.targetProvinces.join(", ")}: A07 chấm điểm doanh nghiệp; cần CSV hoặc website doanh nghiệp (${base}/crm?tab=import). Muốn chạy: giao việc «Phát triển đại lý tại ${sig.targetProvinces[0]}».` });
+    proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 24, description: "Theo dõi KPI hằng ngày (lead, yêu cầu báo giá, lượt truy cập, chi phí) — đã chạy tự động mỗi sáng; giao «Báo cáo KPI tuần này» để xem ngay." });
+    notes.push("Yêu cầu chưa khớp quy trình tự động nào — A01 lập sẵn các phương án dưới đây từ dữ liệu hiện có, anh chọn phương án để chạy.");
+    clar = clar.filter((c) => !/chưa có quy trình tự động|Chưa xác định được loại việc/.test(c));
   }
   for (const pc of sig.pendingClaims.slice(0, 4)) {
     proposals.push({ type: "request_approval", owner_role: "ceo", due_in_hours: 24,

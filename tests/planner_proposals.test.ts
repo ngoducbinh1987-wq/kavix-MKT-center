@@ -47,6 +47,21 @@ describe("A01 tự đề xuất từ khóa từ dữ liệu thật", () => {
     expect(r.alternatives.map((a) => a.keyword)).not.toContain("kavix");
   });
 
+  it("dữ liệu GSC thật của kavix.vn 06/12: bỏ truy vấn thương hiệu/tên công ty/mã số, chọn câu hỏi gần trang 1", () => {
+    const real = [
+      { query: "1001335258", clicks: 1, impressions: 15, position: 5 },
+      { query: "kavix", clicks: 8, impressions: 11, position: 8.5 },
+      { query: "công ty cổ phần cáp chuyên dụng bmt", clicks: 1, impressions: 8, position: 3 },
+      { query: "cáp không chứa halogen", clicks: 0, impressions: 1, position: 83 },
+      { query: "kavix net", clicks: 0, impressions: 1, position: 81 },
+      { query: "pvc cháy sinh ra khí gì", clicks: 0, impressions: 1, position: 11 },
+    ];
+    const r = proposeSeoKeywords("phát triển SEO web kavix.vn", sig({ queries: real }));
+    expect(r.run?.keyword).toBe("pvc cháy sinh ra khí gì");
+    expect(JSON.stringify(r)).not.toContain("bmt");
+    expect(JSON.stringify(r)).not.toContain("1001335258");
+  });
+
   it("không có claim duyệt thì không tốn ngân sách cho bài kỹ thuật, nêu claim đang chờ", () => {
     const r = proposeSeoKeywords("phát triển SEO web kavix.vn", sig({ queries: gsc, pendingClaims: [{ code: "CLM-X", approvalId: "a1" }] }));
     expect(r.run).toBeNull();
@@ -74,6 +89,22 @@ describe("A01 tự đề xuất từ khóa từ dữ liệu thật", () => {
     expect(JSON.stringify(d.runs)).not.toContain("UNKNOWN");
     expect(d.proposals.some((p) => p.description.includes(`${BASE}/approvals/ap-1`))).toBe(true);
     expect(d.clarifications).toEqual(["Có cần W02 không?"]);
+  });
+
+  it("yêu cầu không khớp quy trình: A01 tự lập phương án thay vì nói không", () => {
+    const d = completePlan("lên kế hoạch chạy marketing online cho Kavix", [], ["Lập phương án marketing tổng thể chưa có quy trình tự động — cần Claude/CEO soạn phương án"],
+      sig({ anyApprovedClaim: true, approvedLines: ["KAVIX F120"], targetProvinces: ["Ninh Bình", "Phú Thọ"] }), BASE);
+    expect(d.runs).toHaveLength(0);
+    expect(d.clarifications).toHaveLength(0);
+    const all = d.proposals.map((p) => p.description).join("\n");
+    expect(all).toContain("Viết bài SEO");
+    expect(all).toContain("Phát triển đại lý tại Ninh Bình, Phú Thọ");
+    expect(d.notes.join(" ")).toContain("A01 lập sẵn các phương án");
+  });
+
+  it("đại lý kèm website: chuyển URL cho A07 tự đọc", () => {
+    const w = rulePlan("Phát triển đại lý tại Ninh Bình: https://a.vn , https://b.vn").workflows[0];
+    expect(w).toMatchObject({ workflow_id: "W02", params: { company_urls: ["https://a.vn", "https://b.vn"] } });
   });
 
   it("W02 thiếu tỉnh thì dùng tỉnh mục tiêu đã chốt", () => {

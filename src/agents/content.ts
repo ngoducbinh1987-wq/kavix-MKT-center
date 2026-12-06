@@ -8,6 +8,7 @@ import { isClaimUsable, extractUrls, type ApprovedClaim, type Finding } from "@/
 import { requestApproval } from "@/core/approvals";
 import { stripAccents } from "@/lib/util";
 import { appUrl } from "@/core/mailer";
+import { loadSeoSignals, proposeSeoKeywords } from "./research_director";
 
 interface InventoryPage { url: string; title: string }
 async function inventory(c: PoolClient): Promise<{ urls: string[]; pages: InventoryPage[] }> {
@@ -42,9 +43,21 @@ const BriefOutline = z.object({ outline: z.array(z.string()).min(3).max(10), not
 /** A03 — content brief with real target URLs only. */
 export const a03Brief: Handler = async (h) => {
   const inp = h.task.input_json as { keyword?: string; audience?: string; product_sku?: string; target_url?: string; intent?: string };
-  const keyword = (inp.keyword ?? "").trim();
-  if (!keyword) return out({ status: "blocked", summary: "Thiếu từ khóa", missing_inputs: ["Từ khóa mục tiêu"] });
-  const audience = inp.audience ?? "nha_thau";
+  let keyword = (inp.keyword ?? "").trim();
+  let audience = inp.audience ?? "nha_thau";
+  const picked: string[] = [];
+  if (!keyword) {
+    // Proactive: choose the keyword from real search data / approved product lines instead of stopping.
+    const sig = await h.db(loadSeoSignals);
+    const p = proposeSeoKeywords(String((inp as { request?: string }).request ?? ""), sig);
+    if (!p.run) {
+      return out({ status: "blocked", summary: `Chưa có từ khóa và chưa chọn được từ khóa viết được ngay. ${p.notes.join(" ")}`.trim(), missing_inputs: ["Từ khóa mục tiêu"],
+        proposed_actions: p.alternatives.map((a) => ({ type: "create_task", owner_role: "ceo", due_in_hours: 72, description: `Viết bài SEO "${a.keyword}" — ${a.source}.` })) });
+    }
+    keyword = p.run.keyword;
+    audience = inp.audience ?? p.run.audience;
+    picked.push(`A03 tự chọn từ khóa "${keyword}" (${p.run.source}).`);
+  }
   const intent = inp.intent ?? classifyIntent(keyword);
 
   const prep = await h.db(async (c) => {
@@ -97,7 +110,7 @@ export const a03Brief: Handler = async (h) => {
     status: prep.cann.length ? "needs_review" : "succeeded",
     summary: `Brief "${keyword}" — intent ${intent}, CTA "${cta.text}", ${prep.usable.length} claim đã duyệt, ${prep.pending.length} claim chờ duyệt.${prep.cann.length ? " Có nguy cơ trùng chủ đề — cần người xem." : ""}`,
     artifacts: [{ kind: "content_brief", title: brief.keyword, ref: aid }],
-    warnings: [...warnings, ...prep.cann], missing_inputs: missing,
+    warnings: [...picked, ...warnings, ...prep.cann], missing_inputs: missing,
   });
 };
 
@@ -314,7 +327,14 @@ export const a10ContentQa: Handler = async (h) => {
     return out({ status: "succeeded", summary: `QA FAIL v${prep.v.version}: ${fails.length} lỗi → trả về A04 sửa (vòng ${round}/2)`, warnings: fails.map((f) => f.message) });
   }
   await h.db((c) => c.query("update kmc.content_items set status = 'blocked' where id = $1", [prep.item.id]));
-  return out({ status: "blocked", summary: `QA FAIL sau 2 vòng tự sửa — chờ người xử lý (${fails.length} lỗi)`, warnings: fails.map((f) => f.message) });
+  const base = appUrl();
+  const needClaim = fails.some((f) => /^R[12]_/.test(f.rule));
+  return out({ status: "blocked", summary: `QA FAIL sau 2 vòng tự sửa — còn ${fails.length} lỗi, cần người sửa tay rồi chạy QA lại.`, warnings: fails.map((f) => f.message),
+    proposed_actions: [
+      ...fails.slice(0, 5).map((f) => ({ type: "update_brief", owner_role: "marketing", due_in_hours: 24, description: `Sửa: ${f.message}${f.excerpt ? ` (đoạn: "${String(f.excerpt).slice(0, 80)}")` : ""}` })),
+      { type: "flag_for_review", owner_role: "marketing", due_in_hours: 24, description: `Mở bài để sửa: ${base}/content/${prep.item.id}` },
+      ...(needClaim ? [{ type: "request_approval", owner_role: "technical", due_in_hours: 48, description: `Lỗi liên quan claim/tiêu chuẩn: bỏ câu đó, hoặc Kỹ thuật duyệt claim phù hợp ở ${base}/knowledge` }] : []),
+    ] });
 };
 
 /** A01 — W03 final step: request approval for the exact QA-passed hash. */

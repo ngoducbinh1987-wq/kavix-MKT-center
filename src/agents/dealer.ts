@@ -1,3 +1,4 @@
+import { appUrl } from "@/core/mailer";
 import { importCompanies, parseCsv, rescoreCompany, getScoreTargets, toCsv } from "@/core/dealer/import";
 import type { RawCompany } from "@/core/dealer/normalize";
 import { normalizeProvince } from "@/core/dealer/provinces";
@@ -29,6 +30,17 @@ export function rowsFromCsv(text: string): RawCompany[] {
   });
 }
 
+/** Concrete ways to get dealer sources — A07 never just says "no data". */
+function sourceProposals(provinces: string[]) {
+  const where = provinces.join(", ");
+  const base = appUrl();
+  return [
+    { type: "create_task", owner_role: "sales", due_in_hours: 48, description: `Sales tải CSV doanh nghiệp PCCC/M&E/điện tại ${where} (cột: tên, tỉnh, website hoặc URL nguồn, SĐT công ty) tại ${base}/crm?tab=import — A07 tự chuẩn hóa, gộp trùng, chấm điểm.` },
+    { type: "create_task", owner_role: "ceo", due_in_hours: 48, description: `Hoặc giao kèm website doanh nghiệp: «Phát triển đại lý tại ${provinces[0] ?? "Hà Nội"}: https://… , https://…» — A07 tự đọc trang và lập hồ sơ.` },
+    { type: "create_task", owner_role: "marketing", due_in_hours: 72, description: `Hoặc nghiên cứu nguồn trước (A02): «Nghiên cứu thị trường đại lý điện/PCCC tại ${where}: <URL danh bạ, hiệp hội, sàn B2B>».` },
+  ];
+}
+
 /** A07 — import / verify / dedupe / score. Never contacts anyone. */
 export const a07Prospect: Handler = async (h) => {
   const inp = h.task.input_json as { rows?: RawCompany[]; csv_text?: string; company_urls?: string[]; provinces?: string[]; source_name?: string };
@@ -52,7 +64,8 @@ export const a07Prospect: Handler = async (h) => {
   return h.db(async (c) => {
     if (!rows.length) {
       if (!provinces.length) {
-        return out({ status: "blocked", summary: "Không có nguồn doanh nghiệp để xử lý", missing_inputs: ["CSV doanh nghiệp từ Sales hoặc nguồn công khai được phép (cột bắt buộc: tên, URL nguồn)", "Hoặc danh sách website doanh nghiệp"] });
+        return out({ status: "blocked", summary: "Không có nguồn doanh nghiệp và chưa có tỉnh để lọc CRM.", missing_inputs: ["CSV doanh nghiệp từ Sales hoặc nguồn công khai được phép (cột bắt buộc: tên, URL nguồn)", "Hoặc danh sách website doanh nghiệp"],
+          proposed_actions: sourceProposals(["các tỉnh mục tiêu"]) });
       }
       // No new source: re-score and prioritise what is already in CRM for those provinces.
       const targets = await getScoreTargets(c);
@@ -65,6 +78,7 @@ export const a07Prospect: Handler = async (h) => {
         summary: ids.length ? `Không có nguồn mới. Đã chấm lại ${ids.length} doanh nghiệp sẵn có tại ${provinces.join(", ")}.` : `Chưa có doanh nghiệp nào tại ${provinces.join(", ")} trong CRM.`,
         artifacts: [{ kind: "prospect_batch", title: "Danh sách", ref: aid }],
         missing_inputs: [`Nguồn doanh nghiệp mới cho ${provinces.join(", ")} (CSV từ Sales hoặc danh bạ công khai đã kiểm tra điều khoản)`],
+        proposed_actions: sourceProposals(provinces),
         warnings,
       });
     }
