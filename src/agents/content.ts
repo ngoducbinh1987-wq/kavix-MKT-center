@@ -72,7 +72,7 @@ export const a03Brief: Handler = async (h) => {
     const usable = claims.filter((cl) => isClaimUsable(cl, sku) && (!sku || cl.product_sku === sku || cl.product_sku === null));
     const pending = claims.filter((cl) => cl.status === "pending" && (!sku || cl.product_sku === sku)).map((cl) => cl.code);
     const nk = stripAccents(keyword);
-    const same = (await c.query("select id, keyword, title from kmc.content_items where status not in ('cancelled') and keyword is not null")).rows
+    const same = (await c.query("select i.id, i.keyword, i.title from kmc.content_items i left join kmc.tasks t on t.id = i.task_id where i.status <> 'cancelled' and i.keyword is not null and t.root_id is distinct from $1", [h.task.root_id])).rows
       .filter((r) => stripAccents(r.keyword) === nk).map((r) => `Đã có nội dung cùng từ khóa: "${r.title}" (${r.id})`);
     const pageHits = inv.pages.filter((p) => stripAccents(p.title).includes(nk)).map((p) => `Trang hiện có trùng chủ đề: ${p.title} — ${p.url}`);
     const near = (await c.query("select distinct i.title, i.keyword from kmc.content_items i join kmc.tasks t on t.id = i.task_id where i.status <> 'cancelled' and i.keyword is not null and t.root_id <> $1", [h.task.root_id])).rows
@@ -231,6 +231,9 @@ export const a04Draft: Handler = async (h) => {
     instructions: `Viết bài tiếng Việt (markdown, 800–1200 từ) theo brief. Chỉ dùng claim đã duyệt ở trên, ghi đúng id vào claim_ids (id chỉ nằm ở claim_ids, không viết trong bài). Không nêu tiêu chuẩn/chứng nhận nào khác. Không nêu giá/chiết khấu/thời gian giao hàng. Không dùng từ tuyệt đối. Chỉ dùng link trong allowed_links. Kết thúc bằng CTA.
 ${PUBLIC_WRITING}
 Chất lượng:
+- outline chỉ là gợi ý. Tự lập dàn ý riêng cho đúng câu hỏi của người tìm; không dùng khuôn "Nhu cầu – Dòng sản phẩm – Hồ sơ – Quy trình báo giá" lặp giữa các bài.
+- Kiến thức ngành phổ thông, đúng và ổn định (ví dụ PVC cháy sinh khí HCl, cách đi tuyến cáp) được viết thẳng, không cần claim. Chỉ thông số, kết quả thử nghiệm, chứng nhận của sản phẩm KAVIX mới phải lấy từ claim hoặc knowledge.
+- Nói về sản phẩm KAVIX gọn trong một mục; không nhắc lại số phiếu thử nghiệm nhiều lần.
 - Đoạn mở đầu (2–3 câu) trả lời thẳng điều người tìm "${b.keyword}" cần biết, có từ khóa. Từ khóa có ở tiêu đề, đoạn mở đầu và một thẻ ##. Không dùng thẻ # trong thân bài.
 - Cụ thể, dùng được ngay tại công trình: tình huống, tiêu chí chọn, bước kiểm tra, lỗi hay gặp. Cấm câu chung chung đúng với mọi sản phẩm.
 - Có ít nhất một bảng hoặc danh sách so sánh, và mục "Câu hỏi thường gặp" 3–4 câu.
@@ -250,6 +253,12 @@ ${b.related?.length ? `- Đã có các nội dung gần chủ đề (related): c
   if (gen.mode === "unavailable") warnings.push(`Không dùng AI (${gen.reason}) — tạo bản khung, cần Marketing viết tiếp`);
   if (gen.mode !== "unavailable" && gen.escalated) warnings.push(`Đã nâng lên model ${gen.tier} vì bản của model rẻ không đạt luật QA`);
   if (gen.mode !== "unavailable" && gen.qualityProblems.length) warnings.push(...gen.qualityProblems.map((p) => "Còn lỗi sau AI: " + p));
+  if (gen.mode !== "unavailable") {
+    // free clean-up of what rules can repair (internal wording, unknown links, absolute words…) before QA sees the draft
+    const f = runQaRules({ title: d.title, body: d.body_markdown, meta: { meta_title: d.meta_title, meta_description: d.meta_description, cta: b.cta.text, sku: b.product_sku }, claim_ids: [], claims: usable,
+      knownUrls: [...(ctx.inv.urls ?? []), ...allowedLinks], allowedHosts: ctx.inv.hosts ?? ["kavix.vn"], otherBodies: [] }).findings.filter((x) => AUTO_FIXABLE.has(x.rule));
+    if (f.length) d.body_markdown = autoFix(d.body_markdown, f, b.cta);
+  }
   const allowedIds = new Set(usable.map((x) => x.id));
   const claimIds = d.claim_ids.filter((id) => allowedIds.has(id));
   if (claimIds.length !== d.claim_ids.length) warnings.push("Đã loại claim_id không nằm trong danh sách claim đã duyệt");

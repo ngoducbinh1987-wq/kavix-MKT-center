@@ -138,6 +138,7 @@ describe("Chất lượng bài viết", () => {
     expect(f.length).toBeGreaterThan(0);
     expect(f.every((x) => x.rule === "R12_INTERNAL")).toBe(true);
     expect(autoFix(bad, f, { text: "x", url: null })).toBe("Đoạn tốt còn lại.");
+    for (const x of ["**Suy luận:** Nên chọn cáp theo nhóm mạch.", "**Cần xác minh:** Yêu cầu từng mạch.", "Ghi chú biên tập: bài chưa hoàn chỉnh.", "Các số liệu đó chưa có trong bộ dữ liệu đã duyệt của KAVIX."]) expect(qa(x).map((f) => f.rule), x).toContain("R12_INTERNAL");
     expect(qa("Bản vẽ phải được cơ quan PCCC thẩm duyệt. Hồ sơ thiết kế đã được chủ đầu tư chấp thuận.").length).toBe(0);
   });
   it("bài đã trả tiền không bị bỏ vì meta dài quá vài ký tự; bỏ thẻ H1 trùng tiêu đề", () => {

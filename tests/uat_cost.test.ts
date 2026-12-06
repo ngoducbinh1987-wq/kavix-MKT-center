@@ -47,6 +47,7 @@ beforeAll(async () => {
   process.env.ANTHROPIC_API_BASE = llm.url;
   process.env.ANTHROPIC_API_KEY = "sk-ant-test-0000000000000000";
   await approveBudget(org, 100000);
+  await newVersion("A04", { start_tier: "cheap" }); // these tests exercise cheap → strong routing (live A04 starts strong)
   await withOrg(ctxOf(org), async (c) => {
     await c.query(`insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, source_ref, verified_by) values
       ($1,'anthropic','fake-cheap',1,5,26000,'test','test'), ($1,'anthropic','fake-strong',3,15,26000,'test','test')`, [org]);

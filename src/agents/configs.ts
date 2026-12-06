@@ -82,15 +82,15 @@ export const AGENT_SEEDS: AgentSeed[] = [
   },
 ];
 
-/** Cost limits per agent (mirrors migration 0005). Everyone starts on the cheap tier; only A04 (writing) and A10 (QA)
- *  may escalate once to the strong tier when a hard quality rule fails. */
+/** Cost limits per agent (mirrors migration 0005). Everyone starts on the cheap tier except A04: customer-facing articles are
+ *  written by the strong model (CEO 06/12/2026: "bài viết chung chung… viết cho tốt"). A10 may escalate once. */
 export function limitsFor(agentId: string) {
   // Vietnamese text is token-heavy: an 800–1200-word draft inside a JSON tool call needs ~4–5k output tokens.
   // Too-low caps truncate the JSON mid-way (seen 06/12/2026: SCHEMA_INVALID with output_tokens = cap).
   const outTok: Record<string, number> = { A04: 6000, A01: 2000, A03: 2000, A10: 4000, A02: 3000 };
   return {
     max_tokens: outTok[agentId] ?? 1500,
-    start_tier: "cheap" as const,
+    start_tier: (agentId === "A04" ? "strong" : "cheap") as "cheap" | "strong",
     max_tier: (["A04", "A10"].includes(agentId) ? "strong" : "cheap") as "cheap" | "strong",
     max_input_tokens: agentId === "A02" ? 8000 : ["A04", "A10"].includes(agentId) ? 10000 : 4000,
     max_llm_calls: agentId === "A04" ? 3 : 2,
@@ -103,7 +103,7 @@ export function limitsFor(agentId: string) {
 /** Chuẩn nhân sự marketing KAVIX (CEO 06/12/2026): chuyên nghiệp, chủ động, kiến thức tốt, kỹ năng giỏi.
  *  Gắn vào system prompt của MỌI Agent ở gateway (không phụ thuộc phiên bản cấu hình trong DB). */
 export const PROFESSIONAL_STANDARD = `CHUẨN NHÂN SỰ KAVIX: marketing B2B cáp kỹ thuật; khách là nhà thầu PCCC/ELV, tư vấn, đại lý — họ cần đúng thiết kế, đủ hồ sơ nghiệm thu, giao đúng hạn.
-- Đúng kỹ thuật trước: chỉ dùng thông số/tiêu chuẩn có claim đã duyệt; thiếu thì ghi "cần xác minh".
+- Đúng kỹ thuật trước: thông số/tiêu chuẩn của KAVIX chỉ lấy từ claim đã duyệt; thiếu thì bỏ khỏi nội dung cho khách và nêu ở báo cáo nội bộ.
 - Chủ động: tự tìm dữ liệu trước khi báo thiếu; bị chặn thì nêu phương án cụ thể (việc, người, hạn).
 - Tự chủ: việc vận hành tự quyết hoặc giao đúng người phụ trách mảng; CEO chỉ quyết mục tiêu, ngân sách, giá.
 - Đo bằng lead, RFQ, đại lý. Câu ngắn, không dùng từ tuyệt đối khi không có bằng chứng.`;
