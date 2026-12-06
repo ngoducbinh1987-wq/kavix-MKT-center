@@ -3,12 +3,14 @@
    - kick(): right after a user action / webhook, process ready tasks in the background (next/server after())
    Tasks are only STARTED while enough time is left for the slowest step (model timeout 90 s), so a function is
    not killed mid-call. If it is anyway, the lease expires and the reaper re-queues the task (at-least-once, idempotent steps). */
-import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork } from "./runner";
+import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds } from "./runner";
+import { syncGoogle } from "@/core/sync";
+import { emailNotifications } from "@/core/mailer";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 150_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
 
-export interface TickResult { reaped: number; schedules: number; outbox: number; batch_submitted: number; batch_done: number; tasks: number; ms: number; errors: string[] }
+export interface TickResult { reaped: number; schedules: number; outbox: number; batch_submitted: number; batch_done: number; tasks: number; synced: number; emailed: number; ms: number; errors: string[] }
 
 async function drainReady(t0: number, windowMs: number, max: number, errors: string[]): Promise<number> {
   let n = 0;
@@ -34,8 +36,19 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   const schedules = await step("schedules", () => fireSchedules(), 0);
   const outbox = await step("outbox", dispatchAllOutboxes, 0);
   const b = await step("batch", batchWork, { submitted: 0, completed: 0 });
+  const synced = await step("google_sync", async () => {
+    let n = 0;
+    for (const id of await defaultOrgIds()) n += (await syncGoogle(id)).filter((r) => r.ok).length;
+    return n;
+  }, 0);
   const tasks = await drainReady(t0, opts.windowMs ?? START_WINDOW_MS, opts.maxTasks ?? MAX_TASKS, errors);
-  return { reaped, schedules, outbox, batch_submitted: b.submitted, batch_done: b.completed, tasks, ms: Date.now() - t0, errors };
+  // Email last, so a CEO report produced by this tick goes out in the same tick.
+  const emailed = await step("email", async () => {
+    let n = 0;
+    for (const id of await defaultOrgIds()) n += await emailNotifications(id);
+    return n;
+  }, 0);
+  return { reaped, schedules, outbox, batch_submitted: b.submitted, batch_done: b.completed, tasks, synced, emailed, ms: Date.now() - t0, errors };
 }
 
 /** Fast path after an event: only run ready tasks (no maintenance), short window. Never throws. */

@@ -2,7 +2,8 @@ import Link from "next/link";
 import { requirePage, db } from "@/lib/session";
 import { can } from "@/lib/rbac";
 import { killSwitchAction } from "@/app/actions/core";
-import { setBudgetAction, reconcileCostAction, orgSettingAction, dlqReplayAction, integrationModeAction } from "@/app/actions/domain";
+import { setBudgetAction, reconcileCostAction, orgSettingAction, dlqReplayAction, integrationModeAction, integrationTestAction } from "@/app/actions/domain";
+import { TESTABLE } from "@/core/integration-test";
 import { Flash, PageHead, Empty, When, Hidden } from "@/components/ui";
 import { fmtVnd } from "@/lib/util";
 
@@ -102,7 +103,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: SP 
 
       <section className="card" id="integrations">
         <h2>Kết nối</h2>
-        <div className="table-wrap"><table><thead><tr><th>Nguồn</th><th>Chế độ</th><th>Tình trạng</th><th>Secret (tên biến)</th><th>Đồng bộ</th><th>Ghi chú</th></tr></thead>
+        <div className="table-wrap"><table><thead><tr><th>Nguồn</th><th>Chế độ</th><th>Tình trạng</th><th>Secret (tên biến)</th><th>Đồng bộ</th><th>Ghi chú</th><th></th></tr></thead>
           <tbody>{d.integ.map((i) => (
             <tr key={i.provider}>
               <td>{i.provider}</td>
@@ -112,6 +113,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: SP 
               ) : i.mode}</td>
               <td><span className={`chip ${i.health === "ok" ? "ok" : i.health === "error" ? "bad" : ""}`}>{i.health}</span></td>
               <td className="mono">{i.secret_ref ?? "—"}</td><td>{i.last_sync_at ? <When d={i.last_sync_at} /> : "—"}</td><td className="muted">{i.last_error}</td>
+              <td>{can(u.role, "integration.manage") && TESTABLE.includes(i.provider) && (
+                <form action={integrationTestAction}><Hidden name="provider" value={i.provider} /><button className="small">Kiểm tra</button></form>
+              )}</td>
             </tr>
           ))}</tbody></table></div>
         <p className="muted" style={{ marginTop: 6 }}>Secret chỉ đặt trong biến môi trường máy chủ, không nhập ở giao diện, không gửi qua chat.</p>

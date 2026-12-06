@@ -1,7 +1,7 @@
 import { withOrg } from "@/lib/db";
 import { killSwitchActive } from "./control";
 import { renderMarkdownToHtml } from "./content";
-import { upsertPost, wpConfigFromEnv, UnknownOutcomeError } from "./adapters/wordpress";
+import { upsertPost, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
 
 /** Outbox dispatcher. Re-validates kill switch + approval + hash right before the side effect.
  *  'unknown' rows are reconciled (lookup) before any retry. */
@@ -34,13 +34,14 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
       const v = prep.v;
       if (o.action_type === "publish_website") {
         const env = (o.scope?.env ?? "staging") as "staging" | "production";
-        const cfg = wpConfigFromEnv(env);
+        // "staging" scope = draft target (staging site, or kavix.vn in draft-only mode). Real production publishing stays locked.
+        const cfg = env === "staging" ? wpDraftConfig() : wpConfigFromEnv(env);
         if (!cfg) {
-          await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = $2 where id = $1", [o.id, `Chưa cấu hình WordPress ${env} (hoặc production bị khóa)`]));
+          await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = $2 where id = $1", [o.id, env === "staging" ? "Chưa cấu hình nơi tạo bản nháp WordPress (staging hoặc WP_DRAFTS_ON_PRODUCTION)" : "Production bị khóa"]));
           continue;
         }
         const slug = (v.meta?.slug as string) || `kmc-${String(v.item_id).slice(0, 8)}`;
-        const res = await upsertPost(cfg, { slug, title: v.title, html: renderMarkdownToHtml(v.body), status: o.scope?.wp_status === "publish" ? "publish" : "draft", excerpt: v.meta?.meta_description });
+        const res = await upsertPost(cfg, { slug, title: v.title, html: renderMarkdownToHtml(v.body), status: !cfg.draftOnly && o.scope?.wp_status === "publish" ? "publish" : "draft", excerpt: v.meta?.meta_description });
         await withOrg(ctx, async (c) => {
           await c.query("update kmc.outbox set status = 'sent', external_id = $2, last_error = null where id = $1", [o.id, String(res.id)]);
           await c.query(
@@ -49,7 +50,7 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
             [res.status === "publish" ? "published" : "approved", String(res.id), res.link, o.idempotency_key],
           );
           await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','wordpress.upsert','outbox',$2,$3)",
-            [orgId, o.id, JSON.stringify({ wp_id: res.id, link: res.link, reconciled: res.reconciled, env })]);
+            [orgId, o.id, JSON.stringify({ wp_id: res.id, link: res.link, reconciled: res.reconciled, env, site: cfg.baseUrl, draft_only: !!cfg.draftOnly })]);
         });
       } else {
         await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = 'adapter chưa bật cho hành động này' where id = $1", [o.id]));

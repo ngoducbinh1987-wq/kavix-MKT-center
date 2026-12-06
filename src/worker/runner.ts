@@ -195,9 +195,13 @@ export async function maintenance() {
   return reaped as number;
 }
 
-export async function dispatchAllOutboxes() {
+export async function defaultOrgIds(): Promise<string[]> {
   const orgs = await withSystem("kmc_worker", async (c) => (await c.query("select kmc.org_id_by_slug($1) id", [process.env.DEFAULT_ORG_SLUG ?? "kavix"])).rows);
+  return orgs.map((o) => o.id as string | null).filter((id): id is string => !!id);
+}
+
+export async function dispatchAllOutboxes() {
   let n = 0;
-  for (const o of orgs) if (o.id) n += await dispatchOutbox(o.id);
+  for (const id of await defaultOrgIds()) n += await dispatchOutbox(id);
   return n;
 }

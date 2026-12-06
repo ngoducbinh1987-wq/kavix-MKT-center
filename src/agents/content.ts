@@ -304,7 +304,7 @@ export const a01RequestApproval: Handler = async (h) =>
     const ap = await requestApproval(c, {
       orgId: h.orgId, actionType: "publish_website", targetType: "content_item", targetId: item.id, hash: v.hash,
       scope: { channel: "wordpress", env: "staging", wp_status: "draft", once: true },
-      summary: `Duyệt bài "${v.title}" v${v.version} để tạo bản nháp trên WordPress staging (${urls.length} link)`,
+      summary: `Duyệt bài "${v.title}" v${v.version} để tạo bản nháp trên WordPress — không đăng live (${urls.length} link)`,
       requestedByAgent: "A01",
     });
     await notifyRoles(c, h.orgId, ["ceo", "marketing"], "approval_pending", "Bài chờ duyệt", v.title, `/approvals/${ap.id}`, `approval:${ap.id}`);

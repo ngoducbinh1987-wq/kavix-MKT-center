@@ -1,4 +1,6 @@
 /** WordPress REST adapter (T20). Writes go to STAGING only unless WP_ALLOW_PRODUCTION=yes AND the approval scope says production.
+ *  Draft target (wpDraftConfig): staging when configured; otherwise, with WP_DRAFTS_ON_PRODUCTION=yes, kavix.vn itself in
+ *  DRAFT-ONLY mode (adapter refuses any non-draft status; the WordPress user should be a Contributor, who cannot publish).
  *  Idempotency: deterministic slug per content item; before any create (and before every retry) we look the slug up first,
  *  so a timeout after WordPress accepted the post never creates a duplicate (U07). */
 
@@ -7,6 +9,7 @@ export interface WpConfig {
   user: string;
   appPassword: string;  // WordPress Application Password (server env only)
   environment: "staging" | "production";
+  draftOnly?: boolean;  // production used only for drafts: never publish, never touch a non-draft post
 }
 
 export class UnknownOutcomeError extends Error {}
@@ -19,6 +22,18 @@ export function wpConfigFromEnv(env: "staging" | "production"): WpConfig | null 
   if (!baseUrl || !user || !appPassword) return null;
   if (env === "production" && process.env.WP_ALLOW_PRODUCTION !== "yes") return null;
   return { baseUrl: baseUrl.replace(/\/+$/, ""), user, appPassword, environment: env };
+}
+
+/** Where approved content goes as a DRAFT (never published by the system). */
+export function wpDraftConfig(env: NodeJS.ProcessEnv = process.env): WpConfig | null {
+  const staging = wpConfigFromEnv("staging");
+  if (staging) return staging;
+  if (env.WP_DRAFTS_ON_PRODUCTION !== "yes") return null;
+  const baseUrl = env.WP_PRODUCTION_URL;
+  const user = env.WP_PRODUCTION_USER;
+  const appPassword = env.WP_PRODUCTION_APP_PASSWORD;
+  if (!baseUrl || !user || !appPassword) return null;
+  return { baseUrl: baseUrl.replace(/\/+$/, ""), user, appPassword, environment: "production", draftOnly: true };
 }
 
 function auth(cfg: WpConfig) {
@@ -45,7 +60,11 @@ export async function findPostBySlug(cfg: WpConfig, slug: string): Promise<{ id:
 }
 
 export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string; html: string; status: "draft" | "publish"; excerpt?: string }) {
+  if (cfg.draftOnly && a.status !== "draft") throw new Error("Chế độ chỉ-bản-nháp: không được đăng bài lên kavix.vn");
   const existing = await findPostBySlug(cfg, a.slug);
+  if (existing && cfg.draftOnly && !["draft", "pending"].includes(existing.status)) {
+    throw new Error(`Đường dẫn "${a.slug}" đã có bài ${existing.status} trên web — đổi slug trước khi tạo nháp`);
+  }
   if (existing) return { id: existing.id, link: existing.link, status: existing.status, reconciled: true };
   try {
     const r = await call(cfg, "/wp/v2/posts", {

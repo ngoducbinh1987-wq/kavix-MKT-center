@@ -54,7 +54,7 @@ export default async function ContentItemPage({ params, searchParams }: { params
           )}
           {pendingNow && <Link className="btn small" href={`/approvals/${pendingNow.id}`}>Đang chờ duyệt →</Link>}
           {approvedNow && can(u.role, "content.request_approval") && (
-            <form action={publishStagingAction}><Hidden name="id" value={id} /><button className="small primary">Tạo bản nháp trên WordPress staging</button></form>
+            <form action={publishStagingAction}><Hidden name="id" value={id} /><button className="small primary">Tạo bản nháp trên WordPress (không đăng live)</button></form>
           )}
           <a className="btn small" href={`/api/content/${id}/export?format=html`}>Xuất HTML</a>
           <a className="btn small" href={`/api/content/${id}/export?format=md`}>Xuất Markdown</a>

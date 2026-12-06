@@ -26,3 +26,11 @@ Không bịa token, tài khoản, doanh số hay API ở bất kỳ chỗ nào.
 - **Benchmark model thật**: chưa chạy vì chưa có API key và giá model đã xác minh. Đã có bộ đo + kết quả mô phỏng (không dùng để chọn model).
 - **Tài khoản GĐKD Nguyễn Trường Giang**: cần email để tạo tài khoản Sales lead.
 - **Claim kỹ thuật**: CEO xác nhận đủ chứng từ; cần file biên bản/chứng nhận theo từng mã sản phẩm để nhập claim (không tự điền số hiệu).
+
+## Cập nhật 06/12/2026 (đợt 4 — nguồn dữ liệu)
+- B06: plugin webhook ĐÃ cài + bật trên kavix.vn. Còn: dán `WEBHOOK_SECRET_WEBSITE_FORM` vào Cài đặt → KAVIX Webhook.
+- B07: GA4 (567496961) + Search Console (https://kavix.vn/) ĐÃ tạo, gắn thẻ, xác minh, cấp quyền đọc cho `kmc-reader@…`. Còn: tạo khóa JSON → `GOOGLE_SA_JSON` trên Vercel.
+- B05: CEO chọn tạo nháp thẳng trên kavix.vn (chỉ nháp). Còn: user Contributor + Application Password → Vercel.
+- B11: CEO chọn Zoho Mail. Còn: mật khẩu ứng dụng Zoho → `SMTP_PASS` (+ `SMTP_USER`) trên Vercel.
+- B12: CEO chọn Sales xác nhận đơn trong lead.
+- B04: ngân sách đã duyệt; còn `ANTHROPIC_API_KEY`.

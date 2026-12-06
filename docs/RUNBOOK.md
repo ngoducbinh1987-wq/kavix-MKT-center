@@ -55,3 +55,20 @@ Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, kh�
 - Hằng ngày: Tổng quan → Cảnh báo; Báo cáo CEO 07:00.
 - Hằng tuần: Cài đặt → Nhật ký; DLQ; Supabase advisor (`security`).
 - Trước mỗi lần bật kết nối mới: chạy `POST /api/integrations/:provider/test`.
+
+## 9. Nguồn dữ liệu (cập nhật 06/12/2026)
+| Nguồn | Cách nối | Cấu hình (không bí mật) | Bí mật (chỉ trên Vercel) |
+|---|---|---|---|
+| CRM nội bộ | Có sẵn | — | — |
+| Form kavix.vn | Plugin `kavix-kmc-webhook` 0.2.0 (đã cài + bật 06/12) → Cài đặt → KAVIX Webhook | URL mặc định `/api/webhooks/website_form?org=kavix` | `WEBHOOK_SECRET_WEBSITE_FORM` (dán cùng giá trị vào plugin) |
+| GA4 | Property `kavix.vn` ID **567496961** (tài khoản Bình Ngo 281068676); thẻ Google `GTM-M5BVGFMQ` ở Flatsome → Advanced → Header Scripts | `ga4.config.property_id` | `GOOGLE_SA_JSON` |
+| Search Console | `https://kavix.vn/` (xác minh bằng thẻ meta qua Rank Math → google_verify) | `gsc.config.site_url` | `GOOGLE_SA_JSON` |
+| Tài khoản dịch vụ | GCP project `kavix-mkt-center`, `kmc-reader@kavix-mkt-center.iam.gserviceaccount.com` — GA4: Người xem; GSC: Bị hạn chế; API bật: Search Console API, Analytics Data API | — | Khóa JSON → `GOOGLE_SA_JSON` |
+| WordPress | Bản nháp thẳng trên kavix.vn, chế độ chỉ-nháp (`WP_DRAFTS_ON_PRODUCTION=yes`), user vai trò Contributor | `WP_PRODUCTION_URL=https://kavix.vn`, `WP_PRODUCTION_USER` | `WP_PRODUCTION_APP_PASSWORD` (Application Password) |
+| Email nội bộ | Zoho Mail SMTP `smtppro.zoho.com:465` | `SMTP_USER`, `MAIL_FROM` | `SMTP_PASS` (mật khẩu ứng dụng Zoho) |
+| AI (Anthropic) | Ngân sách đã duyệt | — | `ANTHROPIC_API_KEY` |
+| Đơn hàng | Sales xác nhận đơn trong lead (CRM) | — | — |
+
+- Đồng bộ GA4/GSC: tick worker, tối đa 1 lần/20 giờ mỗi nguồn, đọc lại 30 ngày gần nhất (ghi đè, không trùng). Lỗi quyền → `health=error`, thử lại sau 20 giờ.
+- Email: gửi các loại `ceo_report, lead_assigned, approval_pending, budget_alert, task_blocked, task_failed, prospects_unassigned` tới email của người nhận (bảng users). Đổi danh sách: `org_settings.email_kinds`. Chặn: Kill switch `channel:email`. Mỗi thông báo gửi tối đa 1 lần; thông báo cũ hơn 24 giờ không gửi.
+- Kiểm tra: Cài đặt → Kết nối → nút **Kiểm tra** (chỉ đọc: không đăng bài, không gửi mail, không gọi model trả phí).

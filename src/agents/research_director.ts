@@ -1,3 +1,4 @@
+import { smtpConfigFromEnv } from "@/core/adapters/email";
 import { z } from "zod";
 import { out, saveArtifact, runArtifact, notifyRoles, aiFeatures, nonUrgent, type Handler } from "./ctx";
 import { relevantChunks } from "@/core/ai/context";
@@ -106,7 +107,7 @@ export const a01CeoReport: Handler = async (h) => {
   });
   const narrative = gen.mode === "unavailable" ? null : gen.output;
   const date = ictDate();
-  const body = { ...snap.body, narrative, narrative_mode: gen.mode, email: { status: "dry_run", note: "Email nội bộ chưa cấu hình nhà cung cấp — báo cáo hiển thị trên dashboard" } };
+  const body = { ...snap.body, narrative, narrative_mode: gen.mode, email: smtpConfigFromEnv() ? { status: "queued", note: "Gửi email nội bộ cho CEO qua SMTP" } : { status: "dry_run", note: "Email nội bộ chưa cấu hình nhà cung cấp — báo cáo hiển thị trên dashboard" } };
   await h.db(async (c) => {
     await c.query(
       `insert into kmc.reports (org_id, report_type, report_date, data_as_of, body, task_id) values ($1,'ceo_daily',$2,$3,$4,$5)

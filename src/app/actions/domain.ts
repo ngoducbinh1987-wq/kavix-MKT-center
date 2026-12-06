@@ -1,5 +1,6 @@
 "use server";
 import { randomBytes } from "node:crypto";
+import { recordTest, testIntegration } from "@/core/integration-test";
 import { requireAction, db } from "@/lib/session";
 import { AppError, sha256 } from "@/lib/util";
 import { hashPassword } from "@/lib/auth-core";
@@ -48,7 +49,7 @@ export async function requestContentApprovalAction(f: FormData) {
   return runAction(`/content/${id}`, async () => {
     const r = await db(u, async (c) => {
       const v = await latestVersion(c, id);
-      return requestApproval(c, { orgId: u.orgId, actionType: "publish_website", targetType: "content_item", targetId: id, hash: v.hash, scope: { channel: "wordpress", env: "staging", wp_status: "draft", once: true }, summary: `Duyệt "${v.title}" v${v.version} → bản nháp WordPress staging`, requestedByUser: u.userId });
+      return requestApproval(c, { orgId: u.orgId, actionType: "publish_website", targetType: "content_item", targetId: id, hash: v.hash, scope: { channel: "wordpress", env: "staging", wp_status: "draft", once: true }, summary: `Duyệt "${v.title}" v${v.version} → bản nháp WordPress (không đăng live)`, requestedByUser: u.userId });
     });
     return r.duplicate ? "Đã có yêu cầu duyệt cho phiên bản này" : "Đã gửi duyệt";
   }, u);
@@ -67,7 +68,7 @@ export async function publishStagingAction(f: FormData) {
         values ($1,$2,$3,'wordpress','staging',$4,'approved',$5) on conflict (channel, idempotency_key) do nothing`, [u.orgId, id, v.id, ap.id, key]);
       await executeAction(c, u.orgId, `user:${u.userId}`, { action_type: "publish_website", target_id: id, artifact_hash: v.hash, scope: { channel: "wordpress", env: "staging", wp_status: "draft" }, idempotency_key: key, approval_id: ap.id, payload: { version_id: v.id } });
     });
-    return "Đã đưa vào hàng đợi tạo bản nháp WordPress staging (không đăng live)";
+    return "Đã đưa vào hàng đợi tạo bản nháp WordPress (không đăng live)";
   }, u);
 }
 
@@ -566,6 +567,17 @@ export async function userStatusAction(f: FormData) {
       await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id) values ($1,$2,$3,'user',$4)", [u.orgId, `user:${u.userId}`, active ? "user.enable" : "user.disable", id]);
     });
     return "Đã cập nhật người dùng";
+  }, u);
+}
+
+export async function integrationTestAction(f: FormData) {
+  const u = await requireAction("integration.manage");
+  return runAction(safeBack(f, "/settings#integrations"), async () => {
+    const provider = str(f, "provider", 30);
+    const result = await db(u, (c) => testIntegration(c, provider));
+    await db(u, (c) => recordTest(c, u.orgId, `user:${u.userId}`, provider, result));
+    if (!result.ok) throw new AppError("TEST_FAILED", `${provider}: ${result.detail}`);
+    return `${provider}: ${result.detail}`;
   }, u);
 }
 

@@ -3,7 +3,9 @@
    (no busy polling, no model calls while idle).  Run as its own process/container:  npm run worker */
 import { Client } from "pg";
 import { closePool } from "@/lib/db";
-import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, WORKER_ID } from "./runner";
+import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds, WORKER_ID } from "./runner";
+import { syncGoogle } from "@/core/sync";
+import { emailNotifications } from "@/core/mailer";
 
 let stopping = false;
 const IDLE_MS = Number(process.env.WORKER_IDLE_MS ?? 30000); // fallback poll when no event arrives
@@ -34,6 +36,10 @@ async function loop() {
         const fired = await fireSchedules();
         const sent = await dispatchAllOutboxes();
         const b = await batchWork();
+        for (const id of await defaultOrgIds()) {
+          await syncGoogle(id);
+          await emailNotifications(id);
+        }
         if (reaped || fired || sent || b.submitted || b.completed) console.log(`[worker] reaped=${reaped} schedules=${fired} outbox=${sent} batch_submitted=${b.submitted} batch_done=${b.completed}`);
         lastMaint = Date.now();
       }
