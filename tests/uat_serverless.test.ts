@@ -27,6 +27,8 @@ describe("Serverless worker", () => {
     process.env.CRON_SECRET = SECRET;
     expect((await cronTick(req("Bearer wrong"))).status).toBe(401);
     expect((await cronTick(req())).status).toBe(401);
+    // no Vault locally → DB token check is false (fail closed)
+    expect((await cronTick(req(`Bearer ${"y".repeat(64)}`))).status).toBe(401);
   });
 
   it("one tick runs the whole DAG of a workflow (no long-running process)", async () => {
