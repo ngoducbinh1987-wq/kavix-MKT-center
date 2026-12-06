@@ -44,3 +44,11 @@ Không bịa token, tài khoản, doanh số hay API ở bất kỳ chỗ nào.
 - CEO đồng ý cho tự động đăng bài: `kmc-ai` nâng lên Author, `WP_ALLOW_PRODUCTION=yes` trên Vercel.
 - A01 đăng live khi bài qua đủ luật + AI kiểm duyệt đúng phiên bản (CEO 07/12/2026 00:05: "A01 được quyền duyệt và đăng bài"). Góp ý của A10: A04 chỉnh một lượt rồi đăng. Bài khung, thiếu AI kiểm duyệt, hoặc bài CEO từng từ chối → không tự đăng. Code: `src/core/publish.ts`.
 - Bản nháp có sẵn cùng slug được đăng tại chỗ (không tạo bài thứ hai).
+
+## Cập nhật 07/12/2026 — menu Tin tức, MES, màu vỏ F120
+- kavix.vn: thêm mục chính **Tin tức** ở header (trước Liên hệ) với 2 mục con **Tin chuyên ngành** (`/category/tin-tuc/tin-chuyen-nganh/`) và **Tin nội bộ Kavix** (`/category/tin-tuc/tin-noi-bo-kavix/`). Sao lưu menu trước khi sửa: `docs/evidence/kavix-menu-backup-2026-12-07.json`. 6 bài cũ trong Tin tức được gắn thêm Tin chuyên ngành (giữ nguyên Tin tức). Bài hệ thống tự vào Tin chuyên ngành; tin nội bộ (`content_type = internal_news`) vào Tin nội bộ Kavix.
+- Tin nội bộ chỉ viết đúng sự kiện CEO cung cấp (tiêu đề trong ngoặc kép + thời gian, địa điểm, con số). Chuyên mục đang trống: cần tin đầu tiên.
+- Công tắc đăng thật: `org_settings.wp_publish_live.enabled` (CEO bật 07/12/2026) hoặc `WP_ALLOW_PRODUCTION=yes`; tắt khẩn cấp: `WP_ALLOW_PRODUCTION=off` hoặc kill switch `channel:wordpress`. Tài khoản `kmc-ai` = Author (đăng được bài của mình, không sửa bài người khác).
+- MES chỉ-đọc: PR MES #4 chờ gộp/áp (xem `docs/MES_READONLY.md`).
+- Màu vỏ F120: MES đã có quy tắc KAVIX F120 = RAL 2004 (20/20 mã đúng). Lệch chỉ ở câu mô tả spec mua LSZH-O/LSZH-G, PR #4 sửa. Ghi chú kỹ thuật "CEO chốt: toàn dòng F120 KAVIX vỏ RAL 2004" đã lưu cho A11.
+- IEC 60331: CEO ghi "đã test lại LAB của BMT" — thử nội bộ, chưa dùng ra ngoài cho đến khi có biên bản thử nhập thành claim.

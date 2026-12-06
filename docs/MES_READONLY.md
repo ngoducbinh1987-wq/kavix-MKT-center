@@ -1,6 +1,6 @@
 # Đề xuất: cho AI Kỹ thuật KAVIX (A11) đọc MES BMT — chỉ đọc
 
-**Trạng thái: DỰ THẢO — chưa áp lên MES, chờ anh Bình duyệt** (quy ước MES: thay đổi DB qua migration + PR, anh Bình merge).
+**Trạng thái 07/12/2026: anh Bình đã duyệt. Đã mở PR MES #4 (https://github.com/ngoducbinh1987-wq/IHN/pull/4), migration `20261026010700_kavix_marketing_readonly`. Chờ gộp + áp lên MES** (lệnh áp thẳng từ Claude bị chặn tự động, đúng quy ước MES).
 
 ## Hiện tại
 - A11 đang dùng **bản chép một lần** dữ liệu sản phẩm KAVIX từ MES (06/12/2026), lưu ở `kmc.mes_products`, `kmc.mes_materials` của hệ thống marketing. Trường `source_ref` ghi rõ "MES snapshot 06/12/2026".
@@ -51,3 +51,14 @@ grant select on integ.v_kavix_mes_export, integ.v_kavix_mes_materials to kavix_r
 1. Áp migration lên MES; chạy `get_advisors`.
 2. Đặt mật khẩu `kavix_reader` (SQL Editor), gửi chuỗi kết nối pooler cho anh Bình dán vào Vercel: `MES_DATABASE_URL`.
 3. Hệ thống marketing tự đồng bộ hằng ngày; A11 trả lời theo dữ liệu mới.
+
+## Các bước sau khi gộp PR #4 (anh Bình hoặc phiên Claude được phép áp)
+1. Áp migration `20261026010700_kavix_marketing_readonly` lên Supabase MES `awjbtcvpzjjxdczepwyr`; chạy `bmt-mes/tests/test_kavix_marketing_readonly.sql` (kết quả `KET_QUA_OK dat=9 khong_dat=0`).
+2. Đặt mật khẩu và lấy chuỗi kết nối — dán nguyên khối vào SQL Editor của MES, chạy một lần:
+```sql
+create temp table _p as select encode(gen_random_bytes(18), 'hex') as pw;
+do $$ begin execute format('alter role kavix_reader password %L', (select pw from _p)); end $$;
+select 'postgresql://kavix_reader.awjbtcvpzjjxdczepwyr:' || pw || '@<HOST_POOLER>:6543/postgres' as mes_database_url from _p;
+```
+   `<HOST_POOLER>`: lấy ở Supabase MES → Connect → Transaction pooler (dạng `aws-…-ap-southeast-1.pooler.supabase.com`).
+3. Dán kết quả vào Vercel dự án kavix-mkt-center, biến `MES_DATABASE_URL` (Production), Redeploy. Hệ thống tự đồng bộ trong lần chạy kế tiếp, sau đó 1 lần/ngày.
