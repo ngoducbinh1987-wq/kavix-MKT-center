@@ -1,26 +1,22 @@
 # RUNBOOK — vận hành, deploy, sự cố, rollback
 
 ## 1. Thành phần
-| Thành phần | Chạy ở đâu | Lệnh |
+| Thành phần | Chạy ở đâu | Cách chạy |
 |---|---|---|
-| Web (Next.js) | Vercel hoặc container Node 22 | `npm run build && npm start` |
-| Worker (hàng đợi + lịch + outbox) | Container/VPS chạy liên tục, **1–2 bản** | `npm run worker` |
-| Database | Supabase `kavix-marketing-staging` (ref `efjtciauswcucbteyxaa`), schema `kmc` | `npm run db:migrate` |
+| Web (Next.js) | Vercel, vùng `sin1` (gần Supabase Singapore) | Deploy từ GitHub nhánh `dev` |
+| Worker | Vercel function `/api/cron/tick` (≤ 300 giây/lần) | Supabase `pg_cron` gọi mỗi phút; Vercel Cron gọi 1 lần/ngày làm dự phòng; ngoài ra mỗi thao tác của người dùng/webhook chạy việc sẵn sàng ngay sau khi trả trang (`after()`) |
+| Database | Supabase `kavix-marketing-staging` (ref `efjtciauswcucbteyxaa`), schema `kmc` | `npm run db:migrate` (role postgres) |
 
-Web và worker dùng chung `DATABASE_URL`. Không đặt worker trong Vercel function (không chạy nền liên tục).
+Worker không chạy liên tục: mỗi "tick" làm bảo trì (thu hồi lease), bắn lịch, gửi outbox, Batch API, rồi chạy việc sẵn sàng; chỉ nhận việc mới khi còn ≥ 150 giây để kịp gọi model (timeout 90 giây). Nếu function bị dừng giữa chừng, lease hết hạn và việc được chạy lại (các bước idempotent). Có thể chuyển sang `WORKER_MODE=process` + `npm run worker` trên VPS mà không đổi code.
 
-## 2. Deploy staging lần đầu
-1. Supabase → Project Settings → Database → lấy connection string (pooler, **session mode**, cổng 5432). Khuyến nghị tạo login role riêng cho app (chạy bằng SQL Editor, đặt mật khẩu mạnh, KHÔNG gửi qua chat):
-   ```sql
-   create role kmc_app login password '<đặt trong SQL Editor>' noinherit;
-   grant kmc_web, kmc_worker to kmc_app;
-   ```
-   Dùng `kmc_app` trong `DATABASE_URL` của web/worker (role này không có BYPASSRLS). Dùng `postgres` chỉ cho migrate/backup.
-2. Đặt biến môi trường theo `.env.example` trên hosting (secret manager). `APP_ENV=staging`.
-3. Migration: schema đã áp sẵn lên staging (0001–0004 + seed, ghi trong `kmc_meta.migrations`). Lần sau: `DATABASE_URL=<postgres url> npm run db:migrate`.
-4. Tạo tài khoản CEO (mật khẩu một lần chỉ in ra terminal): `DATABASE_URL=... npm run user:create -- --email <email> --name "Ngô Đức Bình" --role ceo`
-5. Deploy web; chạy worker: `npm run worker`. Kiểm tra `GET /api/health` → `{"ok":true}`.
-6. Đăng nhập → Cài đặt → tạo tài khoản Sales/Marketing/Kỹ thuật; nhập tỉnh mục tiêu, SLA; CEO duyệt hạn mức ngân sách AI.
+## 2. Deploy staging lần đầu (Vercel)
+1. Login role riêng `kmc_app` (NOINHERIT, không BYPASSRLS, chỉ là thành viên `kmc_web`, `kmc_worker`) — đã tạo trên staging 06/12/2026. Đổi mật khẩu: SQL Editor `alter role kmc_app password '...'` rồi cập nhật `DATABASE_URL` trên Vercel.
+2. `DATABASE_URL` = chuỗi **Transaction pooler** (cổng 6543) với user `kmc_app.efjtciauswcucbteyxaa`, thêm `?sslmode=require`.
+3. Biến môi trường Vercel (Production + Preview): `DATABASE_URL`, `APP_ENV=staging`, `DEFAULT_ORG_SLUG=kavix`, `WORKER_MODE=serverless`, `CRON_SECRET`, `WEBHOOK_SECRET_WEBSITE_FORM`, `AI_MODE=real`; thêm `ANTHROPIC_API_KEY`/`OPENAI_API_KEY` khi bật AI.
+4. Migration: 0001–0006 đã áp lên staging (ghi trong `kmc_meta.migrations`). Lần sau: `DATABASE_URL=<postgres url> npm run db:migrate`.
+5. Lịch mỗi phút (Supabase): `pg_cron` + `pg_net` gọi `GET https://<domain>/api/cron/tick` với header `Authorization: Bearer <CRON_SECRET>`; secret lưu trong Supabase Vault (`vault.secrets`, tên `kmc_cron_secret`), không ghi trong mã.
+6. Tạo tài khoản CEO (mật khẩu một lần chỉ in ra terminal): `DATABASE_URL=... npm run user:create -- --email <email> --name "Ngô Đức Bình" --role ceo`
+7. Kiểm tra `GET /api/health` → `{"ok":true}`; Cài đặt → Agent hiển thị đủ 10 Agent; Token & chi phí hiển thị hạn mức 2.000.000 đ/tháng.
 
 ## 3. Bật AI thật (khi anh duyệt)
 1. Đặt `ANTHROPIC_API_KEY` (hoặc `OPENAI_API_KEY`) trên máy chủ (Vercel → Environment Variables).

@@ -20,3 +20,9 @@ Mỗi mục: thiếu gì → ảnh hưởng → người cần cung cấp → c�
 | B14 | Logo, guideline, ảnh thật nhà máy (I03) | A05 chưa có asset | Marketing | — |
 
 Không bịa token, tài khoản, doanh số hay API ở bất kỳ chỗ nào.
+
+## Cập nhật 06/12/2026 (đợt 2–3)
+- **TLS tới Supabase chưa kiểm chứng CA**: kết nối được mã hóa nhưng chưa xác minh chứng chỉ máy chủ. Khắc phục: tải "SSL certificate" ở Supabase → Database Settings, đặt vào biến `DB_SSL_CA` trên Vercel (code đã hỗ trợ).
+- **Benchmark model thật**: chưa chạy vì chưa có API key và giá model đã xác minh. Đã có bộ đo + kết quả mô phỏng (không dùng để chọn model).
+- **Tài khoản GĐKD Nguyễn Trường Giang**: cần email để tạo tài khoản Sales lead.
+- **Claim kỹ thuật**: CEO xác nhận đủ chứng từ; cần file biên bản/chứng nhận theo từng mã sản phẩm để nhập claim (không tự điền số hiệu).

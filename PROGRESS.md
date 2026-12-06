@@ -21,9 +21,9 @@ Kết quả đợt 2: 56/56 test pass (thêm `tests/uat_cost.test.ts` 9 ca, `tes
 Dữ liệu CEO chốt (06/12/2026) đã ghi Supabase: ai:month 2.000.000 đ, ai:day 70.000 đ, trần từng Agent; tỉnh mục tiêu Ninh Bình, Phú Thọ, Hà Nội, Bắc Ninh (gồm Bắc Giang cũ), Thái Nguyên; GĐKD Nguyễn Trường Giang 0965639719.
 Còn mở: benchmark THẬT (cần API key + giá model đã xác minh) → chọn tuyến cheap/strong. Kết quả mô phỏng chỉ chứng minh bộ đo: `docs/evidence/benchmark-simulated.json`.
 
-## Đợt 3 — Chạy web + worker trên Vercel — CHƯA LÀM
-- [ ] 3.1 /api/cron/tick (CRON_SECRET) chạy bảo trì + lịch + outbox + batch + xử lý việc trong ~45 giây
-- [ ] 3.2 Xử lý ngay sau sự kiện (after()) khi tạo việc / nhận webhook
-- [ ] 3.3 Role đăng nhập riêng `kmc_app` qua Supabase pooler
+## Đợt 3 — Chạy web + worker trên Vercel — ĐANG LÀM
+- [x] 3.1 /api/cron/tick (CRON_SECRET) chạy bảo trì + lịch + outbox + batch + xử lý việc trong ~45 giây
+- [x] 3.2 Xử lý ngay sau sự kiện (after()) khi tạo việc / nhận webhook
+- [x] 3.3 Role đăng nhập riêng `kmc_app` qua Supabase pooler
 - [ ] 3.4 Deploy bằng Chrome, đặt biến môi trường, tạo tài khoản CEO
 - [ ] 3.5 kavix.vn: sao lưu → tắt Yoast (giữ Rank Math) → cài plugin nối form → thử đầu-cuối

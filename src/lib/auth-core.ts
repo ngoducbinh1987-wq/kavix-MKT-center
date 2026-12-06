@@ -50,11 +50,15 @@ function noteFailure(key: string) {
 
 export async function login(email: string, password: string, ua: string, rateKey: string): Promise<{ token: string; user: SessionUser } | null> {
   if (loginRateLimited(rateKey) || loginRateLimited("email:" + email.toLowerCase())) return null;
+  // shared across instances (serverless): 5 failures / 15 min per IP or per email
+  const keys = [sha256("ip:" + rateKey), sha256("email:" + email.toLowerCase().trim())];
+  if (await withSystem("kmc_web", async (c) => (await c.query("select kmc.login_throttled($1, 5, 900) t", [keys])).rows[0].t)) return null;
   const row = await withSystem("kmc_web", async (c) => (await c.query("select * from kmc.auth_find_user($1)", [email])).rows[0]);
   const ok = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
   if (!row || !ok || row.status !== "active") {
     noteFailure(rateKey);
     noteFailure("email:" + email.toLowerCase());
+    await withSystem("kmc_web", (c) => c.query("select kmc.login_failed($1)", [keys]));
     if (row) await audit({ orgId: row.org_id, actor: `user:${row.id}` }, "auth.login", "user", row.id, "denied", {});
     return null;
   }

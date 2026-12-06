@@ -2,7 +2,7 @@
 
 Mỗi mục: bối cảnh → quyết định → hệ quả. Mục nào lệch đặc tả có ghi rõ.
 
-## ADR-01 Next.js 15 + TypeScript, một repo cho web và worker
+## ADR-01 Next.js 15 + TypeScript, một repo cho web và worker (worker chạy dạng tick trên Vercel — xem ADR-15)
 Web (server components + server actions, mobile-first) và worker dùng chung thư viện `src/core`. Worker chạy tiến trình riêng (`npm run worker`), không dùng request web làm hàng đợi.
 
 ## ADR-02 PostgreSQL là nguồn chân lý; schema riêng `kmc`
@@ -46,3 +46,8 @@ KPI không đo được trả `null` và hiển thị N/A kèm lý do; báo cáo
 Bối cảnh: CEO yêu cầu tối thiểu chi phí/việc đạt và chi phí/lead đủ điều kiện, giữ đúng kỹ thuật.
 Quyết định: (1) logic thường chạy bằng code/SQL/luật; (2) gateway định tuyến theo tầng `cheap` → `strong`, chỉ nâng khi hàm kiểm tra chất lượng (luật QA) báo lỗi và Agent được phép; (3) cache kết quả theo hash yêu cầu, prompt caching chỉ khi đã có giá cache; (4) việc không gấp gửi Batch API, kết quả vào cache rồi đánh thức việc; (5) mỗi lượt gọi ghi `kmc.llm_calls` (append-only) — nguồn số liệu cho Token Budget Manager; (6) giới hạn token vào/ra, số lượt gọi/việc, số lần nâng theo phiên bản cấu hình Agent; (7) chọn model bằng benchmark ≥2 cấu hình trên cùng bộ ca, chấm bằng luật (không dùng LLM chấm).
 Hệ quả: khi chưa có API key/giá, mọi bước vẫn chạy bằng luật; chưa có số benchmark thật nên chưa chốt model.
+
+## ADR-15 Worker dạng "tick" trên Vercel thay cho tiến trình chạy liên tục
+Bối cảnh: CEO chọn chạy web và worker bằng Vercel (06/12/2026). Vercel function không chạy nền liên tục; Cron gói Hobby chỉ 1 lần/ngày.
+Quyết định: `/api/cron/tick` (bảo vệ bằng CRON_SECRET, so sánh hằng thời gian, thiếu secret → 401) chạy một vòng giới hạn thời gian; Supabase pg_cron + pg_net gọi mỗi phút; Vercel Cron 1 lần/ngày làm dự phòng; sau mỗi thao tác/webhook chạy ngay việc sẵn sàng bằng `after()`. Kết nối qua transaction pooler với role `kmc_app`; giới hạn đăng nhập sai chuyển sang DB (migration 0006) vì nhiều instance.
+Hệ quả: độ trễ tối đa ~1 phút cho việc theo lịch; không cần VPS. Giữ `npm run worker` cho trường hợp chuyển sang máy chủ riêng.

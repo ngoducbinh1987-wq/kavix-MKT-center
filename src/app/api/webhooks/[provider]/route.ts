@@ -3,6 +3,7 @@ import { withOrg, withSystem } from "@/lib/db";
 import { sha256 } from "@/lib/util";
 import { verifyWebhook, rateLimited } from "@/core/webhook";
 import { InboundLeadSchema, ingestInboundLead, looksLikeSpam } from "@/core/leads";
+import { kickAfterResponse } from "@/worker/kick-after";
 
 const PROVIDERS = new Set(["website_form"]);
 
@@ -31,6 +32,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ provider: stri
   try {
     const r = await withOrg(ctx2, (c) => ingestInboundLead(c, orgId, provider, sha256(raw), parsed.data));
     await withOrg(ctx2, (c) => c.query("update kmc.integrations set health = 'ok', last_sync_at = now(), last_error = null, mode = case when mode = 'disabled' then 'read' else mode end where provider = $1", [provider]));
+    kickAfterResponse();
     return NextResponse.json({ ok: true, duplicate: r.duplicate, merged: r.merged });
   } catch (e) {
     console.error("[webhook]", e instanceof Error ? e.message : e);

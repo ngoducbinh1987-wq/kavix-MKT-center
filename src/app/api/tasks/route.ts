@@ -2,6 +2,7 @@ import { z } from "zod";
 import { apiHandler } from "@/lib/api";
 import { requireAction, assertSameOrigin, db } from "@/lib/session";
 import { createWorkflowRun } from "@/core/workflows";
+import { kickAfterResponse } from "@/worker/kick-after";
 
 const Body = z.object({ workflow_id: z.enum(["W01", "W02", "W03", "W09", "W10"]), params: z.record(z.string(), z.unknown()).default({}), title: z.string().max(120).optional(), idempotency_key: z.string().max(120).optional() });
 
@@ -11,6 +12,7 @@ export const POST = apiHandler(async (req: Request) => {
   const u = await requireAction("task.create");
   const b = Body.parse(await req.json());
   const run = await db(u, (c) => createWorkflowRun(c, { orgId: u.orgId, workflowId: b.workflow_id, params: b.params, createdBy: `user:${u.userId}`, ownerUserId: u.userId, title: b.title, runKey: b.idempotency_key ? `api:${u.userId}:${b.idempotency_key}` : undefined }));
+  kickAfterResponse();
   return { root_id: run.rootId, task_ids: run.taskIds, duplicate: run.duplicate };
 });
 

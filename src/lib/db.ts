@@ -4,11 +4,23 @@ declare global {
   var __kmcPool: Pool | undefined;
 }
 
+/** TLS for remote databases: verify against DB_SSL_CA (Supabase CA, PEM) when given; otherwise encrypted without CA check. */
+export function connOptions(url: string): { connectionString: string; ssl?: { ca?: string; rejectUnauthorized: boolean } } {
+  const u = new URL(url);
+  const wantsSsl = u.searchParams.has("sslmode") || /supabase\.(co|com)$/.test(u.hostname);
+  u.searchParams.delete("sslmode"); // handled below (pg would otherwise override the ssl object)
+  if (!wantsSsl) return { connectionString: u.toString() };
+  const ca = process.env.DB_SSL_CA?.replace(/\\n/g, "\n");
+  return { connectionString: u.toString(), ssl: ca ? { ca, rejectUnauthorized: true } : { rejectUnauthorized: false } };
+}
+
 export function getPool(): Pool {
   if (!globalThis.__kmcPool) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL is not set");
-    globalThis.__kmcPool = new Pool({ connectionString: url, max: Number(process.env.DB_POOL_MAX ?? 8) });
+    // On Vercel use the Supabase transaction pooler (port 6543): every query runs inside an explicit transaction with
+    // SET LOCAL / set_config(..., true), which is safe in transaction mode. Keep the pool small per function instance.
+    globalThis.__kmcPool = new Pool({ ...connOptions(url), max: Number(process.env.DB_POOL_MAX ?? (process.env.VERCEL ? 3 : 8)), idleTimeoutMillis: 10_000 });
   }
   return globalThis.__kmcPool;
 }

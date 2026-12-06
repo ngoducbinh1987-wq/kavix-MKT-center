@@ -5,6 +5,7 @@ import { ZodError } from "zod";
 import { AppError } from "@/lib/util";
 import { auditDenied } from "@/lib/api";
 import type { SessionUser } from "@/lib/auth-core";
+import { kickAfterResponse } from "@/worker/kick-after";
 
 /** Run a mutation then redirect back with a flash message (?ok= / ?err=). Works without client JS. */
 export async function runAction(back: string, fn: () => Promise<string | { msg: string; to: string } | void>, u?: SessionUser): Promise<never> {
@@ -25,6 +26,7 @@ export async function runAction(back: string, fn: () => Promise<string | { msg: 
     }
     if (u) await auditDenied(u, e);
   }
+  if (ok) kickAfterResponse();
   revalidatePath("/", "layout");
   const sep = back.includes("?") ? "&" : "?";
   redirect(`${back}${sep}${ok ? "ok" : "err"}=${encodeURIComponent(msg)}`);
