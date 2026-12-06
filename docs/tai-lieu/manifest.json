@@ -1,0 +1,979 @@
+[
+ {
+  "src": "2. Catalog SP/KAVIX_Catalog_San_Pham_2026_v3.pdf",
+  "path": "tai-lieu-in/catalog-san-pham-kavix-2026-v3.pdf",
+  "asset_type": "catalog",
+  "title": "Catalog sản phẩm KAVIX 2026 v3",
+  "tags": [
+   "catalog",
+   "final"
+  ],
+  "approved": true,
+  "doc_type": "catalogue",
+  "bytes": 1541138,
+  "src_bytes": 5301806,
+  "sha256": "b5ca7464df54ab5484acae440ce26098e60fca716c853699692214f75779e877",
+  "web_compressed": true
+ },
+ {
+  "src": "1.Marketing/KAVIX/Brochure KAVIX Final.pdf",
+  "path": "tai-lieu-in/brochure-kavix-final.pdf",
+  "asset_type": "brochure",
+  "title": "Brochure KAVIX (bản Final)",
+  "tags": [
+   "brochure",
+   "final"
+  ],
+  "approved": true,
+  "doc_type": "catalogue",
+  "bytes": 1414148,
+  "src_bytes": 4740667,
+  "sha256": "92af51291e28cc2278174842ad986a7735bd042ea7dbf1a981256e6bc1b9d792",
+  "web_compressed": true
+ },
+ {
+  "src": "1.Marketing/KAVIX/Tờ gấp 3 Kavix Final.pdf",
+  "path": "tai-lieu-in/to-gap-3-kavix-final.pdf",
+  "asset_type": "brochure",
+  "title": "Tờ gấp 3 KAVIX (bản Final)",
+  "tags": [
+   "to-gap",
+   "final"
+  ],
+  "approved": true,
+  "doc_type": "catalogue",
+  "bytes": 1852789,
+  "src_bytes": 4754192,
+  "sha256": "61c3f48353329e75dd74374b39c99361c463850db62ae1462e4a675c7fd68243",
+  "web_compressed": true
+ },
+ {
+  "src": "1.Marketing/KAVIX/Kẹp file Kavix Final.pdf",
+  "path": "tai-lieu-in/kep-file-kavix-final.pdf",
+  "asset_type": "stationery",
+  "title": "Kẹp file KAVIX (bản Final)",
+  "tags": [
+   "nhan-dien",
+   "final"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 690778,
+  "src_bytes": 4230618,
+  "sha256": "a7e553b318e7f05c3fe110308d9eb7a28f115932038274ae7c12dd19036c8810",
+  "web_compressed": true
+ },
+ {
+  "src": "1.Marketing/KAVIX/Tiêu đề thư Kavix.pdf",
+  "path": "tai-lieu-in/tieu-de-thu-kavix.pdf",
+  "asset_type": "stationery",
+  "title": "Tiêu đề thư KAVIX",
+  "tags": [
+   "nhan-dien"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 80864,
+  "src_bytes": 80864,
+  "sha256": "5c48f6f8494a2d1866d4223ba31936f2e14ef9559809602510287bd610138b75"
+ },
+ {
+  "src": "1.Marketing/26.3390 - PKQ_0001_Quatest1_KV15.pdf",
+  "path": "chung-nhan/kv15-iec60331-21-quatest1-pkq-26-3390.pdf",
+  "asset_type": "certificate",
+  "title": "Kết quả thử nghiệm IEC 60331-21 – Quatest 1 – PKQ 26.3390 (KV15)",
+  "tags": [
+   "chung-nhan",
+   "iec60331-21",
+   "quatest1",
+   "kv15"
+  ],
+  "approved": true,
+  "doc_type": "datasheet",
+  "bytes": 920261,
+  "src_bytes": 920261,
+  "sha256": "0d9b95c57dc7715221c1056f2a3473340651080c071af3ffb0b42371c0f7600a"
+ },
+ {
+  "src": "1.Marketing/Kavix_ma SP.xlsx",
+  "path": "du-lieu-sp/kavix-ma-sp.xlsx",
+  "asset_type": "data",
+  "title": "Bảng mã sản phẩm KAVIX",
+  "tags": [
+   "ma-sp"
+  ],
+  "approved": true,
+  "doc_type": "datasheet",
+  "bytes": 11467,
+  "src_bytes": 11467,
+  "sha256": "ddbfe21b491bbcd9863e7eb7e747380111ff94190a8b77254cbf8640a66ed834"
+ },
+ {
+  "src": "1.Marketing/Kavix_ma_SP_noi_dung_in_27112026.xlsx",
+  "path": "du-lieu-sp/kavix-ma-sp-noi-dung-in-27112026.xlsx",
+  "asset_type": "data",
+  "title": "Mã SP và nội dung in trên vỏ cáp (27/11/2026)",
+  "tags": [
+   "ma-sp",
+   "noi-dung-in"
+  ],
+  "approved": true,
+  "doc_type": "datasheet",
+  "bytes": 12003,
+  "src_bytes": 12003,
+  "sha256": "ce903c4bcaec2ea78322851ad23b5e9c979e3b200c2829a94b87554443f4dff4"
+ },
+ {
+  "src": "1.Marketing/KAVIX/KAVIX_Cap_Tin_Hieu_Chong_Chay_Chong_Nhieu_Catalog.xlsx",
+  "path": "du-lieu-sp/catalog-cap-tin-hieu-chong-chay-chong-nhieu.xlsx",
+  "asset_type": "data",
+  "title": "Catalog cáp tín hiệu chống cháy chống nhiễu",
+  "tags": [
+   "catalog",
+   "cap-tin-hieu"
+  ],
+  "approved": true,
+  "doc_type": "datasheet",
+  "bytes": 19361,
+  "src_bytes": 19361,
+  "sha256": "d6e57b0dd3d08b83a55e0cd38e72c58823b83a541cb254b253890afc01ac41d9"
+ },
+ {
+  "src": "1.Marketing/KAVIX/KAVIX_Catalog_Cap_Dieu_Khien_AWG_Hoan_thien.xlsx",
+  "path": "du-lieu-sp/catalog-cap-dieu-khien-awg.xlsx",
+  "asset_type": "data",
+  "title": "Catalog cáp điều khiển AWG (hoàn thiện)",
+  "tags": [
+   "catalog",
+   "cap-dieu-khien"
+  ],
+  "approved": true,
+  "doc_type": "datasheet",
+  "bytes": 17980,
+  "src_bytes": 17980,
+  "sha256": "36beda729b87d7453ce473d7d8b5861bacf934989c840a6bb87a386ec7b773db"
+ },
+ {
+  "src": "1.Marketing/KAVIX/KAVIX_Day_Dien_Dan_Dung_Chong_Chay_Catalog_MASTER.xlsx",
+  "path": "du-lieu-sp/catalog-day-dien-dan-dung-chong-chay-master.xlsx",
+  "asset_type": "data",
+  "title": "Catalog dây điện dân dụng chống cháy (MASTER)",
+  "tags": [
+   "catalog",
+   "day-dien-dan-dung"
+  ],
+  "approved": true,
+  "doc_type": "datasheet",
+  "bytes": 22609,
+  "src_bytes": 22609,
+  "sha256": "cb40737819450de0a6e752e1f07050bb2f41a5c7ff12d2b7237c1a23dc1fc784"
+ },
+ {
+  "src": "1.Marketing/KAVIX/KAVIX.png",
+  "path": "logo/kavix-logo.png",
+  "asset_type": "logo",
+  "title": "Logo KAVIX",
+  "tags": [
+   "logo"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 22972,
+  "src_bytes": 22972,
+  "sha256": "c383d72c27ab233b012d2c80640207035b0c3ea9126e0c10c2cf1747d7831979"
+ },
+ {
+  "src": "1.Marketing/KAVIX/KAVIX-2.png",
+  "path": "logo/kavix-logo-2.png",
+  "asset_type": "logo",
+  "title": "Logo KAVIX (phiên bản 2)",
+  "tags": [
+   "logo"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 14532,
+  "src_bytes": 14532,
+  "sha256": "ddb118383b2691515b6b42596bb99d65910c86f75b839ea4fb4907d9a397ad9e"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/0c0078d6-602b-49c9-99ba-5f6d03630226.png",
+  "path": "anh/quang-cao/0c0078d6-602b-49c9-99ba-5f6d03630226.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – 0c0078d6-602b-49c9-99ba-5f6d03630226",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 160062,
+  "src_bytes": 1961661,
+  "sha256": "c1aa40cac53f5c252e0c14679bd68a513bcb2667a76040b7ac40ae1ed25e2cc2"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/cap-tin-hieu-chong-chay-1.jpg",
+  "path": "anh/quang-cao/cap-tin-hieu-chong-chay-1.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – cap-tin-hieu-chong-chay-1",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 87644,
+  "src_bytes": 132174,
+  "sha256": "1fb34941e3ac3c9bf49f246c15618cf1331ee52e43959d4d938acadc1ada23b1"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/cap-tin-hieu-chong-chay-2.jpg",
+  "path": "anh/quang-cao/cap-tin-hieu-chong-chay-2.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – cap-tin-hieu-chong-chay-2",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 123768,
+  "src_bytes": 161459,
+  "sha256": "eb4cd2966337ab1f2848343167cb238c8cd78304433d27830d1e6cd8f273e31e"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/cap-tin-hieu-chong-chay-3.jpg",
+  "path": "anh/quang-cao/cap-tin-hieu-chong-chay-3.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – cap-tin-hieu-chong-chay-3",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 128914,
+  "src_bytes": 169197,
+  "sha256": "2b1900f28e0c38f45c2f2889f2369bf57cbf8f014eaae1c0d1c0efd5d382fae1"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/cap-tin-hieu-chong-chay-4.jpg",
+  "path": "anh/quang-cao/cap-tin-hieu-chong-chay-4.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – cap-tin-hieu-chong-chay-4",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 107744,
+  "src_bytes": 147734,
+  "sha256": "883eeae90f4c5a82735078b8735bdf8683e1688c23f2764ac9f56bb04f53e728"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/day-dien-chong-chay-1.jpg",
+  "path": "anh/quang-cao/day-dien-chong-chay-1.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – day-dien-chong-chay-1",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 115520,
+  "src_bytes": 173431,
+  "sha256": "b8ac1fa6d914865f4437dc5269ff80552fd0445330e87ea98d45255ed325a4ec"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/day-dien-chong-chay-2.jpg",
+  "path": "anh/quang-cao/day-dien-chong-chay-2.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – day-dien-chong-chay-2",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 172416,
+  "src_bytes": 895046,
+  "sha256": "2b1151aa9ff877638daccd0fb486d2fdf780dba753b2545d545d2f762c37f9c4"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/day-dien-chong-chay-3.jpg",
+  "path": "anh/quang-cao/day-dien-chong-chay-3.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – day-dien-chong-chay-3",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 185004,
+  "src_bytes": 916660,
+  "sha256": "61651a5abce73914f069623144ebb02392d2eeb683cfc2942f5dae79d470e22e"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/day-dien-chong-chay-4.jpg",
+  "path": "anh/quang-cao/day-dien-chong-chay-4.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – day-dien-chong-chay-4",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 253628,
+  "src_bytes": 1186649,
+  "sha256": "684398c4a36fe9e65a06dcdf19fc229bf57c9d34aba328e036bf232a0c7fa0dd"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/day-dien-chong-chay-5.jpg",
+  "path": "anh/quang-cao/day-dien-chong-chay-5.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – day-dien-chong-chay-5",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 203490,
+  "src_bytes": 973564,
+  "sha256": "23291dddb5714a6b63beae175dcc9e3639a906457eb66fe7f8ce1e6cdec17bf8"
+ },
+ {
+  "src": "1.Marketing/KAVIX/Ads Media/day-dien-chong-chay-6.jpg",
+  "path": "anh/quang-cao/day-dien-chong-chay-6.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – day-dien-chong-chay-6",
+  "tags": [
+   "quang-cao",
+   "ads-media"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 185932,
+  "src_bytes": 918826,
+  "sha256": "6e36d2576347501f38b656f967c7b4c9b6cd54c8308777606e3d92e375526151"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/6dd5a43f-c0bd-4e79-aee0-bfaef16ffc43.png",
+  "path": "anh/minh-hoa-ai/6dd5a43f-c0bd-4e79-aee0-bfaef16ffc43.webp",
+  "asset_type": "image",
+  "title": "Ảnh minh họa (AI tạo) – không dùng như ảnh thật",
+  "tags": [
+   "anh-ai",
+   "minh-hoa",
+   "khong-phai-anh-that"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 208798,
+  "src_bytes": 2524922,
+  "sha256": "9fbf8408e6f928c2c85f4f400203238703981344f180546e219c90bccef957ab"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/Ba lõi cáp cắt lớp KAVIX chân thực.png",
+  "path": "anh/cau-truc/ba-loi-cap-cat-lop-kavix-chan-thuc.webp",
+  "asset_type": "image",
+  "title": "Ảnh cấu trúc cáp – Ba lõi cáp cắt lớp KAVIX chân thực",
+  "tags": [
+   "cau-truc-cap"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 44400,
+  "src_bytes": 328208,
+  "sha256": "fcde72bba94d7d632118e454c5e8a365a6d8da67fffa1320633f5f55934a0253"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/Content Ads - sản phẩm-1.jpg",
+  "path": "anh/quang-cao/content-ads-san-pham-1.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – Content Ads - sản phẩm-1",
+  "tags": [
+   "quang-cao"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 178644,
+  "src_bytes": 957603,
+  "sha256": "fe5af06b0350191622808c0c68de466ea88588af04deb923f3cfcda7dbd81836"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/Content Ads - sản phẩm.jpg",
+  "path": "anh/quang-cao/content-ads-san-pham.webp",
+  "asset_type": "image",
+  "title": "Ảnh quảng cáo – Content Ads - sản phẩm",
+  "tags": [
+   "quang-cao"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 76334,
+  "src_bytes": 119329,
+  "sha256": "6ee6e9ba9cb8caf187b8a0585c2cbd3da474579ccd9c0bf22a15936c7308d246"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/Cáp xoắn lõi trắng đen lộ đồng.png",
+  "path": "anh/san-pham/cap-xoan-loi-trang-den-lo-dong.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – Cáp xoắn lõi trắng đen lộ đồng",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 39648,
+  "src_bytes": 621124,
+  "sha256": "68e0537d30263e6411be5312f7409dfc85b0ce55fdb2d7e20d07b8b6d1b3f5e6"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/Cấu trúc cáp-01.png",
+  "path": "anh/cau-truc/cau-truc-cap-01.webp",
+  "asset_type": "image",
+  "title": "Ảnh cấu trúc cáp – Cấu trúc cáp-01",
+  "tags": [
+   "cau-truc-cap"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 45556,
+  "src_bytes": 137352,
+  "sha256": "6caee04c1302c5fa61ee2f1c8e9d14945a0552a667b1f3f4a85de0f46cc74f8d"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/Cấu trúc cáp-02.png",
+  "path": "anh/cau-truc/cau-truc-cap-02.webp",
+  "asset_type": "image",
+  "title": "Ảnh cấu trúc cáp – Cấu trúc cáp-02",
+  "tags": [
+   "cau-truc-cap"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 65858,
+  "src_bytes": 161521,
+  "sha256": "9c297ca332b01f43bf8282002f1f08e089b5d17aebe9f4db8152e7f90c763285"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/Cấu trúc cáp-03.png",
+  "path": "anh/cau-truc/cau-truc-cap-03.webp",
+  "asset_type": "image",
+  "title": "Ảnh cấu trúc cáp – Cấu trúc cáp-03",
+  "tags": [
+   "cau-truc-cap"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 64248,
+  "src_bytes": 164064,
+  "sha256": "ce427cd21a561e5e0d2fc3bee76b892aec6c3863987ad1e917f260d9c0c64cf6"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/Dây cáp màu cam Final (1).png",
+  "path": "anh/san-pham/day-cap-mau-cam-final-1.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – Dây cáp màu cam Final (1)",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 50790,
+  "src_bytes": 1205003,
+  "sha256": "b42403f512214a4fc1eaa88555dc8c25da50884923bfa35fca5b7c3dffbd44ac"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/Dây cáp màu cam Final.png",
+  "path": "anh/san-pham/day-cap-mau-cam-final.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – Dây cáp màu cam Final",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 38672,
+  "src_bytes": 637040,
+  "sha256": "77d5e0260d23e2a98a70e6368a4e3f2814635a8495af08255d252449db4b0bb6"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-dieu-khien-1.jpg",
+  "path": "anh/san-pham/cap-dieu-khien-1.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-dieu-khien-1",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 9668,
+  "src_bytes": 209739,
+  "sha256": "024f115adf28c0ce444c67a4124454c353d23e5d3727797fe7ba750aa11dc1d7"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-dieu-khien-2.jpg",
+  "path": "anh/san-pham/cap-dieu-khien-2.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-dieu-khien-2",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 13558,
+  "src_bytes": 225098,
+  "sha256": "8f3f20df97bbcf0575759f0b1031344eb27cd62e6fbf2a01fe1027cac09b428a"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-dieu-khien-5.jpg",
+  "path": "anh/san-pham/cap-dieu-khien-5.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-dieu-khien-5",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 164184,
+  "src_bytes": 867933,
+  "sha256": "21bf431c3a32db92c11aabc4a029447e103efcd963022359764526054705429e"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-dieu-khien.jpg",
+  "path": "anh/san-pham/cap-dieu-khien.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-dieu-khien",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 29374,
+  "src_bytes": 290366,
+  "sha256": "00ba90b4bde727fa76d941023c5380856b23bb199d2576dd7d55eeaf8911a01a"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-tin-hieu-1.jpg",
+  "path": "anh/san-pham/cap-tin-hieu-1.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-tin-hieu-1",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 12660,
+  "src_bytes": 231938,
+  "sha256": "43f1bfd6173919568db56db5e625e3617b1030275e498a7e0b57164ffa80d045"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-tin-hieu-2.jpg",
+  "path": "anh/san-pham/cap-tin-hieu-2.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-tin-hieu-2",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 18156,
+  "src_bytes": 248632,
+  "sha256": "919420f6e94dae4306173fe3f4af42ca432f89782d8923ad0e9923f7b650eb35"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-tin-hieu-3.jpg",
+  "path": "anh/san-pham/cap-tin-hieu-3.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-tin-hieu-3",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 111464,
+  "src_bytes": 728605,
+  "sha256": "a9c6edb06c2d311b7de75d972cf78a40a812dcab0eed07114ba2b4f1f231dbd9"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-tin-hieu-4.jpg",
+  "path": "anh/san-pham/cap-tin-hieu-4.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-tin-hieu-4",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 25244,
+  "src_bytes": 216987,
+  "sha256": "00d0be539c9ca123ea58dc8564c2cab2899c6095b6655aa00f795de2c0a014db"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-tin-hieu-5.jpg",
+  "path": "anh/san-pham/cap-tin-hieu-5.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-tin-hieu-5",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 153732,
+  "src_bytes": 844802,
+  "sha256": "03d18725e7a40b67491d558860137eddfcd28d99418b98ad152f5d2646df59bc"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/cap-tin-hieu.jpg",
+  "path": "anh/san-pham/cap-tin-hieu.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cap-tin-hieu",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 49750,
+  "src_bytes": 494384,
+  "sha256": "7f8d82707b48ed014d541f907d57bd09a25695d2dcaa51a2d03f4591360ade34"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/day-dien-chong-chay-1.jpg",
+  "path": "anh/san-pham/day-dien-chong-chay-1.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – day-dien-chong-chay-1",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 8972,
+  "src_bytes": 213723,
+  "sha256": "d52f0f3ba5fbea25c7f5e237e76fc5a82921c709a7c9618b3807376ba1888b3f"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/day-dien-chong-chay-2.jpg",
+  "path": "anh/san-pham/day-dien-chong-chay-2.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – day-dien-chong-chay-2",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 13674,
+  "src_bytes": 231196,
+  "sha256": "5f22534d6a448d3dd43707bfe1119df8fac7ecf4896e13f41865ca33b508fa97"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/day-dien-chong-chay-3.jpg",
+  "path": "anh/san-pham/day-dien-chong-chay-3.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – day-dien-chong-chay-3",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 100114,
+  "src_bytes": 719535,
+  "sha256": "dcfa43892e8d059f9e48ed9d203a3ab1cb402b9fb067733190fc2361b667b183"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/day-dien-chong-chay-5.jpg",
+  "path": "anh/san-pham/day-dien-chong-chay-5.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – day-dien-chong-chay-5",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 163428,
+  "src_bytes": 886689,
+  "sha256": "c0efe382833ee052a9d764b005227f559361641f7cfd58d2b0562193e70bd08d"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/day-dien-chong-chay.jpg",
+  "path": "anh/san-pham/day-dien-chong-chay.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – day-dien-chong-chay",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 37998,
+  "src_bytes": 430668,
+  "sha256": "e8a3743281e9a2acb7e3b60ef8555c2455449d79dc65edda30e5bc2de697fa8b"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/f22bf926-34c7-49fe-90c4-08da0ce099a0.png",
+  "path": "anh/minh-hoa-ai/f22bf926-34c7-49fe-90c4-08da0ce099a0.webp",
+  "asset_type": "image",
+  "title": "Ảnh minh họa (AI tạo) – không dùng như ảnh thật",
+  "tags": [
+   "anh-ai",
+   "minh-hoa",
+   "khong-phai-anh-that"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 254966,
+  "src_bytes": 2688128,
+  "sha256": "fe658a1f085c4cdfbc6461655a878777092d1308bb0c2ac699bc5458ec607156"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/he-thong-am-thanh-cong-cong.png",
+  "path": "anh/ung-dung/he-thong-am-thanh-cong-cong.webp",
+  "asset_type": "image",
+  "title": "Ảnh ứng dụng – he-thong-am-thanh-cong-cong",
+  "tags": [
+   "ung-dung"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 23256,
+  "src_bytes": 265735,
+  "sha256": "b9f59469b6674b53e7b26d36146b37cc8036d03c21e7bd91fa682a23583cbf7c"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/he-thong-bao-chay-1.png",
+  "path": "anh/ung-dung/he-thong-bao-chay-1.webp",
+  "asset_type": "image",
+  "title": "Ảnh ứng dụng – he-thong-bao-chay-1",
+  "tags": [
+   "ung-dung"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 17148,
+  "src_bytes": 558112,
+  "sha256": "86b489128c6e9f2d18a3880cee31074803f0d79ac301a0b012281fa483f9c302"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/he-thong-kiem-soat-ra-vao.png",
+  "path": "anh/ung-dung/he-thong-kiem-soat-ra-vao.webp",
+  "asset_type": "image",
+  "title": "Ảnh ứng dụng – he-thong-kiem-soat-ra-vao",
+  "tags": [
+   "ung-dung"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 45904,
+  "src_bytes": 727947,
+  "sha256": "bb29aaa2efbac298eb61c73d6bc652854fa99b24ee335a44998487af92cc14dc"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/he-thong-quan-ly-nang-luong.png",
+  "path": "anh/ung-dung/he-thong-quan-ly-nang-luong.webp",
+  "asset_type": "image",
+  "title": "Ảnh ứng dụng – he-thong-quan-ly-nang-luong",
+  "tags": [
+   "ung-dung"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 60350,
+  "src_bytes": 800892,
+  "sha256": "7bc166bdb951edad9a55c33b13a98323f72eea6c4d4bf4126f4bdcbe59bd0dee"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/he-thong-quan-ly-toa-nha.png",
+  "path": "anh/ung-dung/he-thong-quan-ly-toa-nha.webp",
+  "asset_type": "image",
+  "title": "Ảnh ứng dụng – he-thong-quan-ly-toa-nha",
+  "tags": [
+   "ung-dung"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 53480,
+  "src_bytes": 770096,
+  "sha256": "83dae78d1e27b4fda2a6d9d245268a285a9e87008bd60afb1f02bbc7349bc863"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/he-thong-truyen-thong-cong-nghiep.png",
+  "path": "anh/ung-dung/he-thong-truyen-thong-cong-nghiep.webp",
+  "asset_type": "image",
+  "title": "Ảnh ứng dụng – he-thong-truyen-thong-cong-nghiep",
+  "tags": [
+   "ung-dung"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 35288,
+  "src_bytes": 608764,
+  "sha256": "ae3ee9019cac449f5bb9b2b52e3c5a17f8dfa47cfc3c23d6ddc0202d7653354c"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/quatest1.jpg.webp",
+  "path": "anh/chung-nhan/quatest1.webp",
+  "asset_type": "image",
+  "title": "Ảnh logo/chứng nhận Quatest 1",
+  "tags": [
+   "chung-nhan",
+   "quatest1"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 62512,
+  "src_bytes": 62512,
+  "sha256": "469e8bfe588ae6fd7876ec0f77a23dd090b0c3da5190638df17986dba13c9cfa"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/ảnh sp-01.png",
+  "path": "anh/san-pham/anh-sp-01.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – ảnh sp-01",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 52292,
+  "src_bytes": 355849,
+  "sha256": "a968cfb69dd4af833a0ca6c370af85c0713f153b5738ffce887d5ab1285f0734"
+ },
+ {
+  "src": "1.Marketing/KAVIX/ảnh nguyên liệu/ảnh sp-02.png",
+  "path": "anh/san-pham/anh-sp-02.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – ảnh sp-02",
+  "tags": [
+   "san-pham"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 43678,
+  "src_bytes": 301527,
+  "sha256": "e0ad277a889a552082fac24318108543621e51b53374f39f5e9f438bf6510e69"
+ },
+ {
+  "src": "1.Marketing/KAVIX/1792655045980_6122440249288495148_g345996691470973462_c2a3e4e79afea865f9a808dc4b1834ba.jpg",
+  "path": "anh/nha-xuong/nha-xuong-bmt-01.webp",
+  "asset_type": "image",
+  "title": "Ảnh nhà xưởng BMT 01 (giai đoạn lắp đặt)",
+  "tags": [
+   "nha-xuong",
+   "nha-may-bmt"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 259358,
+  "src_bytes": 1074394,
+  "sha256": "f7c3d3c61e22495b7348f1f7f9c37774ea0ec2e1146a3a966c8e2f742f6436c6"
+ },
+ {
+  "src": "1.Marketing/KAVIX/1792655046116_6122440249288495148_g345996691470973462_efebbda8af5d5cb236fe6243878bba79.jpg",
+  "path": "anh/nha-xuong/nha-xuong-bmt-02.webp",
+  "asset_type": "image",
+  "title": "Ảnh nhà xưởng BMT 02 (giai đoạn lắp đặt)",
+  "tags": [
+   "nha-xuong",
+   "nha-may-bmt"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 73622,
+  "src_bytes": 404185,
+  "sha256": "dfcf3473615bffac2ef06bafabca6c95a2f92dc921e77301f471606339037e40"
+ },
+ {
+  "src": "1.Marketing/KAVIX/1792655046299_6122440249288495148_g345996691470973462_abd2e30a5f6b2366a1abe1e3b9328cb1.jpg",
+  "path": "anh/nha-xuong/nha-xuong-bmt-03.webp",
+  "asset_type": "image",
+  "title": "Ảnh nhà xưởng BMT 03 (giai đoạn lắp đặt)",
+  "tags": [
+   "nha-xuong",
+   "nha-may-bmt"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 291506,
+  "src_bytes": 1175543,
+  "sha256": "6e02a855d9f8859e2f5d8043aa2c7725c74af3b5dafe4cc44f091947795ffc5a"
+ },
+ {
+  "src": "1.Marketing/KAVIX/1792655046824_6122440249288495148_g345996691470973462_07ceab12758aa7eb16953149d7d77e52.jpg",
+  "path": "anh/nha-xuong/nha-xuong-bmt-04.webp",
+  "asset_type": "image",
+  "title": "Ảnh nhà xưởng BMT 04 (giai đoạn lắp đặt)",
+  "tags": [
+   "nha-xuong",
+   "nha-may-bmt"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 182344,
+  "src_bytes": 867995,
+  "sha256": "ef353d2e20dceb68e72a5a652cda0980fb5691e902f27f21a45003f069c6ac87"
+ },
+ {
+  "src": "1.Marketing/KAVIX/1792655047103_6122440249288495148_g345996691470973462_688293bf7f607599f752b9b0ef0c7a78.jpg",
+  "path": "anh/nha-xuong/nha-xuong-bmt-05.webp",
+  "asset_type": "image",
+  "title": "Ảnh nhà xưởng BMT 05 (giai đoạn lắp đặt)",
+  "tags": [
+   "nha-xuong",
+   "nha-may-bmt"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 321106,
+  "src_bytes": 1275819,
+  "sha256": "b764d9f793da61f07802fe8d9c79ba0e9c0b825989259aa30e7c49e789141cf4"
+ },
+ {
+  "src": "1.Marketing/KAVIX/1792743867235_2381332577916821207_g6669375510483394901_84479df00cdf1af0046465adc03205f7.jpg",
+  "path": "anh/san-pham/cap-chong-chay-homesafe-cam.webp",
+  "asset_type": "image",
+  "title": "Ảnh sản phẩm – cáp chống cháy KAVIX HomeSafe màu cam",
+  "tags": [
+   "san-pham",
+   "homesafe"
+  ],
+  "approved": false,
+  "doc_type": null,
+  "bytes": 26438,
+  "src_bytes": 141817,
+  "sha256": "ad7555331254405b12d186053de24004fd30a78749d0b33236413f3a73f7c337"
+ },
+ {
+  "src": "1.Marketing/KAVIX/808786545_122109672747449432_2308689156327261026_n.jpg",
+  "path": "anh/banner/kavix-logo-nen-ky-thuat.webp",
+  "asset_type": "image",
+  "title": "Ảnh đại diện KAVIX (logo trên nền)",
+  "tags": [
+   "banner",
+   "facebook"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 20868,
+  "src_bytes": 35428,
+  "sha256": "72e62e4c09e8482feeaa6d6434d0501c291979001158a200cc309c547b22071b"
+ },
+ {
+  "src": "1.Marketing/KAVIX/809585699_122109678957449432_5869948337664881825_n.jpg",
+  "path": "anh/banner/kavix-banner-cap-chong-chay.webp",
+  "asset_type": "image",
+  "title": "Banner KAVIX – Cáp chống cháy",
+  "tags": [
+   "banner",
+   "facebook"
+  ],
+  "approved": true,
+  "doc_type": null,
+  "bytes": 63888,
+  "src_bytes": 89303,
+  "sha256": "8aceec7a304067f39fd6de0b2dae08d5bea83e9532bc55be7ca0f1042b8b3ced"
+ }
+]

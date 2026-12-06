@@ -27,3 +27,4 @@ Còn mở: benchmark THẬT (cần API key + giá model đã xác minh) → ch�
 - [x] 3.3 Role đăng nhập riêng `kmc_app` qua Supabase pooler
 - [~] 3.4 Đã deploy (kavix-mkt-center.vercel.app), biến không bí mật đã đặt, pg_cron mỗi phút, tài khoản CEO đã tạo. CHỜ CEO dán DATABASE_URL + WEBHOOK_SECRET (Chrome không được gõ bí mật) rồi Redeploy
 - [~] 3.5 kavix.vn: Yoast đã tắt sẵn (Rank Math bật). Plugin 0.2.0 đóng gói tại /downloads. CHỜ CEO đăng nhập wp-admin → sao lưu → cài/bật plugin → dán khóa → thử 1 form
+- [x] 3.6 Kho tài liệu: migration 0009 (bucket riêng tư `kavix-tai-lieu`), nhập 67 file (11,96 MB) + 67 dòng brand_assets + 9 knowledge_docs (pending, chờ duyệt). Xem `docs/TAI_LIEU.md`

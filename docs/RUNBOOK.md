@@ -68,6 +68,7 @@ Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, kh�
 | Email nội bộ | Zoho Mail SMTP `smtppro.zoho.com:465` | `SMTP_USER`, `MAIL_FROM` | `SMTP_PASS` (mật khẩu ứng dụng Zoho) |
 | AI (Anthropic) | Ngân sách đã duyệt | — | `ANTHROPIC_API_KEY` |
 | Đơn hàng | Sales xác nhận đơn trong lead (CRM) | — | — |
+| Tài liệu & hình ảnh | Supabase Storage kho `kavix-tai-lieu` (riêng tư) + `kmc.brand_assets` / `kmc.knowledge_docs`. Bản gốc trên NAS. Chi tiết: `docs/TAI_LIEU.md` | bucket `kavix-tai-lieu` | — (đọc bằng service role) |
 
 - Đồng bộ GA4/GSC: tick worker, tối đa 1 lần/20 giờ mỗi nguồn, đọc lại 30 ngày gần nhất (ghi đè, không trùng). Lỗi quyền → `health=error`, thử lại sau 20 giờ.
 - Email: gửi các loại `ceo_report, lead_assigned, approval_pending, budget_alert, task_blocked, task_failed, prospects_unassigned` tới email của người nhận (bảng users). Đổi danh sách: `org_settings.email_kinds`. Chặn: Kill switch `channel:email`. Mỗi thông báo gửi tối đa 1 lần; thông báo cũ hơn 24 giờ không gửi.
