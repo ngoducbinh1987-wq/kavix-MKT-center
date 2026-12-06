@@ -6,6 +6,7 @@ import { cancelTaskAction, retryTaskAction, reviewTaskAction } from "@/app/actio
 import { Flash, PageHead, Chip, TASK_STATUS, When, ModeChip, BackLink, Hidden } from "@/components/ui";
 import { fmtVnd } from "@/lib/util";
 import type { AgentOutput } from "@/core/ai/schema";
+import { AutoRefresh } from "@/components/AutoRefresh";
 
 type P = Promise<{ id: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -37,6 +38,7 @@ export default async function TaskDetail({ params, searchParams }: { params: P; 
     <>
       <Flash sp={sp} />
       <BackLink href="/tasks">Nhiệm vụ</BackLink>
+      <AutoRefresh active={d.tasks.some((t) => t.status === "queued" || t.status === "running")} />
       <PageHead title={`${d.root.workflow_id} · ${d.root.title}`} sub={<>Tạo <When d={d.root.created_at} /> · hạn <When d={d.root.due_at} /> · chi phí AI {fmtVnd(totalCost)}</>}>
         {open && can(u.role, "task.cancel") && (
           <form action={cancelTaskAction}><Hidden name="id" value={d.root.id} /><button className="small danger">Hủy chuỗi việc</button></form>

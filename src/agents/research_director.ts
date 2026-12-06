@@ -142,8 +142,11 @@ export function rulePlan(text: string): z.infer<typeof Plan> {
     if (urls.length) wf.push({ workflow_id: "W01", params: { urls, provinces, question: text.slice(0, 300) }, rationale: "Yêu cầu nghiên cứu thị trường" });
     else clar.push("Cần danh sách URL nguồn công khai để nghiên cứu");
   }
-  if (/(bao cao|kpi|tong hop so lieu)/.test(s)) wf.push({ workflow_id: "W09", params: {}, rationale: "Yêu cầu báo cáo" });
-  if (!wf.length && !clar.length) clar.push("Chưa xác định được loại việc — hãy nêu rõ: đại lý / bài viết (từ khóa) / nghiên cứu (URL) / báo cáo");
+  // "báo cáo" alone often means "report back to me" (e.g. "báo cáo phương án"), so W09 needs a KPI/data cue
+  if (/(kpi|so lieu|tong hop|bao cao (ngay|tuan|thang|hang ngay|hang tuan|ket qua))/.test(s)) wf.push({ workflow_id: "W09", params: {}, rationale: "Yêu cầu báo cáo số liệu" });
+  const wantsPlan = /(ke hoach|phuong an|chien luoc|lo trinh)/.test(s) && /(marketing|tiep thi|quang ba|truyen thong|ban hang|online)/.test(s);
+  if (wantsPlan) clar.push("Lập phương án marketing tổng thể chưa có quy trình tự động — cần Claude/CEO soạn phương án để duyệt; sau khi duyệt, hệ thống chạy từng phần: đại lý (W02), bài viết theo từ khóa (W03), nghiên cứu theo URL (W01)");
+  if (!wf.length && !clar.length) clar.push("Chưa xác định được loại việc — hãy nêu rõ: đại lý / bài viết (từ khóa) / nghiên cứu (URL) / báo cáo số liệu");
   return { workflows: wf, clarifications: clar };
 }
 

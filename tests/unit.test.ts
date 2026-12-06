@@ -118,6 +118,10 @@ describe("planner, prompts, safety", () => {
     expect(rulePlan("Phát triển đại lý PCCC tại tỉnh Hưng Yên và Hà Nội").workflows[0]).toMatchObject({ workflow_id: "W02", params: { provinces: expect.arrayContaining(["Hưng Yên", "Hà Nội"]) } });
     expect(rulePlan('Viết bài SEO "cáp chống cháy cho báo cháy"').workflows[0]).toMatchObject({ workflow_id: "W03", params: { keyword: "cáp chống cháy cho báo cháy" } });
     expect(rulePlan("làm gì đó").clarifications.length).toBeGreaterThan(0);
+    const plan = rulePlan("lên kế hoạch chạy marketing online cho sản phẩm cáp tín hiệu chống cháy, chống nhiễu của Kavix. báo cáo cụ thể phương án, tôi duyệt thì mới cho chạy");
+    expect(plan.workflows).toHaveLength(0); // "báo cáo phương án" is not a KPI report
+    expect(plan.clarifications.join(" ")).toContain("phương án marketing");
+    expect(rulePlan("Báo cáo KPI tuần này").workflows[0]).toMatchObject({ workflow_id: "W09" });
     expect(classifyIntent("báo giá cáp chống cháy")).toBe("transactional");
   });
   it("U06: untrusted data cannot close its wrapper; disallowed proposals are stripped", () => {
