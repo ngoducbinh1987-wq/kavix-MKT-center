@@ -1,0 +1,26 @@
+import type { Handler } from "./ctx";
+import { a07Prospect, a10ProspectQa, a01DealerHandoff } from "./dealer";
+import { a03Brief, a04Draft, a04Revise, a10ContentQa, a01RequestApproval } from "./content";
+import { a02Research, a10ResearchQa, a01ResearchSummary, a10Kpi, a01CeoReport, a01Plan } from "./research_director";
+
+/** (workflow, step) → handler. A step without a handler is blocked, never faked. */
+const HANDLERS: Record<string, Handler> = {
+  "W01:research": a02Research,
+  "W01:qa": a10ResearchQa,
+  "W01:summary": a01ResearchSummary,
+  "W02:prospect": a07Prospect,
+  "W02:qa": a10ProspectQa,
+  "W02:handoff": a01DealerHandoff,
+  "W03:brief": a03Brief,
+  "W03:draft": a04Draft,
+  "W03:revise": a04Revise,
+  "W03:qa": a10ContentQa,
+  "W03:approval": a01RequestApproval,
+  "W09:kpi": a10Kpi,
+  "W09:report": a01CeoReport,
+  "W10:plan": a01Plan,
+};
+
+export function handlerFor(workflowId: string | null, stepKey: string | null): Handler | null {
+  return HANDLERS[`${workflowId}:${stepKey}`] ?? null;
+}

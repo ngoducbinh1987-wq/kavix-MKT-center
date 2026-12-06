@@ -1,0 +1,75 @@
+import { withOrg } from "@/lib/db";
+import { killSwitchActive } from "./control";
+import { renderMarkdownToHtml } from "./content";
+import { upsertPost, wpConfigFromEnv, UnknownOutcomeError } from "./adapters/wordpress";
+
+/** Outbox dispatcher. Re-validates kill switch + approval + hash right before the side effect.
+ *  'unknown' rows are reconciled (lookup) before any retry. */
+export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> {
+  const ctx = { orgId, actor: "system:outbox", role: "kmc_worker" as const };
+  const rows = await withOrg(ctx, async (c) =>
+    (await c.query(
+      `update kmc.outbox set status = 'sending', attempts = attempts + 1
+        where id in (select id from kmc.outbox where status in ('pending','unknown') and next_retry_at <= now() order by created_at for update skip locked limit $1)
+        returning *`, [limit])).rows,
+  );
+  for (const o of rows) {
+    try {
+      const prep = await withOrg(ctx, async (c) => {
+        const ks = await killSwitchActive(c, `channel:${o.scope?.channel ?? "wordpress"}`);
+        if (ks.active) return { blocked: `kill switch ${ks.scope}` };
+        if (o.approval_id) {
+          const ap = (await c.query("select status, artifact_hash, scope from kmc.approvals where id = $1", [o.approval_id])).rows[0];
+          if (!ap || !["approved", "used"].includes(ap.status) || ap.artifact_hash !== o.artifact_hash) return { blocked: "approval không còn hợp lệ" };
+        }
+        const v = o.payload?.version_id
+          ? (await c.query("select v.*, i.id as item_id from kmc.content_versions v join kmc.content_items i on i.id = v.content_item_id where v.id = $1", [o.payload.version_id])).rows[0]
+          : null;
+        return { v };
+      });
+      if ("blocked" in prep) {
+        await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = $2 where id = $1", [o.id, prep.blocked]));
+        continue;
+      }
+      const v = prep.v;
+      if (o.action_type === "publish_website") {
+        const env = (o.scope?.env ?? "staging") as "staging" | "production";
+        const cfg = wpConfigFromEnv(env);
+        if (!cfg) {
+          await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = $2 where id = $1", [o.id, `Chưa cấu hình WordPress ${env} (hoặc production bị khóa)`]));
+          continue;
+        }
+        const slug = (v.meta?.slug as string) || `kmc-${String(v.item_id).slice(0, 8)}`;
+        const res = await upsertPost(cfg, { slug, title: v.title, html: renderMarkdownToHtml(v.body), status: o.scope?.wp_status === "publish" ? "publish" : "draft", excerpt: v.meta?.meta_description });
+        await withOrg(ctx, async (c) => {
+          await c.query("update kmc.outbox set status = 'sent', external_id = $2, last_error = null where id = $1", [o.id, String(res.id)]);
+          await c.query(
+            `update kmc.publications set status = $1, external_id = $2, url = $3, published_at = case when $1 = 'published' then now() else published_at end
+              where idempotency_key = $4 and channel = 'wordpress'`,
+            [res.status === "publish" ? "published" : "approved", String(res.id), res.link, o.idempotency_key],
+          );
+          await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','wordpress.upsert','outbox',$2,$3)",
+            [orgId, o.id, JSON.stringify({ wp_id: res.id, link: res.link, reconciled: res.reconciled, env })]);
+        });
+      } else {
+        await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = 'adapter chưa bật cho hành động này' where id = $1", [o.id]));
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const unknown = e instanceof UnknownOutcomeError;
+      await withOrg(ctx, async (c) => {
+        if (o.attempts >= 3 && !unknown) {
+          await c.query("update kmc.outbox set status = 'dead_letter', last_error = $2 where id = $1", [o.id, msg]);
+          await c.query("insert into kmc.dead_letters (org_id, source_type, source_id, reason) values ($1,'outbox',$2,$3)", [orgId, o.id, msg]);
+        } else {
+          await c.query(
+            "update kmc.outbox set status = $2, last_error = $3, next_retry_at = now() + make_interval(secs => $4) where id = $1",
+            [o.id, unknown ? "unknown" : "failed", msg, Math.min(600, 2 ** o.attempts * 10)],
+          );
+          if (!unknown) await c.query("update kmc.outbox set status = 'pending' where id = $1", [o.id]);
+        }
+      });
+    }
+  }
+  return rows.length;
+}

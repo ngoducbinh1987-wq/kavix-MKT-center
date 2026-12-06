@@ -1,0 +1,280 @@
+import { z } from "zod";
+import type { PoolClient } from "pg";
+import { out, saveArtifact, runArtifact, notifyRoles, type Handler, type HandlerCtx } from "./ctx";
+import { addVersion, createContentItem, latestVersion, loadClaims, runContentQa } from "@/core/content";
+import { isClaimUsable, extractUrls, type ApprovedClaim, type Finding } from "@/core/qa/rules";
+import { requestApproval } from "@/core/approvals";
+import { stripAccents } from "@/lib/util";
+
+interface InventoryPage { url: string; title: string }
+async function inventory(c: PoolClient): Promise<{ urls: string[]; pages: InventoryPage[] }> {
+  const v = (await c.query("select value from kmc.org_settings where key = 'site_inventory'")).rows[0]?.value ?? {};
+  return { urls: v.urls ?? [], pages: v.pages ?? [] };
+}
+
+export function classifyIntent(k: string): "transactional" | "commercial" | "informational" {
+  const s = stripAccents(k);
+  if (/(gia|bao gia|mua|dai ly|nha phan phoi|ban si|o dau)/.test(s)) return "transactional";
+  if (/(la gi|cach|huong dan|tai sao|khac nhau|so sanh|tieu chuan|checklist|kinh nghiem)/.test(s)) return "informational";
+  return "commercial";
+}
+
+const TECH_TOPIC = /(ph\s?\d{2,3}|chong chay|iec|en\s?50200|tieu chuan|chung nhan|f\s?120|f\s?30|lszh|chong nhieu|silicone|bs\s?\d)/;
+
+export interface ContentBrief {
+  keyword: string;
+  intent: string;
+  audience: string;
+  product_sku: string | null;
+  target_url: string | null;
+  cta: { text: string; url: string | null };
+  outline: string[];
+  approved_claims: { id: string; code: string; statement: string }[];
+  pending_claims: string[];
+  cannibalization: string[];
+}
+
+const BriefOutline = z.object({ outline: z.array(z.string()).min(3).max(10), notes: z.string().optional() });
+
+/** A03 — content brief with real target URLs only. */
+export const a03Brief: Handler = async (h) => {
+  const inp = h.task.input_json as { keyword?: string; audience?: string; product_sku?: string; target_url?: string; intent?: string };
+  const keyword = (inp.keyword ?? "").trim();
+  if (!keyword) return out({ status: "blocked", summary: "Thiếu từ khóa", missing_inputs: ["Từ khóa mục tiêu"] });
+  const audience = inp.audience ?? "nha_thau";
+  const intent = inp.intent ?? classifyIntent(keyword);
+
+  const prep = await h.db(async (c) => {
+    const inv = await inventory(c);
+    const claims = await loadClaims(c);
+    const sku = inp.product_sku ?? null;
+    const usable = claims.filter((cl) => isClaimUsable(cl, sku) && (!sku || cl.product_sku === sku || cl.product_sku === null));
+    const pending = claims.filter((cl) => cl.status === "pending" && (!sku || cl.product_sku === sku)).map((cl) => cl.code);
+    const nk = stripAccents(keyword);
+    const same = (await c.query("select id, keyword, title from kmc.content_items where status not in ('cancelled') and keyword is not null")).rows
+      .filter((r) => stripAccents(r.keyword) === nk).map((r) => `Đã có nội dung cùng từ khóa: "${r.title}" (${r.id})`);
+    const pageHits = inv.pages.filter((p) => stripAccents(p.title).includes(nk)).map((p) => `Trang hiện có trùng chủ đề: ${p.title} — ${p.url}`);
+    return { inv, usable, pending, cann: [...same, ...pageHits], sku };
+  });
+  const pick = (re: RegExp) => prep.inv.urls.find((u) => re.test(u)) ?? null;
+  const cta = audience === "dai_ly"
+    ? { text: "Đăng ký làm đại lý KAVIX", url: pick(/hop-tac-dai-ly/) }
+    : { text: "Nhận báo giá KAVIX", url: pick(/bao-gia/) ?? pick(/lien-he/) };
+  let target = inp.target_url ?? null;
+  const warnings: string[] = [];
+  if (target && !prep.inv.urls.includes(target)) warnings.push(`URL đích ${target} không có trong danh mục trang đã xác minh`);
+  if (!target && prep.sku) target = prep.inv.pages.find((p) => stripAccents(p.title).includes(stripAccents(prep.sku!.split("-")[0])))?.url ?? null;
+
+  let outline: string[];
+  const gen = await h.llm({
+    instructions: `Lập dàn ý (5–8 mục) cho bài viết tiếng Việt về "${keyword}", ý định tìm kiếm ${intent}, đối tượng ${audience}. Mục cuối là CTA "${cta.text}". Chỉ dùng claim trong approved_claims nếu cần nêu thông số.`,
+    data: { approved_claims: prep.usable.map((x) => ({ id: x.id, statement: x.statement })) },
+    schema: BriefOutline, toolName: "content_outline",
+    mock: () => ({ outline: [`${keyword}: khái niệm và bối cảnh sử dụng`, "Tiêu chí lựa chọn cho công trình", "Lỗi thường gặp khi chọn và thi công", "Cách kiểm tra hồ sơ sản phẩm", cta.text] }),
+  });
+  if (gen.mode === "unavailable") {
+    outline = intent === "informational"
+      ? [`${keyword} là gì`, "Khi nào cần dùng", "Tiêu chí chọn đúng", "Lỗi thường gặp", "Câu hỏi thường gặp", cta.text]
+      : [`Nhu cầu: ${keyword}`, "Dòng sản phẩm KAVIX phù hợp (theo hồ sơ SKU đã duyệt)", "Hồ sơ kỹ thuật cung cấp kèm", "Quy trình báo giá / làm đại lý", cta.text];
+    warnings.push(`Dàn ý theo mẫu (không dùng AI: ${gen.reason})`);
+  } else outline = gen.output.outline;
+
+  const brief: ContentBrief = {
+    keyword, intent, audience, product_sku: prep.sku, target_url: target, cta, outline,
+    approved_claims: prep.usable.map((x) => ({ id: x.id, code: x.code, statement: x.statement })),
+    pending_claims: prep.pending, cannibalization: prep.cann,
+  };
+  const aid = await h.db((c) => saveArtifact(c, h, "content_brief", `Brief: ${keyword}`, brief));
+  const missing = [];
+  if (!cta.url) missing.push("URL trang báo giá/đăng ký đại lý trong danh mục trang");
+  return out({
+    status: prep.cann.length ? "needs_review" : "succeeded",
+    summary: `Brief "${keyword}" — intent ${intent}, CTA "${cta.text}", ${prep.usable.length} claim đã duyệt, ${prep.pending.length} claim chờ duyệt.${prep.cann.length ? " Có nguy cơ trùng chủ đề — cần người xem." : ""}`,
+    artifacts: [{ kind: "content_brief", title: brief.keyword, ref: aid }],
+    warnings: [...warnings, ...prep.cann], missing_inputs: missing,
+  });
+};
+
+const Draft = z.object({
+  title: z.string().min(10).max(120),
+  meta_title: z.string().max(70),
+  meta_description: z.string().max(170),
+  slug: z.string().regex(/^[a-z0-9-]+$/).max(80),
+  body_markdown: z.string().min(300),
+  claim_ids: z.array(z.string()),
+});
+
+export function slugify(s: string): string {
+  return stripAccents(s).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 70);
+}
+
+function skeletonDraft(b: ContentBrief, claims: ApprovedClaim[]) {
+  const lines = [`# ${b.keyword}`, "", `> Bản khung do hệ thống lập theo brief (chế độ không dùng AI). Marketing cần viết thêm nội dung chi tiết trước khi gửi duyệt.`, ""];
+  b.outline.forEach((o, i) => {
+    lines.push(`## ${i + 1}. ${o}`, "");
+    if (i === 1 && claims.length) {
+      lines.push("Thông tin kỹ thuật đã được duyệt:", "");
+      for (const cl of claims) lines.push(`- ${cl.statement}`);
+      lines.push("");
+    }
+  });
+  lines.push(`**${b.cta.text}**${b.cta.url ? `: [${b.cta.text}](${b.cta.url})` : ""}`);
+  const body = lines.join("\n");
+  return { title: b.keyword.charAt(0).toUpperCase() + b.keyword.slice(1), meta_title: b.keyword.slice(0, 65), meta_description: `${b.keyword}: tiêu chí lựa chọn, hồ sơ kỹ thuật và cách nhận báo giá KAVIX.`.slice(0, 160), slug: slugify(b.keyword), body_markdown: body, claim_ids: claims.map((x) => x.id) };
+}
+
+async function contentItemForRun(c: PoolClient, h: HandlerCtx) {
+  return (await c.query("select i.* from kmc.content_items i join kmc.tasks t on t.id = i.task_id where t.root_id = $1 order by i.created_at limit 1", [h.task.root_id])).rows[0] ?? null;
+}
+
+/** A04 — draft. Technical topics without approved claims are BLOCKED (T15). */
+export const a04Draft: Handler = async (h) => {
+  const prep = await h.db(async (c) => {
+    const brief = await runArtifact<ContentBrief>(c, h, "content_brief");
+    const claims = await loadClaims(c);
+    return { brief, claims };
+  });
+  if (!prep.brief) return out({ status: "blocked", summary: "Không có brief", missing_inputs: ["Content brief từ A03"] });
+  const b = prep.brief.body;
+  const usable = prep.claims.filter((cl) => b.approved_claims.some((x) => x.id === cl.id) && isClaimUsable(cl, b.product_sku));
+  const technical = !!b.product_sku || TECH_TOPIC.test(stripAccents(b.keyword));
+  if (technical && !usable.length) {
+    return out({
+      status: "blocked",
+      summary: `Chủ đề kỹ thuật "${b.keyword}" nhưng chưa có claim nào được Kỹ thuật duyệt — không viết để tránh nêu thông số/tiêu chuẩn chưa kiểm chứng.`,
+      missing_inputs: [`Claim kỹ thuật đã duyệt cho ${b.product_sku ?? b.keyword} (datasheet / biên bản thử nghiệm / chứng nhận)`],
+    });
+  }
+  const gen = await h.llm({
+    instructions: `Viết bài tiếng Việt (markdown, 800–1200 từ) theo brief. Chỉ dùng claim trong approved_claims, ghi đúng id vào claim_ids. Không nêu tiêu chuẩn/chứng nhận nào khác. Không nêu giá/chiết khấu/thời gian giao hàng. Không dùng từ tuyệt đối. Chỉ dùng link trong allowed_links. Kết thúc bằng CTA.`,
+    data: { brief: b, approved_claims: usable.map((x) => ({ id: x.id, statement: x.statement, standard_ref: x.standard_ref })), allowed_links: [b.cta.url, b.target_url].filter(Boolean) },
+    schema: Draft, toolName: "content_draft",
+    mock: () => ({ ...skeletonDraft(b, usable), body_markdown: skeletonDraft(b, usable).body_markdown.replace("Bản khung do hệ thống lập theo brief (chế độ không dùng AI). Marketing cần viết thêm nội dung chi tiết trước khi gửi duyệt.", "[MOCK] Nội dung mô phỏng để kiểm thử luồng — không dùng để đăng.") + "\n\nNội dung mô phỏng này dùng để kiểm thử luồng phê duyệt và QA của hệ thống, mô tả các bước lựa chọn sản phẩm phù hợp cho công trình và cách liên hệ để nhận hồ sơ kỹ thuật." }),
+  });
+  const warnings: string[] = [];
+  const d = gen.mode === "unavailable" ? skeletonDraft(b, usable) : gen.output;
+  if (gen.mode === "unavailable") warnings.push(`Không dùng AI (${gen.reason}) — tạo bản khung, cần Marketing viết tiếp`);
+  const allowedIds = new Set(usable.map((x) => x.id));
+  const claimIds = d.claim_ids.filter((id) => allowedIds.has(id));
+  if (claimIds.length !== d.claim_ids.length) warnings.push("Đã loại claim_id không nằm trong danh sách claim đã duyệt");
+
+  const res = await h.db(async (c) => {
+    let item = await contentItemForRun(c, h);
+    if (!item) item = await createContentItem(c, h.orgId, { channel: "website", keyword: b.keyword, target_url: b.target_url, title: d.title, task_id: h.task.id, campaign_id: h.task.campaign_id, created_by: h.actor });
+    const v = await addVersion(c, h.orgId, item.id, {
+      title: d.title, body: d.body_markdown,
+      meta: { meta_title: d.meta_title, meta_description: d.meta_description, slug: d.slug, cta: b.cta.text, sku: b.product_sku, generated_by: gen.mode === "unavailable" ? "rules" : gen.mode },
+      claim_ids: claimIds,
+    }, h.actor);
+    return { item, v };
+  });
+  return out({
+    status: "succeeded",
+    summary: `Bản nháp v${res.v.version} "${d.title}" (${gen.mode === "unavailable" ? "bản khung" : gen.mode === "mock" ? "MOCK" : "AI"}), ${claimIds.length} claim.`,
+    artifacts: [{ kind: "content_version", title: d.title, ref: res.v.id }],
+    claim_ids: claimIds, warnings,
+  });
+};
+
+/** Deterministic auto-fix used when no model is configured (and as a safety pass after AI revision). */
+export function autoFix(body: string, findings: Finding[], cta: { text: string; url: string | null }): string {
+  let s = body;
+  const kill = new Set<string>();
+  for (const f of findings) {
+    if (f.rule === "R3_ABSOLUTE" && f.excerpt) s = s.split(f.excerpt).join("").replace(/ {2,}/g, " ");
+    if ((f.rule === "R1_STANDARD_NO_CLAIM" || f.rule === "R4_COMMITMENT" || f.rule === "R9_COMPETITOR_COMPARE") && f.excerpt) kill.add(f.excerpt);
+    if (f.rule === "R4_COMMITMENT") for (const m of f.message.split(": ").slice(1).join(": ").split("; ")) kill.add(m);
+    if (f.rule === "R5_URL_UNVERIFIED" && f.excerpt) {
+      const u = f.excerpt;
+      s = s.replace(new RegExp(`\\[([^\\]]+)\\]\\(${u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\)`, "g"), "$1").split(u).join("");
+    }
+    if (f.rule === "R10_PLACEHOLDER") s = s.replace(/lorem ipsum|\[điền[^\]]*\]|\bTODO\b|\bTBD\b|xxx+/gi, "");
+  }
+  if (kill.size) {
+    s = s.split("\n").map((line) => line.split(/(?<=[.!?])\s+/).filter((sent) => ![...kill].some((k) => sent.toLowerCase().includes(k.toLowerCase()))).join(" ")).join("\n");
+  }
+  if (findings.some((f) => f.rule === "R6_CTA_MISSING")) s += `\n\n**${cta.text}**${cta.url ? `: [${cta.text}](${cta.url})` : ""}`;
+  return s.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** A04 — revise after QA findings (W03 loop, max 2 rounds). */
+export const a04Revise: Handler = async (h) => {
+  const findings = (h.task.input_json.qa_findings ?? []) as Finding[];
+  const prep = await h.db(async (c) => ({ item: await contentItemForRun(c, h), brief: await runArtifact<ContentBrief>(c, h, "content_brief") }));
+  if (!prep.item) return out({ status: "blocked", summary: "Không tìm thấy bản nháp để sửa" });
+  const v = await h.db((c) => latestVersion(c, prep.item.id));
+  const cta = prep.brief?.body.cta ?? { text: "Nhận báo giá KAVIX", url: null };
+  const gen = await h.llm({
+    instructions: "Sửa bài theo danh sách lỗi QA. Giữ nguyên ý chính, xóa câu chứa tiêu chuẩn/chứng nhận không có claim, bỏ từ tuyệt đối, bỏ link chưa xác minh, thêm CTA nếu thiếu. Trả lại toàn bộ bài.",
+    data: { findings, current: { title: v.title, body: v.body, claim_ids: v.claim_ids } },
+    schema: z.object({ body_markdown: z.string().min(300) }), toolName: "content_revision",
+    mock: () => ({ body_markdown: autoFix(v.body, findings, cta) }),
+  });
+  const body = autoFix(gen.mode === "unavailable" ? v.body : gen.output.body_markdown, findings, cta);
+  const nv = await h.db((c) => addVersion(c, h.orgId, prep.item.id, { title: v.title, body, meta: { ...v.meta, revised_round: h.task.qa_rounds }, claim_ids: v.claim_ids }, h.actor));
+  return out({ status: "succeeded", summary: `Đã sửa thành v${nv.version} (vòng ${h.task.qa_rounds}) — ${findings.filter((f) => f.severity === "fail").length} lỗi cần xử lý`, artifacts: [{ kind: "content_version", title: v.title, ref: nv.id }] });
+};
+
+const AiReview = z.object({ findings: z.array(z.object({ message: z.string(), severity: z.enum(["fail", "warn"]), excerpt: z.string().optional() })) });
+
+/** A10 — QA of the latest draft. Rule FAIL cannot be overridden by AI. Fail → back to A04 (≤2 rounds) → blocked. */
+export const a10ContentQa: Handler = async (h) => {
+  const prep = await h.db(async (c) => {
+    const item = await contentItemForRun(c, h);
+    return { item, v: item ? await latestVersion(c, item.id) : null, claims: await loadClaims(c) };
+  });
+  if (!prep.item || !prep.v) return out({ status: "blocked", summary: "Không có bản nháp để QA" });
+  const ai = await h.llm({
+    instructions: "Rà soát bài theo checklist thương hiệu KAVIX (đúng kỹ thuật, không phóng đại, không bịa). Chỉ liệt kê vấn đề; không viết lại bài.",
+    data: { title: prep.v.title, body: prep.v.body, claims: prep.claims.filter((x) => prep.v.claim_ids.includes(x.id)) },
+    schema: AiReview, toolName: "qa_review", mock: () => ({ findings: [] }),
+  });
+  const extra: Finding[] = ai.mode === "unavailable" ? [] : ai.output.findings.map((f) => ({ rule: "AI_REVIEW", severity: f.severity, message: f.message, excerpt: f.excerpt }));
+  const mode = ai.mode === "real" ? "rules+ai" : ai.mode === "mock" ? "rules+mock" : "rules";
+  const qa = await h.db((c) => runContentQa(c, h.orgId, prep.v.id, h.actor, extra, mode));
+  const fails = (qa.findings as Finding[]).filter((f) => f.severity === "fail");
+  if (qa.verdict === "pass") return out({ status: "succeeded", summary: `QA PASS v${prep.v.version} (${mode})`, warnings: (qa.findings as Finding[]).map((f) => f.message) });
+
+  if (h.task.qa_rounds < 2) {
+    const round = h.task.qa_rounds + 1;
+    await h.db(async (c) => {
+      const rev = await c.query(
+        `insert into kmc.tasks (org_id, root_id, parent_id, workflow_id, step_key, agent_id, title, objective, input_json, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds, campaign_id)
+         values ($1,$2,$3,$4,'revise','A04',$5,'Sửa bài theo lỗi QA',$6,$7, now() + interval '6 hours', 30000, $8, $9, $10) returning id`,
+        [h.orgId, h.task.root_id, h.task.id, h.task.workflow_id, `Sửa bài theo QA (vòng ${round})`, JSON.stringify({ qa_findings: qa.findings }), h.actor, `${h.task.idempotency_key}:rev${round}`, round, h.task.campaign_id],
+      );
+      const nq = await c.query(
+        `insert into kmc.tasks (org_id, root_id, parent_id, workflow_id, step_key, agent_id, title, objective, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds, campaign_id)
+         values ($1,$2,$3,$4,'qa','A10',$5,'QA lại sau khi sửa',$6, now() + interval '7 hours', 10000, $7, $8, $9) returning id`,
+        [h.orgId, h.task.root_id, h.task.id, h.task.workflow_id, `QA lại (vòng ${round})`, h.actor, `${h.task.idempotency_key}:qa${round}`, round, h.task.campaign_id],
+      );
+      await c.query("insert into kmc.task_dependencies (org_id, task_id, depends_on_id) values ($1,$2,$3)", [h.orgId, nq.rows[0].id, rev.rows[0].id]);
+      // downstream steps now wait for the new QA task
+      const deps = (await c.query("select task_id from kmc.task_dependencies where depends_on_id = $1", [h.task.id])).rows;
+      for (const d of deps) {
+        await c.query("delete from kmc.task_dependencies where task_id = $1 and depends_on_id = $2", [d.task_id, h.task.id]);
+        await c.query("insert into kmc.task_dependencies (org_id, task_id, depends_on_id) values ($1,$2,$3)", [h.orgId, d.task_id, nq.rows[0].id]);
+      }
+    });
+    return out({ status: "succeeded", summary: `QA FAIL v${prep.v.version}: ${fails.length} lỗi → trả về A04 sửa (vòng ${round}/2)`, warnings: fails.map((f) => f.message) });
+  }
+  await h.db((c) => c.query("update kmc.content_items set status = 'blocked' where id = $1", [prep.item.id]));
+  return out({ status: "blocked", summary: `QA FAIL sau 2 vòng tự sửa — chờ người xử lý (${fails.length} lỗi)`, warnings: fails.map((f) => f.message) });
+};
+
+/** A01 — W03 final step: request approval for the exact QA-passed hash. */
+export const a01RequestApproval: Handler = async (h) =>
+  h.db(async (c) => {
+    const item = await contentItemForRun(c, h);
+    const v = item ? await latestVersion(c, item.id) : null;
+    if (!v) return out({ status: "blocked", summary: "Không có nội dung để gửi duyệt" });
+    const urls = extractUrls(v.body);
+    const ap = await requestApproval(c, {
+      orgId: h.orgId, actionType: "publish_website", targetType: "content_item", targetId: item.id, hash: v.hash,
+      scope: { channel: "wordpress", env: "staging", wp_status: "draft", once: true },
+      summary: `Duyệt bài "${v.title}" v${v.version} để tạo bản nháp trên WordPress staging (${urls.length} link)`,
+      requestedByAgent: "A01",
+    });
+    await notifyRoles(c, h.orgId, ["ceo", "marketing"], "approval_pending", "Bài chờ duyệt", v.title, `/approvals/${ap.id}`, `approval:${ap.id}`);
+    return out({ status: "succeeded", summary: `Đã gửi duyệt "${v.title}" v${v.version} (hash ${v.hash.slice(0, 12)}…)`, proposed_actions: [{ type: "request_approval", description: "CEO/Marketing duyệt đúng phiên bản", owner_role: "ceo", due_in_hours: 24 }] });
+  });

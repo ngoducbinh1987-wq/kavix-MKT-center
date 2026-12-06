@@ -1,0 +1,185 @@
+import os from "node:os";
+import parser from "cron-parser";
+import { withOrg, withSystem } from "@/lib/db";
+import { AppError, randomToken, sha256 } from "@/lib/util";
+import { redactSecretsInText } from "@/lib/audit";
+import { generateStructured, ProviderRejected, type AgentConfigRow } from "@/core/ai/gateway";
+import { AgentOutputSchema, sanitizeProposals, type AgentOutput } from "@/core/ai/schema";
+import { createWorkflowRun, propagateBlocked } from "@/core/workflows";
+import { dispatchOutbox } from "@/core/outbox";
+import { handlerFor } from "@/agents/registry";
+import type { HandlerCtx, TaskRow, Usage } from "@/agents/ctx";
+import { notifyRoles } from "@/agents/ctx";
+
+export const WORKER_ID = `${os.hostname()}:${process.pid}:${randomToken(4)}`;
+const LEASE_SEC = Number(process.env.WORKER_LEASE_SEC ?? 60);
+const TASK_TIMEOUT_MS = Number(process.env.TASK_TIMEOUT_MS ?? 5 * 60_000);
+
+class CancelledError extends Error {}
+
+/** Errors that must not be retried: they need a human (budget, price, config, permissions). */
+const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|RESERVATION_)/;
+
+function errCode(e: unknown): string {
+  if (e instanceof AppError) return e.code;
+  const m = e instanceof Error ? e.message : String(e);
+  const b = m.match(/(BUDGET_[A-Z_]+(?::[\w:]+)?)/);
+  if (b) return b[1].split(":")[0];
+  if (e instanceof ProviderRejected) return (e as ProviderRejected & { retryable?: boolean }).retryable ? "PROVIDER_RETRYABLE" : "PROVIDER_REJECTED";
+  return "ERROR";
+}
+
+/** Claim and run one task. Returns false when the queue is empty. */
+export async function runOnce(): Promise<boolean> {
+  const task: TaskRow | undefined = await withSystem("kmc_worker", async (c) => (await c.query("select * from kmc.claim_next_task($1, $2)", [WORKER_ID, LEASE_SEC])).rows[0]);
+  if (!task) return false;
+  await runTask(task);
+  return true;
+}
+
+export async function runTask(task: TaskRow) {
+  const orgCtx = { orgId: task.org_id, actor: `agent:${task.agent_id}`, role: "kmc_worker" as const };
+  const db = <T,>(fn: Parameters<typeof withOrg<T>>[1]) => withOrg<T>(orgCtx, fn);
+  const config: AgentConfigRow | undefined = await db(async (c) => (await c.query("select * from kmc.agent_configs where agent_id = $1 and is_current", [task.agent_id])).rows[0]);
+  const runId: string = await db(async (c) =>
+    (await c.query(
+      "insert into kmc.agent_runs (org_id, task_id, attempt, agent_id, agent_config_id, prompt_version, mode, input_hash, status) values ($1,$2,$3,$4,$5,$6,'rules',$7,'running') returning id",
+      [task.org_id, task.id, task.attempts, task.agent_id, config?.id ?? null, config?.prompt_version ?? null, sha256(JSON.stringify(task.input_json))],
+    )).rows[0].id,
+  );
+
+  const usage: Usage = { real: 0, mock: 0, provider: null, model: null, inputTokens: 0, outputTokens: 0, costVnd: 0, requestIds: [] };
+  const started = Date.now();
+  let leaseLost = false;
+  const hb = setInterval(async () => {
+    try {
+      const ok = await withSystem("kmc_worker", async (c) => (await c.query("select kmc.heartbeat_task($1,$2,$3) ok", [task.id, WORKER_ID, LEASE_SEC])).rows[0].ok);
+      if (!ok) leaseLost = true;
+    } catch { /* transient */ }
+  }, Math.max(2000, (LEASE_SEC * 1000) / 3));
+
+  const finishRun = (status: string, code?: string, msg?: string) =>
+    db((c) => c.query(
+      `update kmc.agent_runs set status = $2, mode = $3, provider = $4, model = $5, input_tokens = $6, output_tokens = $7, cost_vnd = $8,
+         latency_ms = $9, error_code = $10, error_message = $11, external_request_id = $12, ended_at = now() where id = $1`,
+      [runId, status, usage.real ? "real" : usage.mock ? "mock" : "rules", usage.provider, usage.model, usage.real ? usage.inputTokens : null,
+        usage.real ? usage.outputTokens : null, usage.costVnd, Date.now() - started, code ?? null, msg ? redactSecretsInText(msg).slice(0, 1000) : null, usage.requestIds.join(",") || null],
+    ));
+
+  /** Final write is conditional on still owning the lease (another worker may have taken over). */
+  const finalize = async (fn: (c: import("pg").PoolClient) => Promise<void>) =>
+    db(async (c) => {
+      const own = await c.query("select 1 from kmc.tasks where id = $1 and status = 'running' and lease_owner = $2 for update", [task.id, WORKER_ID]);
+      if (!own.rowCount) return false;
+      await fn(c);
+      return true;
+    });
+
+  try {
+    if (!config || !config.enabled) throw new AppError("AGENT_DISABLED", `Agent ${task.agent_id} chưa được bật`);
+    const handler = handlerFor(task.workflow_id, task.step_key);
+    if (!handler) throw new AppError("NO_HANDLER", `Chưa có xử lý cho bước ${task.workflow_id}:${task.step_key}`);
+    const h: HandlerCtx = {
+      task, config, orgId: task.org_id, actor: orgCtx.actor, db, usage,
+      async checkpoint() {
+        if (leaseLost) throw new CancelledError("lease lost");
+        const r = await db(async (c) => (await c.query("select cancel_requested from kmc.tasks where id = $1", [task.id])).rows[0]);
+        if (r?.cancel_requested) throw new CancelledError("cancelled");
+      },
+      async llm(a) {
+        await this.checkpoint();
+        const res = await generateStructured({ ...a, orgId: task.org_id, taskId: task.id, maxCostVnd: Number(task.max_cost_vnd) - usage.costVnd, config });
+        if (res.mode === "real") { usage.real++; usage.provider = res.provider; usage.model = res.model; usage.inputTokens += res.inputTokens ?? 0; usage.outputTokens += res.outputTokens ?? 0; usage.costVnd += res.costVnd; if (res.requestId) usage.requestIds.push(res.requestId); }
+        if (res.mode === "mock") usage.mock++;
+        return res;
+      },
+    };
+    const raw = await Promise.race([
+      handler(h),
+      new Promise<never>((_r, rej) => setTimeout(() => rej(new AppError("TIMEOUT", `Quá thời gian ${TASK_TIMEOUT_MS / 1000}s`)), TASK_TIMEOUT_MS)),
+    ]);
+    const output: AgentOutput = sanitizeProposals(AgentOutputSchema.parse(raw));
+    if (usage.mock) output.warnings.unshift("CHẾ ĐỘ MOCK — kết quả AI mô phỏng, không dùng cho vận hành thật");
+    const status = output.status;
+    const written = await finalize(async (c) => {
+      for (const e of output.evidence) {
+        await c.query(
+          `insert into kmc.evidence_sources (org_id, task_id, url_or_doc_ref, source_type, captured_at, fact, is_inference, confidence, hash, created_by)
+           values ($1,$2,$3,$4,$5,$6,$7,$8, encode(sha256(convert_to($3 || $6, 'UTF8')), 'hex'), $9)`,
+          [task.org_id, task.id, e.source_ref, /^https?:/.test(e.source_ref) ? "web" : "internal_doc", e.captured_at, e.fact, e.is_inference, e.confidence, orgCtx.actor],
+        );
+      }
+      await c.query("update kmc.tasks set status = $2, output_json = $3, lease_owner = null, last_error = $4 where id = $1",
+        [task.id, status, JSON.stringify(output), status === "succeeded" ? null : output.summary]);
+      if (status === "blocked" || status === "failed") await propagateBlocked(c, task.id, `Bước trước (${task.title}) ${status}: ${output.summary}`);
+      if (status === "needs_review" || status === "blocked") {
+        await notifyRoles(c, task.org_id, ["ceo", "marketing"], `task_${status}`, `${status === "blocked" ? "Bị chặn" : "Cần xem"}: ${task.title}`, output.summary, `/tasks/${task.root_id}`, `task:${task.id}:${status}`);
+      }
+    });
+    await finishRun(written ? (status === "blocked" ? "blocked" : status === "failed" ? "failed" : "succeeded") : "cancelled", written ? undefined : "LEASE_LOST");
+  } catch (e) {
+    const code = errCode(e);
+    const msg = e instanceof Error ? e.message : String(e);
+    if (e instanceof CancelledError) {
+      await finalize(async (c) => { await c.query("update kmc.tasks set status = 'cancelled', lease_owner = null, last_error = $2 where id = $1", [task.id, msg]); await propagateBlocked(c, task.id, "Bước trước bị hủy"); });
+      await finishRun("cancelled", "CANCELLED", msg);
+    } else if (BLOCKING_CODES.test(code) || code === "AGENT_DISABLED" || code === "NO_HANDLER") {
+      await finalize(async (c) => {
+        await c.query("update kmc.tasks set status = 'blocked', lease_owner = null, last_error = $2 where id = $1", [task.id, `${code}: ${msg}`]);
+        await propagateBlocked(c, task.id, `Bước trước bị chặn: ${code}`);
+        await notifyRoles(c, task.org_id, ["ceo", "admin"], "task_blocked", `Bị chặn (${code}): ${task.title}`, msg, `/tasks/${task.root_id}`, `task:${task.id}:blocked`);
+      });
+      await finishRun("blocked", code, msg);
+    } else if (task.attempts < task.max_attempts) {
+      const retryAfter = (e as { retryAfterSec?: number }).retryAfterSec;
+      const delay = retryAfter ?? Math.min(600, 2 ** task.attempts * 15 + Math.floor(Math.random() * 10));
+      await finalize(async (c) => { await c.query("update kmc.tasks set status = 'queued', lease_owner = null, last_error = $2, next_run_at = now() + make_interval(secs => $3) where id = $1", [task.id, `${code}: ${msg}`, delay]); });
+      await finishRun("failed", code, msg);
+    } else {
+      await finalize(async (c) => {
+        await c.query("update kmc.tasks set status = 'failed', lease_owner = null, last_error = $2 where id = $1", [task.id, `${code}: ${msg}`]);
+        await c.query("insert into kmc.dead_letters (org_id, source_type, source_id, reason, payload) values ($1,'task',$2,$3,$4)", [task.org_id, task.id, `${code}: ${msg}`.slice(0, 500), JSON.stringify({ attempts: task.attempts })]);
+        await propagateBlocked(c, task.id, "Bước trước thất bại");
+        await notifyRoles(c, task.org_id, ["ceo", "admin"], "task_failed", `Thất bại sau ${task.attempts} lần: ${task.title}`, msg, `/tasks/${task.root_id}`, `task:${task.id}:failed`);
+      });
+      await finishRun("failed", code, msg);
+    }
+  } finally {
+    clearInterval(hb);
+  }
+}
+
+/** Fire due schedules once per fire time (Asia/Ho_Chi_Minh). Missed fires older than 2h are skipped, not back-filled. */
+export async function fireSchedules(now = new Date()) {
+  const schedules = await withSystem("kmc_worker", async (c) => (await c.query("select * from kmc.list_enabled_schedules()")).rows);
+  let fired = 0;
+  for (const s of schedules) {
+    let prev: Date;
+    try {
+      prev = parser.parseExpression(s.cron, { tz: s.timezone, currentDate: now }).prev().toDate();
+    } catch { continue; }
+    if (now.getTime() - prev.getTime() > 2 * 3600_000) continue;
+    if (s.last_fired_for && new Date(s.last_fired_for) >= prev) continue;
+    if (new Date(s.created_at) > prev) continue;
+    const won = await withSystem("kmc_worker", async (c) => (await c.query("select kmc.mark_schedule_fired($1,$2) ok", [s.id, prev])).rows[0].ok);
+    if (!won) continue;
+    await withOrg({ orgId: s.org_id, actor: `system:schedule:${s.name}`, role: "kmc_worker" }, (c) =>
+      createWorkflowRun(c, { orgId: s.org_id, workflowId: s.workflow_id, params: s.params, createdBy: `system:schedule:${s.name}`, runKey: `schedule:${s.id}:${prev.toISOString()}`, title: s.name }),
+    );
+    fired++;
+  }
+  return fired;
+}
+
+export async function maintenance() {
+  const reaped = await withSystem("kmc_worker", async (c) => (await c.query("select kmc.reap_expired_leases() n")).rows[0].n);
+  await withSystem("kmc_worker", (c) => c.query("select kmc.flag_stale_reservations(30)"));
+  return reaped as number;
+}
+
+export async function dispatchAllOutboxes() {
+  const orgs = await withSystem("kmc_worker", async (c) => (await c.query("select kmc.org_id_by_slug($1) id", [process.env.DEFAULT_ORG_SLUG ?? "kavix"])).rows);
+  let n = 0;
+  for (const o of orgs) if (o.id) n += await dispatchOutbox(o.id);
+  return n;
+}

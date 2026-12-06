@@ -1,0 +1,75 @@
+/** WordPress REST adapter (T20). Writes go to STAGING only unless WP_ALLOW_PRODUCTION=yes AND the approval scope says production.
+ *  Idempotency: deterministic slug per content item; before any create (and before every retry) we look the slug up first,
+ *  so a timeout after WordPress accepted the post never creates a duplicate (U07). */
+
+export interface WpConfig {
+  baseUrl: string;      // e.g. https://staging.kavix.vn
+  user: string;
+  appPassword: string;  // WordPress Application Password (server env only)
+  environment: "staging" | "production";
+}
+
+export class UnknownOutcomeError extends Error {}
+
+export function wpConfigFromEnv(env: "staging" | "production"): WpConfig | null {
+  const p = env === "staging" ? "WP_STAGING" : "WP_PRODUCTION";
+  const baseUrl = process.env[`${p}_URL`];
+  const user = process.env[`${p}_USER`];
+  const appPassword = process.env[`${p}_APP_PASSWORD`];
+  if (!baseUrl || !user || !appPassword) return null;
+  if (env === "production" && process.env.WP_ALLOW_PRODUCTION !== "yes") return null;
+  return { baseUrl: baseUrl.replace(/\/+$/, ""), user, appPassword, environment: env };
+}
+
+function auth(cfg: WpConfig) {
+  return "Basic " + Buffer.from(`${cfg.user}:${cfg.appPassword}`).toString("base64");
+}
+
+async function call(cfg: WpConfig, path: string, init: RequestInit & { timeoutMs?: number } = {}) {
+  const res = await fetch(cfg.baseUrl + "/wp-json" + path, {
+    ...init,
+    headers: { authorization: auth(cfg), "content-type": "application/json", ...(init.headers ?? {}) },
+    signal: AbortSignal.timeout(init.timeoutMs ?? 20000),
+  });
+  const text = await res.text();
+  let json: unknown = null;
+  try { json = JSON.parse(text); } catch { /* non-json */ }
+  return { status: res.status, json };
+}
+
+export async function findPostBySlug(cfg: WpConfig, slug: string): Promise<{ id: number; link: string; status: string } | null> {
+  const r = await call(cfg, `/wp/v2/posts?slug=${encodeURIComponent(slug)}&status=publish,draft,pending,future,private&context=edit&_fields=id,link,status`);
+  if (r.status !== 200 || !Array.isArray(r.json)) throw new Error(`WP lookup HTTP ${r.status}`);
+  const p = (r.json as { id: number; link: string; status: string }[])[0];
+  return p ?? null;
+}
+
+export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string; html: string; status: "draft" | "publish"; excerpt?: string }) {
+  const existing = await findPostBySlug(cfg, a.slug);
+  if (existing) return { id: existing.id, link: existing.link, status: existing.status, reconciled: true };
+  try {
+    const r = await call(cfg, "/wp/v2/posts", {
+      method: "POST",
+      body: JSON.stringify({ slug: a.slug, title: a.title, content: a.html, status: a.status, excerpt: a.excerpt ?? "" }),
+      timeoutMs: 25000,
+    });
+    if (r.status === 201 || r.status === 200) {
+      const j = r.json as { id: number; link: string; status: string };
+      return { id: j.id, link: j.link, status: j.status, reconciled: false };
+    }
+    if (r.status >= 500 || r.status === 429) throw new UnknownOutcomeError(`WP HTTP ${r.status}`);
+    throw new Error(`WP từ chối: HTTP ${r.status}`);
+  } catch (e) {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError" || e instanceof UnknownOutcomeError || /fetch failed|ECONNRESET/.test(e.message))) {
+      throw new UnknownOutcomeError(e.message);
+    }
+    throw e;
+  }
+}
+
+export async function testConnection(cfg: WpConfig) {
+  const r = await call(cfg, "/wp/v2/users/me?context=edit&_fields=id,roles,capabilities");
+  if (r.status !== 200) return { ok: false, detail: `HTTP ${r.status}` };
+  const j = r.json as { roles?: string[]; capabilities?: Record<string, boolean> };
+  return { ok: true, detail: `roles=${(j.roles ?? []).join(",")}; publish_posts=${!!j.capabilities?.publish_posts}` };
+}

@@ -1,0 +1,193 @@
+{
+ "source": "WordPress REST API kavix.vn (đọc qua WPVibe, chỉ đọc)",
+ "captured_at": "2026-12-06T08:09:00Z",
+ "hosts": [
+  "kavix.vn"
+ ],
+ "urls": [
+  "https://kavix.vn/",
+  "https://kavix.vn/cong-cu-uoc-tinh-va-bao-gia/",
+  "https://kavix.vn/day-dien-chong-chay-kavix-homesafe/",
+  "https://kavix.vn/cap-dieu-khien-kavix-ctrl/",
+  "https://kavix.vn/e-catalogue/",
+  "https://kavix.vn/cap-tin-hieu-kavix-f120/",
+  "https://kavix.vn/dong-san-pham/",
+  "https://kavix.vn/gioi-thieu-ve-chung-toi/",
+  "https://kavix.vn/day-dien-chong-chay-dan-dung/",
+  "https://kavix.vn/cap-dieu-khien/",
+  "https://kavix.vn/triet-ly-kinh-doanh/",
+  "https://kavix.vn/chien-luoc-phat-trien/",
+  "https://kavix.vn/tu-thiet-bi-ha-tang/",
+  "https://kavix.vn/cap-chong-chay/",
+  "https://kavix.vn/he-thong-cap-quang/",
+  "https://kavix.vn/he-thong-cap-dong-2/",
+  "https://kavix.vn/he-thong-cap-dong/",
+  "https://kavix.vn/hop-tac-dai-ly-tho-dien/",
+  "https://kavix.vn/lien-he/",
+  "https://kavix.vn/san-pham/",
+  "https://kavix.vn/tra-cuu-lo-san-xuat/",
+  "https://kavix.vn/tin-tuc/",
+  "https://kavix.vn/tieu-chuan-cam-ket/",
+  "https://kavix.vn/ve-chung-toi/",
+  "https://kavix.vn/trang-chu/",
+  "https://kavix.vn/gia-dong-hom-nay-6-11-2026/",
+  "https://kavix.vn/chon-day-dien-cho-nha-pho/",
+  "https://kavix.vn/chon-cap-pccc-checklist-7-buoc/",
+  "https://kavix.vn/f30-va-f120-khac-nhau-ra-sao-chon-cap-30-hay-120-phut/",
+  "https://kavix.vn/iec-60331-va-iec-60332-chong-chay-duy-tri-mach/",
+  "https://kavix.vn/tac-hai-cap-pvc-khi-chay/",
+  "https://kavix.vn/cap-chong-chay-la-gi/"
+ ],
+ "pages": [
+  {
+   "url": "https://kavix.vn/",
+   "title": "Kavix Việt Nam – Chuẩn kỹ thuật, đúng giá trị"
+  },
+  {
+   "url": "https://kavix.vn/cong-cu-uoc-tinh-va-bao-gia/",
+   "title": "Công cụ ước tính và báo giá"
+  },
+  {
+   "url": "https://kavix.vn/day-dien-chong-chay-kavix-homesafe/",
+   "title": "Dây điện chống cháy KAVIX HOMESAFE"
+  },
+  {
+   "url": "https://kavix.vn/cap-dieu-khien-kavix-ctrl/",
+   "title": "Cáp Điều Khiển KAVIX CTRL"
+  },
+  {
+   "url": "https://kavix.vn/e-catalogue/",
+   "title": "E-catalogue"
+  },
+  {
+   "url": "https://kavix.vn/cap-tin-hieu-kavix-f120/",
+   "title": "Cáp tín hiệu chống cháy KAVIX F120"
+  },
+  {
+   "url": "https://kavix.vn/dong-san-pham/",
+   "title": "Dòng sản phẩm"
+  },
+  {
+   "url": "https://kavix.vn/gioi-thieu-ve-chung-toi/",
+   "title": "Giới thiệu về chúng tôi"
+  },
+  {
+   "url": "https://kavix.vn/day-dien-chong-chay-dan-dung/",
+   "title": "Dây điện chống cháy dân dụng"
+  },
+  {
+   "url": "https://kavix.vn/cap-dieu-khien/",
+   "title": "Cáp điều khiển"
+  },
+  {
+   "url": "https://kavix.vn/triet-ly-kinh-doanh/",
+   "title": "Triết lý kinh doanh"
+  },
+  {
+   "url": "https://kavix.vn/chien-luoc-phat-trien/",
+   "title": "Chiến lược phát triển"
+  },
+  {
+   "url": "https://kavix.vn/tu-thiet-bi-ha-tang/",
+   "title": "Tủ & Thiết bị hạ tầng"
+  },
+  {
+   "url": "https://kavix.vn/cap-chong-chay/",
+   "title": "Cáp chống cháy"
+  },
+  {
+   "url": "https://kavix.vn/he-thong-cap-quang/",
+   "title": "Hệ thống Cáp Quang"
+  },
+  {
+   "url": "https://kavix.vn/he-thong-cap-dong-2/",
+   "title": "Hệ thống Cáp Đồng"
+  },
+  {
+   "url": "https://kavix.vn/he-thong-cap-dong/",
+   "title": "Hệ thống Cáp Đồng"
+  },
+  {
+   "url": "https://kavix.vn/hop-tac-dai-ly-tho-dien/",
+   "title": "Hợp tác Đại lý & Thợ điện"
+  },
+  {
+   "url": "https://kavix.vn/lien-he/",
+   "title": "Liên hệ"
+  },
+  {
+   "url": "https://kavix.vn/san-pham/",
+   "title": "Sản phẩm"
+  },
+  {
+   "url": "https://kavix.vn/tra-cuu-lo-san-xuat/",
+   "title": "Tra cứu lô sản xuất"
+  },
+  {
+   "url": "https://kavix.vn/tin-tuc/",
+   "title": "Tin tức"
+  },
+  {
+   "url": "https://kavix.vn/tieu-chuan-cam-ket/",
+   "title": "Tiêu chuẩn & Cam kết"
+  },
+  {
+   "url": "https://kavix.vn/ve-chung-toi/",
+   "title": "Về chúng tôi"
+  },
+  {
+   "url": "https://kavix.vn/trang-chu/",
+   "title": "Trang chủ"
+  },
+  {
+   "url": "https://kavix.vn/gia-dong-hom-nay-6-11-2026/",
+   "title": "Bài: giá đồng hôm nay 6/11/2026"
+  },
+  {
+   "url": "https://kavix.vn/chon-day-dien-cho-nha-pho/",
+   "title": "Bài: chọn dây điện cho nhà phố"
+  },
+  {
+   "url": "https://kavix.vn/chon-cap-pccc-checklist-7-buoc/",
+   "title": "Bài: chọn cáp PCCC checklist 7 bước"
+  },
+  {
+   "url": "https://kavix.vn/f30-va-f120-khac-nhau-ra-sao-chon-cap-30-hay-120-phut/",
+   "title": "Bài: F30 và F120 khác nhau ra sao"
+  },
+  {
+   "url": "https://kavix.vn/iec-60331-va-iec-60332-chong-chay-duy-tri-mach/",
+   "title": "Bài: IEC 60331 và IEC 60332"
+  },
+  {
+   "url": "https://kavix.vn/tac-hai-cap-pvc-khi-chay/",
+   "title": "Bài: tác hại cáp PVC khi cháy"
+  },
+  {
+   "url": "https://kavix.vn/cap-chong-chay-la-gi/",
+   "title": "Bài: cáp chống cháy là gì"
+  }
+ ],
+ "forms": [
+  {
+   "id": 483,
+   "title": "Nhận báo giá KAVIX"
+  },
+  {
+   "id": 640,
+   "title": "Đăng ký làm đại lý"
+  },
+  {
+   "id": 641,
+   "title": "Đăng ký dự án"
+  },
+  {
+   "id": 86,
+   "title": "Form liên hệ"
+  }
+ ],
+ "notes": [
+  "Rank Math và Yoast SEO đang cùng bật (MANUAL REVIEW)",
+  "WooCommerce Store API trả 0 sản phẩm công khai"
+ ]
+}

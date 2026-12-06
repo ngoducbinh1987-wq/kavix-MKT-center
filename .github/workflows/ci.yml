@@ -1,0 +1,31 @@
+name: CI
+on:
+  push: { branches: [dev, main] }
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGPASSWORD: postgres
+      TEST_DATABASE_URL: postgres://kmc_owner:kmc_owner_local@127.0.0.1:5432/kmc_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Prepare test database (non-superuser owner, like Supabase)
+        run: |
+          psql -h 127.0.0.1 -U postgres -c "create role kmc_owner login createrole bypassrls password 'kmc_owner_local'"
+          psql -h 127.0.0.1 -U postgres -c "create database kmc_test owner kmc_owner"
+      - run: npm run secrets:scan
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+        env: { DATABASE_URL: "postgres://unused@127.0.0.1/none" }

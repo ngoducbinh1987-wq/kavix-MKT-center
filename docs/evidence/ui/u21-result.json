@@ -1,0 +1,118 @@
+{
+ "base": "http://localhost:3100",
+ "viewport": "360x780",
+ "at": "2026-12-06T08:51:10.406Z",
+ "pages": [
+  {
+   "page": "/",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/tasks",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/crm",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/crm/leads",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/content",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/approvals?all=1",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/analytics",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/knowledge",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/settings",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/settings/agents",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/settings/users",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/reports",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/more",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/notifications",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/crm/companies/da130b12-2f55-462d-9120-cfd73d661b36",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/content/7ecee68c-88ce-41bf-823f-5ac2c7136f22",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/tasks/ffd0a48c-151f-4de7-a42f-570370e48f45",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  },
+  {
+   "page": "/approvals/419d0688-ac8a-45ba-aaee-71261e10143f",
+   "ok": true,
+   "scrollWidth": 360,
+   "errors": []
+  }
+ ],
+ "flow_assign_task": true,
+ "flow_approve": "PASS",
+ "all_pages_ok": true
+}

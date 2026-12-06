@@ -1,0 +1,9 @@
+U20 local backup/restore 2026-12-06T16:01:35+07:00 (PostgreSQL 16, owner role with BYPASSRLS like Supabase 'postgres')
+dump 219663 B; restore_ms=637
+kmc_test tasks=25 companies=98 evidence=100 versions=4 approvals=approved:2 audit=12 hash_mismatch=0
+kmc_restore tasks=25 companies=98 evidence=100 versions=4 approvals=approved:2 audit=12 hash_mismatch=0
+restored: rows visible to kmc_web without org context=0
+restored: forced RLS tables=39
+restored: definer-owned functions=9
+restored: audit append-only -> ERROR:  table kmc.audit_logs is append-only
+restored: migrations recorded=0

@@ -1,0 +1,22 @@
+# BLOCKERS — việc chưa chạy thật vì thiếu quyền/đầu vào (06/12/2026)
+
+Mỗi mục: thiếu gì → ảnh hưởng → người cần cung cấp → cách hệ thống xử lý trong lúc chờ.
+
+| ID | Thiếu | Ảnh hưởng | Ai cung cấp | Trong lúc chờ |
+|---|---|---|---|---|
+| B01 | Datasheet, biên bản thử nghiệm, chứng nhận theo SKU (I01) | Không viết được nội dung kỹ thuật PH60/F120/HOMESAFE | Kỹ thuật/QC | A04 trả "blocked"; QA chặn mọi tiêu chuẩn chưa có claim |
+| B02 | Danh mục SKU, bảng giá duyệt, chính sách đại lý (I02) | Sales tự báo giá; Agent không nêu giá | Sales/CEO | Lead chuyển Sales, không tự báo giá |
+| B03 | Hosting cho web + worker (Vercel/VPS/container) | Chưa có link dùng thử; lịch 07:00 chưa tự chạy | IT/anh Bình | Chạy và kiểm thử trên môi trường của tôi; hướng dẫn deploy trong RUNBOOK |
+| B04 | API key AI + giá model + hạn mức ngân sách AI (I08) | Agent chạy chế độ luật, không viết bài bằng AI | CEO/IT | Gateway chặn gọi thật (fail closed) |
+| B05 | Site WordPress staging + Application Password (I05) | Chưa tạo bản nháp trên WordPress | IT/Marketing | Xuất HTML/Markdown; adapter đã test với WordPress giả lập |
+| B06 | Duyệt cài plugin webhook lên kavix.vn | Form báo giá/đại lý chưa tự vào CRM | CEO/Admin website | Sales nhập lead tay; endpoint đã chạy thật |
+| B07 | Quyền đọc GSC/GA4 (I06) | KPI traffic/SEO = N/A | Marketing/IT | Nhập CSV xuất từ GSC/GA4 |
+| B08 | Danh sách Sales, tỉnh phụ trách, SLA, quy tắc chuyển lead (I07) | Phân công lead dùng giả định | Sales | Tạo tài khoản Sales + tỉnh ở Cài đặt → Người dùng |
+| B09 | Tỉnh mục tiêu (chấm điểm khu vực) | Điểm khu vực tối đa 5/25 → ít hạng A | CEO/Sales | Nhập ở Cài đặt → Quy tắc kinh doanh |
+| B10 | Nguồn doanh nghiệp hợp lệ + kiểm tra điều khoản (I09) | Chưa có lô 100 hồ sơ thật để nghiệm thu U22 | Sales | Cơ chế đã test với dữ liệu kiểm thử |
+| B11 | Nhà cung cấp email + danh sách người nhận | Báo cáo 07:00 chỉ hiện trên dashboard | IT | Thông báo trong app |
+| B12 | Dữ liệu đơn hàng/lợi nhuận gộp (I12) | Doanh thu, đại lý có đơn = N/A | Sales/Kế toán | Sales xác nhận đơn ngay trong lead |
+| B13 | Social/Ads (I10, I11) — P1/P2 | A05, A06, A08, A09 chưa bật | Marketing/CEO | Agent tắt; không đăng, không chi tiền |
+| B14 | Logo, guideline, ảnh thật nhà máy (I03) | A05 chưa có asset | Marketing | — |
+
+Không bịa token, tài khoản, doanh số hay API ở bất kỳ chỗ nào.

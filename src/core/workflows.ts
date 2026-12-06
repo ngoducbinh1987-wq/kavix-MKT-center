@@ -1,0 +1,137 @@
+import type { PoolClient } from "pg";
+import { AppError, hashJson } from "@/lib/util";
+
+/** Workflow templates (sheet 03). Each step = one task executed by one agent; deps form a DAG. */
+export interface StepTemplate {
+  key: string;
+  agent: string; // A01..A10 or SYS
+  title: string;
+  objective: string;
+  deps: string[];
+  acceptance: string[];
+  maxCostVnd?: number;
+  dueHours: number;
+}
+export interface WorkflowTemplate {
+  id: string;
+  name: string;
+  phase: "P0" | "P1" | "P2";
+  steps: StepTemplate[];
+}
+
+export const WORKFLOWS: Record<string, WorkflowTemplate> = {
+  W01: {
+    id: "W01", name: "Nghiên cứu thị trường", phase: "P0",
+    steps: [
+      { key: "research", agent: "A02", title: "Thu thập nguồn công khai", objective: "Thu thập dữ kiện có nguồn về nhu cầu theo tỉnh/ngành", deps: [], acceptance: ["Mọi nhận định thực chứng có URL + ngày thu thập", "Tách dữ kiện và suy luận"], maxCostVnd: 20000, dueHours: 24 },
+      { key: "qa", agent: "A10", title: "QA bản nghiên cứu", objective: "Kiểm tra nguồn, timestamp, claim vô căn cứ", deps: ["research"], acceptance: ["Verdict pass/fail có lý do"], dueHours: 26 },
+      { key: "summary", agent: "A01", title: "Tổng hợp đề xuất", objective: "Tổng hợp cơ hội theo tỉnh, đề xuất task tiếp theo", deps: ["qa"], acceptance: ["Đề xuất có owner, deadline"], maxCostVnd: 10000, dueHours: 28 },
+    ],
+  },
+  W02: {
+    id: "W02", name: "Tìm và phân loại đại lý", phase: "P0",
+    steps: [
+      { key: "prospect", agent: "A07", title: "Nhập, chuẩn hóa, dedupe, chấm điểm", objective: "Lập hồ sơ doanh nghiệp có nguồn, dedupe theo mã DN/domain/điện thoại DN, chấm điểm v1", deps: [], acceptance: [">=95% hồ sơ có nguồn hợp lệ", "Trùng <2% sau dedupe", "Trường hợp mơ hồ vào review"], dueHours: 8 },
+      { key: "qa", agent: "A10", title: "QA danh sách đại lý", objective: "Kiểm tra nguồn, dữ liệu thiếu, không có dữ liệu cá nhân", deps: ["prospect"], acceptance: ["Verdict pass/fail có lý do"], dueHours: 9 },
+      { key: "handoff", agent: "A01", title: "Đề xuất phân công Sales", objective: "Đề xuất owner theo tỉnh/ngành; Sales duyệt trước khi liên hệ", deps: ["qa"], acceptance: ["Không phát sinh liên hệ đối ngoại", "Có file export cho Sales"], dueHours: 10 },
+    ],
+  },
+  W03: {
+    id: "W03", name: "SEO đến bài nháp", phase: "P0",
+    steps: [
+      { key: "brief", agent: "A03", title: "Content brief", objective: "Brief có keyword, intent, CTA, URL đích; không cannibalization", deps: [], acceptance: ["Có keyword, intent, CTA, URL đích"], maxCostVnd: 15000, dueHours: 24 },
+      { key: "draft", agent: "A04", title: "Viết bài nháp", objective: "Bài nháp chỉ dùng claim đã duyệt; thiếu claim thì blocked", deps: ["brief"], acceptance: ["100% claim kỹ thuật có claim_id approved"], maxCostVnd: 30000, dueHours: 48 },
+      { key: "qa", agent: "A10", title: "QA bài nháp", objective: "Claim, chuẩn, SKU, URL, CTA, từ tuyệt đối, trùng lặp", deps: ["draft"], acceptance: ["QA fail trả về A04, tối đa 2 vòng"], maxCostVnd: 10000, dueHours: 50 },
+      { key: "approval", agent: "A01", title: "Gửi duyệt", objective: "Tạo yêu cầu duyệt đúng hash cho người có quyền", deps: ["qa"], acceptance: ["Approval request gắn hash"], dueHours: 51 },
+    ],
+  },
+  W09: {
+    id: "W09", name: "Báo cáo CEO", phase: "P0",
+    steps: [
+      { key: "kpi", agent: "A10", title: "Tổng hợp KPI có nguồn", objective: "Lấy số liệu thật, ghi N/A khi thiếu, ghi last sync", deps: [], acceptance: ["Không dùng số demo/0 thay dữ liệu thiếu"], dueHours: 1 },
+      { key: "report", agent: "A01", title: "Báo cáo CEO", objective: "5 chỉ tiêu, 3 cơ hội, 3 rủi ro, phê duyệt chờ, việc quá hạn, đề xuất", deps: ["kpi"], acceptance: ["Mỗi mục có người phụ trách, hạn, link"], maxCostVnd: 10000, dueHours: 1 },
+    ],
+  },
+  W10: {
+    id: "W10", name: "CEO giao việc tự do", phase: "P0",
+    steps: [
+      { key: "plan", agent: "A01", title: "Lập kế hoạch DAG", objective: "Phân rã yêu cầu CEO thành task DAG có owner, deadline, tiêu chí", deps: [], acceptance: ["DAG không vòng lặp", "Chỉ Agent đang bật"], maxCostVnd: 10000, dueHours: 2 },
+    ],
+  },
+};
+
+export interface CreateRunInput {
+  orgId: string;
+  workflowId: string;
+  params: Record<string, unknown>;
+  createdBy: string;
+  ownerUserId?: string | null;
+  runKey?: string; // idempotency (e.g. schedule:<id>:<fireTime>)
+  campaignId?: string | null;
+  title?: string;
+}
+
+export interface CreatedRun {
+  rootId: string;
+  taskIds: Record<string, string>;
+  duplicate: boolean;
+}
+
+/** Create all tasks of a workflow run in one transaction. Idempotent on runKey. */
+export async function createWorkflowRun(c: PoolClient, input: CreateRunInput): Promise<CreatedRun> {
+  const wf = WORKFLOWS[input.workflowId];
+  if (!wf) throw new AppError("WORKFLOW_UNKNOWN", `Workflow ${input.workflowId} không tồn tại`);
+  const runKey = input.runKey ?? `run:${input.workflowId}:${hashJson({ p: input.params, t: Date.now(), r: Math.random() })}`;
+  const first = await c.query("select id, root_id from kmc.tasks where org_id = $1 and idempotency_key = $2", [input.orgId, `${runKey}:${wf.steps[0].key}`]);
+  if (first.rowCount) {
+    const all = await c.query("select id, step_key from kmc.tasks where root_id = $1", [first.rows[0].root_id]);
+    return { rootId: first.rows[0].root_id, taskIds: Object.fromEntries(all.rows.map((r) => [r.step_key, r.id])), duplicate: true };
+  }
+  const ids: Record<string, string> = {};
+  let rootId: string | null = null;
+  for (const s of wf.steps) {
+    const r = await c.query(
+      `insert into kmc.tasks (org_id, root_id, workflow_id, step_key, agent_id, title, objective, acceptance_criteria, input_json,
+         created_by, owner_user_id, due_at, max_cost_vnd, idempotency_key, campaign_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now() + make_interval(hours => $12), $13, $14, $15) returning id`,
+      [input.orgId, rootId, wf.id, s.key, s.agent, (input.title ? input.title + " — " : "") + s.title, s.objective, JSON.stringify(s.acceptance),
+        JSON.stringify(input.params), input.createdBy, input.ownerUserId ?? null, s.dueHours, s.maxCostVnd ?? 0, `${runKey}:${s.key}`, input.campaignId ?? null],
+    );
+    const id = r.rows[0].id as string;
+    if (!rootId) {
+      rootId = id;
+      await c.query("update kmc.tasks set root_id = id where id = $1", [id]);
+    }
+    ids[s.key] = id;
+    for (const d of s.deps) {
+      await c.query("insert into kmc.task_dependencies (org_id, task_id, depends_on_id) values ($1,$2,$3)", [input.orgId, id, ids[d]]);
+    }
+  }
+  await c.query(
+    "insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'workflow.create','task',$3,$4)",
+    [input.orgId, input.createdBy, rootId, JSON.stringify({ workflow: wf.id, steps: wf.steps.length })],
+  );
+  return { rootId: rootId!, taskIds: ids, duplicate: false };
+}
+
+/** When a task ends blocked/failed/cancelled, every task waiting on it can never run: mark blocked. */
+export async function propagateBlocked(c: PoolClient, taskId: string, reason: string) {
+  const r = await c.query(
+    `with recursive down(id) as (
+        select d.task_id from kmc.task_dependencies d where d.depends_on_id = $1
+        union select d.task_id from kmc.task_dependencies d join down on d.depends_on_id = down.id)
+     update kmc.tasks t set status = 'blocked', last_error = $2
+      where t.id in (select id from down) and t.status = 'queued' returning t.id`,
+    [taskId, reason],
+  );
+  return r.rowCount ?? 0;
+}
+
+export async function cancelTree(c: PoolClient, taskId: string, actor: string) {
+  const t = await c.query("select id, root_id, status from kmc.tasks where id = $1", [taskId]);
+  if (!t.rowCount) throw new AppError("NOT_FOUND", "Không tìm thấy task", 404);
+  // Running tasks get cancel_requested; the worker stops them at the next checkpoint.
+  await c.query("update kmc.tasks set cancel_requested = true where root_id = $1 and status = 'running'", [t.rows[0].root_id]);
+  const r = await c.query("update kmc.tasks set status = 'cancelled', last_error = 'cancelled by ' || $2 where root_id = $1 and status in ('queued','blocked','needs_review','failed') returning id", [t.rows[0].root_id, actor]);
+  return r.rowCount ?? 0;
+}
