@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
 import { redactSecretsInText } from "@/lib/audit";
-import { AppError, sha256 } from "@/lib/util";
+import { AppError, ictDate, sha256 } from "@/lib/util";
 import { estimateTokens } from "./context";
 import { checkBudgetAlerts } from "./budget";
 
@@ -259,6 +259,53 @@ export interface ParsedResponse {
   requestId: string | null;
 }
 
+/** Ceiling for the automatic "answer was cut off" retry. */
+const MAX_OUTPUT_TOKENS = 16_000;
+
+type JsonSchema = { type?: string; properties?: Record<string, JsonSchema>; required?: string[]; items?: JsonSchema; enum?: unknown[] };
+/** Repair harmless format slips before validation (each one otherwise throws away a paid answer): arrays/objects returned as a
+ *  JSON string, null for an optional field, enum values in the wrong case. Never invents content. */
+export function coerceToSchema(v: unknown, schema: object): unknown {
+  const s = schema as JsonSchema;
+  if ((s.type === "array" || s.type === "object") && typeof v === "string") {
+    try { v = JSON.parse(v); } catch { return v; }
+  }
+  if (s.type === "array" && Array.isArray(v)) return s.items ? v.map((x) => coerceToSchema(x, s.items!)) : v;
+  if (s.type === "object" && s.properties && v && typeof v === "object" && !Array.isArray(v)) {
+    const outp: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      const ps = s.properties[k];
+      if (x === null && ps?.type && !(s.required ?? []).includes(k)) continue;
+      outp[k] = ps ? coerceToSchema(x, ps) : x;
+    }
+    return outp;
+  }
+  if (s.enum && typeof v === "string" && !s.enum.includes(v)) {
+    const t = v.trim().toLowerCase();
+    return s.enum.find((e) => typeof e === "string" && e.toLowerCase() === t) ?? v;
+  }
+  return v;
+}
+
+export interface ProviderUsage { input: number; output: number; cacheRead: number; cacheWrite: number }
+
+/** Billed usage of a successful (HTTP 200) answer, read BEFORE looking at the content: a truncated or malformed answer is
+ *  still billed and its cost is known. Null only when the provider sent no usage (then the cost really is unknown). */
+export function usageOf(provider: string, j: unknown): ProviderUsage | null {
+  const u = (j as { usage?: Record<string, unknown> } | null)?.usage;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  if (!u) return null;
+  if (provider === "anthropic") {
+    const input = n(u.input_tokens), output = n(u.output_tokens);
+    if (input === null || output === null) return null;
+    return { input, output, cacheRead: n(u.cache_read_input_tokens) ?? 0, cacheWrite: n(u.cache_creation_input_tokens) ?? 0 };
+  }
+  const prompt = n(u.prompt_tokens), output = n(u.completion_tokens);
+  if (prompt === null || output === null) return null;
+  const cached = n((u.prompt_tokens_details as { cached_tokens?: unknown } | undefined)?.cached_tokens) ?? 0;
+  return { input: Math.max(0, prompt - cached), output, cacheRead: cached, cacheWrite: 0 };
+}
+
 /** Normalise usage: Anthropic input_tokens excludes cached tokens; OpenAI prompt_tokens includes them. */
 export function parseProviderResponse(provider: string, j: unknown, requestId: string | null): ParsedResponse {
   if (provider === "anthropic") {
@@ -277,24 +324,14 @@ export function parseProviderResponse(provider: string, j: unknown, requestId: s
     }
     return { json, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens, cacheReadTokens: r.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: r.usage.cache_creation_input_tokens ?? 0, requestId: requestId ?? r.id };
   }
+  if ((j as { choices?: { finish_reason?: string }[] }).choices?.[0]?.finish_reason === "length") {
+    throw new AppError("OUTPUT_TRUNCATED", "Kết quả bị cắt vì chạm trần token đầu ra — cần tăng max_tokens của Agent");
+  }
   const r = j as { id: string; choices: { message: { content: string } }[]; usage: { prompt_tokens: number; completion_tokens: number; prompt_tokens_details?: { cached_tokens?: number } } };
   const cached = r.usage.prompt_tokens_details?.cached_tokens ?? 0;
   let json: unknown;
   try { json = JSON.parse(r.choices[0].message.content); } catch { throw new AppError("SCHEMA_INVALID", "Model trả về không phải JSON"); }
   return { json, inputTokens: r.usage.prompt_tokens - cached, outputTokens: r.usage.completion_tokens, cacheReadTokens: cached, cacheWriteTokens: 0, requestId: requestId ?? r.id };
-}
-
-/** Token usage of a provider response, read before any parsing that may throw — a paid call must always be settled with its real cost. */
-export function usageOf(provider: string, j: unknown): { input: number; output: number; cacheRead: number; cacheWrite: number } | null {
-  const u = (j as { usage?: Record<string, number | { cached_tokens?: number } | undefined> } | null)?.usage;
-  if (!u) return null;
-  if (provider === "anthropic") {
-    if (typeof u.input_tokens !== "number" || typeof u.output_tokens !== "number") return null;
-    return { input: u.input_tokens, output: u.output_tokens, cacheRead: Number(u.cache_read_input_tokens ?? 0), cacheWrite: Number(u.cache_creation_input_tokens ?? 0) };
-  }
-  if (typeof u.prompt_tokens !== "number" || typeof u.completion_tokens !== "number") return null;
-  const cached = Number((u.prompt_tokens_details as { cached_tokens?: number } | undefined)?.cached_tokens ?? 0);
-  return { input: u.prompt_tokens - cached, output: u.completion_tokens, cacheRead: cached, cacheWrite: 0 };
 }
 
 export function providerUrl(provider: string, path: string) {
@@ -367,6 +404,11 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
   let spent = 0;
   let last: { out: T; problems: string[]; route: Route; call: CallInfo } | null = null;
 
+  // Today's date goes to the model (it cannot know it: A10 once failed a genuine test report as "dated in the future"), but stays
+  // out of the request hash so a cached/batched answer is still found after midnight.
+  const dated = `Hôm nay là ${ictDate().split("-").reverse().join("/")} (giờ Việt Nam).\n\n${prompt}`;
+
+  try {
   for (let step = 0; step <= maxEsc; step++) {
     const route = usable[step];
     const escalated = step > 0;
@@ -375,26 +417,36 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
     const useCache = price.cache_read_usd_per_mtok !== null && price.cache_write_usd_per_mtok !== null;
     const rh = requestHash(route.provider, route.model, input.config.max_tokens, system, staticCtx, prompt, schemaJson, input.config.prompt_version);
 
-    // 1) result cache
+    // 1) result cache. A cached result that no longer fits the schema (e.g. from a batch) is expired, not a dead end.
+    let badCache = false;
     const hit = input.noCache ? undefined : await withOrg(ctx, async (c) => {
       const r = (await c.query("update kmc.llm_cache set hits = hits + 1 where request_hash = $1 and expires_at > now() returning output, cost_vnd", [rh])).rows[0];
-      if (r) await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "cache_hit", escalated, request_hash: rh, saved_vnd: Number(r.cost_vnd) });
-      return r;
+      if (!r) return undefined;
+      const parsed = input.schema.safeParse(coerceToSchema(r.output, schemaJson));
+      if (!parsed.success) {
+        badCache = true;
+        await c.query("update kmc.llm_cache set expires_at = now() where request_hash = $1", [rh]);
+        return undefined;
+      }
+      await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "cache_hit", escalated, request_hash: rh, saved_vnd: Number(r.cost_vnd) });
+      return { data: parsed.data };
     });
     let out: T;
     let call: CallInfo;
     if (hit) {
-      const parsed = input.schema.safeParse(hit.output);
-      if (!parsed.success) throw new AppError("SCHEMA_INVALID", "Kết quả cache không hợp schema");
-      out = parsed.data;
+      out = hit.data;
       call = { tier: route.tier, provider: route.provider, model: route.model, mode: "cache_hit", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costVnd: 0, latencyMs: 0, requestId: null };
     } else {
-      // 2) batch for non-urgent work (first tier only; escalation is synchronous)
-      const body = buildRequestBody(route.provider, route.model, system, staticCtx, prompt, input.config.max_tokens, input.toolName, schemaJson, useCache);
-      const estCost = Math.ceil(costVnd(price, { input: estimateTokens(system + staticCtx + prompt), output: input.config.max_tokens, cacheRead: 0, cacheWrite: 0 })) + 1;
+      const bodyFor = (maxTokens: number) => buildRequestBody(route.provider, route.model, system, staticCtx, dated, maxTokens, input.toolName, schemaJson, useCache);
+      // Worst case: every input token at the dearer of plain/cache-write price + the whole output allowance.
+      const inTokens = estimateTokens(system + staticCtx + dated + JSON.stringify(schemaJson));
+      const inPrice = Math.max(Number(price.input_usd_per_mtok), Number(price.cache_write_usd_per_mtok ?? 0));
+      const estimate = (maxTokens: number) => Math.ceil(costVnd({ ...price, input_usd_per_mtok: String(inPrice) }, { input: inTokens, output: maxTokens, cacheRead: 0, cacheWrite: 0 })) + 1;
+      const firstEst = estimate(input.config.max_tokens);
       if (input.maxCostVnd - spent <= 0) throw new AppError("TASK_NO_COST_ALLOWANCE", "Task không còn hạn mức chi phí AI");
-      if (estCost > input.maxCostVnd - spent) throw new AppError("TASK_COST_CAP", `Ước tính ${estCost} đ vượt hạn mức còn lại của task ${input.maxCostVnd - spent} đ`);
-      if (!escalated && !input.noCache && input.batch && input.config.batch_allowed && input.taskId) {
+      if (firstEst > input.maxCostVnd - spent) throw new AppError("TASK_COST_CAP", `Ước tính ${firstEst} đ vượt hạn mức còn lại của task ${Math.floor(input.maxCostVnd - spent)} đ`);
+      // 2) batch for non-urgent work (first tier only; escalation is synchronous)
+      if (!escalated && !input.noCache && !badCache && input.batch && input.config.batch_allowed && input.taskId) {
         const queued = await withOrg(ctx, async (c) => {
           if (!(await batchEnabled(c))) return false;
           const recentFail = (await c.query("select 1 from kmc.llm_batch_items where request_hash = $1 and status = 'failed' and created_at > now() - interval '1 day'", [rh])).rowCount;
@@ -402,72 +454,100 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
           await c.query(
             `insert into kmc.llm_batch_items (org_id, request_hash, task_id, campaign_id, agent_id, purpose, provider, model, tier, params, est_cost_vnd, cache_ttl_hours)
              values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict do nothing`,
-            [input.orgId, rh, input.taskId, input.campaignId ?? null, input.config.agent_id, input.toolName, route.provider, route.model, route.tier, JSON.stringify(body), estCost, input.config.cache_ttl_hours ?? 336],
+            [input.orgId, rh, input.taskId, input.campaignId ?? null, input.config.agent_id, input.toolName, route.provider, route.model, route.tier, JSON.stringify(bodyFor(input.config.max_tokens)), firstEst, input.config.cache_ttl_hours ?? 336],
           );
           return true;
         });
         if (queued) throw new DeferredToBatch(rh);
       }
-      // 3) synchronous paid call with atomic budget reservation
-      const reservationId: string = await withOrg(ctx, async (c) =>
-        (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [
-          ["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], input.campaignId ? [`ai:campaign:${input.campaignId}:month`] : [], estCost,
-        ])).rows[0].id,
-      ).catch(async (e) => {
-        await withOrg(ctx, (c) => ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "blocked", escalated, request_hash: rh, error_code: String((e as Error).message).split(":")[0] }));
-        throw e;
-      });
-      const started = Date.now();
-      let settled = false;
-      let paid: ReturnType<typeof usageOf> = null;
-      try {
-        const res = await postJson(providerUrl(route.provider, route.provider === "anthropic" ? "/v1/messages" : "/v1/chat/completions"), providerHeaders(route.provider), body, input.timeoutMs ?? 90_000);
-        paid = usageOf(route.provider, res.json);
-        const p = parseProviderResponse(route.provider, res.json, res.requestId);
-        const cost = costVnd(price, { input: p.inputTokens, output: p.outputTokens, cacheRead: p.cacheReadTokens, cacheWrite: p.cacheWriteTokens });
-        const fullPrice = costVnd({ ...price, cache_read_usd_per_mtok: null, cache_write_usd_per_mtok: null }, { input: p.inputTokens + p.cacheReadTokens, output: p.outputTokens, cacheRead: 0, cacheWrite: p.cacheWriteTokens });
-        await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, $2)", [reservationId, Math.round(cost * 100) / 100]));
-        settled = true;
-        spent += cost;
-        call = { tier: route.tier, provider: route.provider, model: route.model, mode: "real", inputTokens: p.inputTokens, outputTokens: p.outputTokens, cacheReadTokens: p.cacheReadTokens, cacheWriteTokens: p.cacheWriteTokens, costVnd: cost, latencyMs: Date.now() - started, requestId: p.requestId };
-        const parsed = input.schema.safeParse(JSON.parse(redactSecretsInText(JSON.stringify(p.json))));
-        await withOrg(ctx, async (c) => {
-          await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "real", escalated, request_hash: rh, input_tokens: p.inputTokens, output_tokens: p.outputTokens, cache_read_tokens: p.cacheReadTokens, cache_write_tokens: p.cacheWriteTokens, cost_vnd: cost, saved_vnd: Math.max(0, fullPrice - cost), latency_ms: call.latencyMs, quality_ok: parsed.success ? null : false, error_code: parsed.success ? undefined : "SCHEMA_INVALID" });
-          await checkBudgetAlerts(c, input.orgId);
-          if (parsed.success && !input.noCache && (input.config.cache_ttl_hours ?? 336) > 0) {
-            await c.query(
-              `insert into kmc.llm_cache (org_id, request_hash, provider, model, output, input_tokens, output_tokens, cost_vnd, expires_at)
-               values ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(hours => $9)) on conflict (org_id, request_hash) do update set output = excluded.output, expires_at = excluded.expires_at`,
-              [input.orgId, rh, route.provider, route.model, JSON.stringify(parsed.data), p.inputTokens, p.outputTokens, cost, input.config.cache_ttl_hours ?? 336],
-            );
-          }
+      // 3) synchronous paid call with atomic budget reservation; an answer cut at the token cap is retried once with twice the room
+      let maxTokens = input.config.max_tokens;
+      let res = await paidCall(maxTokens);
+      if (res.error?.code === "OUTPUT_TRUNCATED" && maxTokens < MAX_OUTPUT_TOKENS) {
+        const bigger = Math.min(MAX_OUTPUT_TOKENS, maxTokens * 2);
+        if (estimate(bigger) <= input.maxCostVnd - spent) {
+          calls.push(res.call);
+          maxTokens = bigger;
+          res = await paidCall(maxTokens);
+        }
+      }
+      if (res.error) {
+        calls.push(res.call);
+        // invalid structure from the cheap model → escalate; a truncated answer would be cut again, so it is not escalated
+        if (step < maxEsc && res.error.code !== "OUTPUT_TRUNCATED") continue;
+        throw res.error;
+      }
+      out = res.data as T;
+      call = res.call;
+
+      async function paidCall(maxOut: number): Promise<{ call: CallInfo; data?: T; error?: AppError }> {
+        const reservationId: string = await withOrg(ctx, async (c) =>
+          (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [
+            ["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], input.campaignId ? [`ai:campaign:${input.campaignId}:month`] : [], estimate(maxOut),
+          ])).rows[0].id,
+        ).catch(async (e) => {
+          await withOrg(ctx, (c) => ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "blocked", escalated, request_hash: rh, error_code: String((e as Error).message).split(":")[0] }));
+          throw e;
         });
-        if (!parsed.success) {
-          calls.push(call);
-          if (step < maxEsc) continue; // invalid structure from the cheap model → escalate
-          throw new AppError("SCHEMA_INVALID", "Model trả về JSON không hợp schema: " + parsed.error.message.slice(0, 300));
+        const started = Date.now();
+        let settled = false;
+        try {
+          const timeoutMs = input.timeoutMs ?? Math.min(150_000, Math.max(90_000, maxOut * 15));
+          const resp = await postJson(providerUrl(route.provider, route.provider === "anthropic" ? "/v1/messages" : "/v1/chat/completions"), providerHeaders(route.provider), bodyFor(maxOut), timeoutMs);
+          // Bill first: an answer we cannot use (truncated, wrong shape) still has a known cost and must not freeze spending.
+          const u = usageOf(route.provider, resp.json);
+          if (!u) throw new AppError("USAGE_MISSING", "Nhà cung cấp AI không trả số token — chi phí chưa rõ");
+          const cost = costVnd(price!, u);
+          await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, $2)", [reservationId, Math.round(cost * 100) / 100]));
+          settled = true;
+          spent += cost;
+          const info: CallInfo = { tier: route.tier, provider: route.provider, model: route.model, mode: "real", inputTokens: u.input, outputTokens: u.output, cacheReadTokens: u.cacheRead, cacheWriteTokens: u.cacheWrite, costVnd: cost, latencyMs: Date.now() - started, requestId: resp.requestId };
+          let data: T | undefined;
+          let error: AppError | undefined;
+          let detail = "";
+          try {
+            const p = parseProviderResponse(route.provider, resp.json, resp.requestId);
+            info.requestId = p.requestId;
+            const parsed = input.schema.safeParse(coerceToSchema(JSON.parse(redactSecretsInText(JSON.stringify(p.json))), schemaJson));
+            if (parsed.success) data = parsed.data;
+            else {
+              detail = ":" + parsed.error.issues.slice(0, 2).map((x) => x.path.join(".") || "(gốc)").join(",").slice(0, 80);
+              error = new AppError("SCHEMA_INVALID", "Model trả về JSON không hợp schema: " + parsed.error.message.slice(0, 300));
+            }
+          } catch (e) {
+            error = e instanceof AppError ? e : new AppError("SCHEMA_INVALID", `Không đọc được kết quả của model: ${(e as Error).message}`);
+          }
+          const fullPrice = costVnd({ ...price!, cache_read_usd_per_mtok: null, cache_write_usd_per_mtok: null }, { input: u.input + u.cacheRead, output: u.output, cacheRead: 0, cacheWrite: u.cacheWrite });
+          await withOrg(ctx, async (c) => {
+            await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "real", escalated, request_hash: rh, input_tokens: u.input, output_tokens: u.output, cache_read_tokens: u.cacheRead, cache_write_tokens: u.cacheWrite, cost_vnd: cost, saved_vnd: Math.max(0, fullPrice - cost), latency_ms: info.latencyMs, quality_ok: error ? false : null, error_code: error ? error.code + detail : undefined });
+            await checkBudgetAlerts(c, input.orgId);
+            if (!error && !input.noCache && (input.config.cache_ttl_hours ?? 336) > 0) {
+              await c.query(
+                `insert into kmc.llm_cache (org_id, request_hash, provider, model, output, input_tokens, output_tokens, cost_vnd, expires_at)
+                 values ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(hours => $9)) on conflict (org_id, request_hash) do update set output = excluded.output, expires_at = excluded.expires_at`,
+                [input.orgId, rh, route.provider, route.model, JSON.stringify(data), u.input, u.output, cost, input.config.cache_ttl_hours ?? 336],
+              );
+            }
+          });
+          return { call: info, data, error };
+        } catch (e) {
+          if (!settled) {
+            if (e instanceof ProviderRejected) await withOrg(ctx, (c) => c.query("select kmc.release_budget($1)", [reservationId]));
+            else await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, null)", [reservationId])); // cost unknown → blocks spend until reconciled
+          }
+          throw e;
         }
-        out = parsed.data;
-      } catch (e) {
-        if (!settled) {
-          if (e instanceof ProviderRejected) await withOrg(ctx, (c) => c.query("select kmc.release_budget($1)", [reservationId]));
-          else if (paid) {
-            // the provider answered and billed us, but the answer was unusable (truncated / no tool output): settle the real cost
-            const cost = costVnd(price, paid);
-            spent += cost;
-            await withOrg(ctx, async (c) => {
-              await c.query("select kmc.settle_budget($1, $2)", [reservationId, Math.round(cost * 100) / 100]);
-              await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "real", escalated, request_hash: rh, input_tokens: paid!.input, output_tokens: paid!.output, cache_read_tokens: paid!.cacheRead, cache_write_tokens: paid!.cacheWrite, cost_vnd: cost, latency_ms: Date.now() - started, quality_ok: false, error_code: e instanceof AppError ? e.code : "PARSE_FAILED" });
-            });
-          } else await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, null)", [reservationId])); // cost unknown → blocks spend until reconciled
-        }
-        throw e;
       }
     }
     calls.push(call);
     const problems = input.quality ? input.quality(out) : [];
     last = { out, problems, route, call };
     if (!problems.length || step >= maxEsc) break;
+  }
+  } catch (e) {
+    // Money already spent on a call that ends in an error still belongs to the run (agent_runs, reports).
+    if (e instanceof Error && calls.length) (e as Error & { aiCalls?: CallInfo[] }).aiCalls = calls;
+    throw e;
   }
   if (!last) throw new AppError("SCHEMA_INVALID", "Không nhận được kết quả hợp lệ");
   const tot = calls.reduce((a, x) => ({ i: a.i + x.inputTokens, o: a.o + x.outputTokens, cr: a.cr + x.cacheReadTokens, c: a.c + x.costVnd, l: a.l + x.latencyMs }), { i: 0, o: 0, cr: 0, c: 0, l: 0 });

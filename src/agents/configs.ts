@@ -92,7 +92,7 @@ export function limitsFor(agentId: string) {
     max_tokens: outTok[agentId] ?? 1500,
     start_tier: "cheap" as const,
     max_tier: (["A04", "A10"].includes(agentId) ? "strong" : "cheap") as "cheap" | "strong",
-    max_input_tokens: agentId === "A02" ? 8000 : agentId === "A04" ? 6000 : 4000,
+    max_input_tokens: agentId === "A02" ? 8000 : ["A04", "A10"].includes(agentId) ? 10000 : 4000,
     max_llm_calls: agentId === "A04" ? 3 : 2,
     max_escalations: ["A04", "A10"].includes(agentId) ? 1 : 0,
     cache_ttl_hours: agentId === "A02" ? 168 : 336,

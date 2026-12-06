@@ -3,7 +3,7 @@ import parser from "cron-parser";
 import { withOrg, withSystem } from "@/lib/db";
 import { AppError, randomToken, sha256 } from "@/lib/util";
 import { redactSecretsInText } from "@/lib/audit";
-import { generateStructured, ProviderRejected, DeferredToBatch, type AgentConfigRow } from "@/core/ai/gateway";
+import { generateStructured, ProviderRejected, DeferredToBatch, type AgentConfigRow, type CallInfo } from "@/core/ai/gateway";
 import { processBatches } from "@/core/ai/batch";
 import { AgentOutputSchema, notificationBody, sanitizeProposals, type AgentOutput } from "@/core/ai/schema";
 import { createWorkflowRun, propagateBlocked } from "@/core/workflows";
@@ -20,7 +20,7 @@ const TASK_TIMEOUT_MS = Number(process.env.TASK_TIMEOUT_MS ?? 5 * 60_000);
 class CancelledError extends Error {}
 
 /** Errors that must not be retried: they need a human (budget, price, config, permissions). */
-const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|OUTPUT_TRUNCATED|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE)/;
+const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|OUTPUT_TRUNCATED|USAGE_MISSING|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE)/;
 const BATCH_POLL_SEC = Number(process.env.BATCH_POLL_SEC ?? 600);
 
 function errCode(e: unknown): string {
@@ -94,7 +94,13 @@ export async function runTask(task: TaskRow) {
         // per-task cap on LLM calls (escalations count inside the gateway); logic work never needs a model
         if (usage.calls >= (config.max_llm_calls ?? 3)) throw new AppError("LLM_CALL_LIMIT", `Vượt giới hạn ${config.max_llm_calls ?? 3} lượt gọi AI cho một nhiệm vụ`);
         usage.calls++;
-        const res = await generateStructured({ ...a, orgId: task.org_id, taskId: task.id, campaignId: task.campaign_id, maxCostVnd: Number(task.max_cost_vnd) - usage.costVnd, config });
+        const res = await generateStructured({ ...a, orgId: task.org_id, taskId: task.id, campaignId: task.campaign_id, maxCostVnd: Number(task.max_cost_vnd) - usage.costVnd, config }).catch((e) => {
+          for (const x of (e as { aiCalls?: CallInfo[] }).aiCalls ?? []) {
+            usage.real++; usage.provider = x.provider; usage.model = x.model; usage.inputTokens += x.inputTokens; usage.outputTokens += x.outputTokens; usage.costVnd += x.costVnd;
+            if (x.requestId) usage.requestIds.push(x.requestId);
+          }
+          throw e;
+        });
         if (res.mode === "real" || res.mode === "batch" || res.mode === "cache_hit") {
           usage.real++; usage.provider = res.provider; usage.model = res.model; usage.inputTokens += res.inputTokens ?? 0; usage.outputTokens += res.outputTokens ?? 0; usage.costVnd += res.costVnd;
           if (res.requestId) usage.requestIds.push(res.requestId);

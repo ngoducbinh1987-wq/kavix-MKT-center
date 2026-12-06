@@ -1,14 +1,14 @@
 /* Serverless worker (Vercel): one bounded "tick" instead of a long-running loop.
    - /api/cron/tick (every minute, from Supabase pg_cron or Vercel Cron): maintenance + schedules + outbox + Batch API + ready tasks
    - kick(): right after a user action / webhook, process ready tasks in the background (next/server after())
-   Tasks are only STARTED while enough time is left for the slowest step (model timeout 90 s), so a function is
+   Tasks are only STARTED while enough time is left for the slowest step (model timeout 90–150 s), so a function is
    not killed mid-call. If it is anyway, the lease expires and the reaper re-queues the task (at-least-once, idempotent steps). */
 import { escalateStaleApprovals, a01SweepEscalations } from "@/core/escalation";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds } from "./runner";
 import { syncGoogle } from "@/core/sync";
 import { emailNotifications } from "@/core/mailer";
 
-const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 150_000); // stop claiming new tasks after this
+const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
 
 export interface TickResult { reaped: number; schedules: number; outbox: number; batch_submitted: number; batch_done: number; tasks: number; synced: number; emailed: number; ms: number; errors: string[] }

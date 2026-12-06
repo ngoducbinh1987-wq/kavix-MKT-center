@@ -1,6 +1,6 @@
 import { withOrg, withSystem } from "@/lib/db";
 import { redactSecretsInText } from "@/lib/audit";
-import { costVnd, parseProviderResponse, providerHeaders, providerUrl, keyEnvFor, usageOf } from "./gateway";
+import { costVnd, parseProviderResponse, usageOf, providerHeaders, providerUrl, keyEnvFor } from "./gateway";
 import { checkBudgetAlerts } from "./budget";
 
 /** Batch API processor (Anthropic Message Batches / OpenAI Batch). Non-urgent requests are collected, submitted together,
@@ -134,11 +134,20 @@ async function pollSubmitted(orgId: string): Promise<number> {
           continue;
         }
         try {
-          const p = parseProviderResponse(b.provider, line.body, null);
-          const usage = { input: p.inputTokens, output: p.outputTokens, cacheRead: p.cacheReadTokens, cacheWrite: p.cacheWriteTokens };
+          // Bill first: a truncated/malformed answer is still charged.
+          const usage = usageOf(b.provider, line.body) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
           const cost = price ? costVnd(price, usage, true) : 0;
           const full = price ? costVnd(price, usage, false) : 0;
           actual += cost;
+          let p: ReturnType<typeof parseProviderResponse>;
+          try { p = parseProviderResponse(b.provider, line.body, null); } catch (e) {
+            await c.query(
+              `insert into kmc.llm_calls (org_id, task_id, campaign_id, agent_id, purpose, provider, model, tier, mode, request_hash, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_vnd, quality_ok, error_code)
+               values ($1,$2,$3,$4,$5,$6,$7,$8,'batch',$9,$10,$11,$12,$13,$14,false,$15)`,
+              [orgId, it.task_id, it.campaign_id, it.agent_id, it.purpose, b.provider, b.model, it.tier, it.request_hash, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, Math.round(cost * 100) / 100, (e as { code?: string }).code ?? "ERROR"],
+            );
+            throw e;
+          }
           await c.query(
             `insert into kmc.llm_cache (org_id, request_hash, provider, model, output, input_tokens, output_tokens, cost_vnd, expires_at)
              values ($1,$2,$3,$4,$5,$6,$7,$8, now() + make_interval(hours => $9)) on conflict (org_id, request_hash) do update set output = excluded.output, expires_at = excluded.expires_at`,
@@ -152,13 +161,12 @@ async function pollSubmitted(orgId: string): Promise<number> {
           await c.query("update kmc.llm_batch_items set status = 'succeeded', done_at = now() where id = $1", [it.id]);
           n++;
         } catch (e) {
-          // still billed (e.g. truncated output): count its real cost so the budget stays true
-          const u = usageOf(b.provider, line.body);
-          if (u && price) actual += costVnd(price, u, true);
           await c.query("update kmc.llm_batch_items set status = 'failed', error = $2, done_at = now() where id = $1", [it.id, String((e as Error).message).slice(0, 200)]);
         }
       }
-      if (b.reservation_id) await c.query("select kmc.settle_budget($1, $2)", [b.reservation_id, Math.round(actual * 100) / 100]);
+      // Only a still-open reservation can be settled; one already flagged 'unknown' is left for reconciliation (must not wedge the poller).
+      const open = b.reservation_id && (await c.query("select 1 from kmc.cost_reservations where id = $1 and status = 'reserved'", [b.reservation_id])).rowCount;
+      if (open) await c.query("select kmc.settle_budget($1, $2)", [b.reservation_id, Math.round(actual * 100) / 100]);
       await c.query("update kmc.llm_batches set status = $2, ended_at = now() where id = $1", [b.id, res.failed ? "failed" : "ended"]);
       // event-driven: wake the waiting tasks now
       await c.query("update kmc.tasks set next_run_at = now() where id = any($1) and status = 'queued'", [items.map((x) => x.task_id).filter(Boolean)]);
