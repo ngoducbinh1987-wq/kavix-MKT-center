@@ -7,10 +7,10 @@ import { killSwitchActive } from "./control";
 import { sendMail, smtpConfigFromEnv } from "./adapters/email";
 import type { Kpi, ReportItem } from "./reports";
 
-export const DEFAULT_KINDS = ["escalation_assigned", "a01_assigned", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned"];
+export const DEFAULT_KINDS = ["escalation_assigned", "a01_assigned", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned", "lead_unassigned"];
 /** CEO (06/12/2026): "chỉ gửi email các việc quan trọng". CEO chỉ nhận: báo cáo ngày/tuần, phương án chờ CEO duyệt,
- *  việc chỉ CEO quyết được (ngân sách/giá), cảnh báo ngân sách. Mọi việc khác xem trong ứng dụng và báo cáo ngày. */
-export const CEO_KINDS = ["ceo_report", "plan_proposals", "ceo_decision", "budget_alert"];
+ *  việc chỉ CEO quyết được (ngân sách/giá), cảnh báo ngân sách, khách mới khi chưa có tài khoản Sales. Mọi việc khác xem trong ứng dụng và báo cáo ngày. */
+export const CEO_KINDS = ["ceo_report", "plan_proposals", "ceo_decision", "budget_alert", "lead_unassigned"];
 const MAX_PER_TICK = 20;
 const MAX_AGE_H = 24; // never email stale notifications (e.g. a backlog from before email was turned on)
 

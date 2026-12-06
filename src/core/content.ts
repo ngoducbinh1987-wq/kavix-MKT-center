@@ -61,7 +61,8 @@ export async function runContentQa(c: PoolClient, orgId: string, versionId: stri
   const v = (await c.query("select v.*, i.target_url, i.id as item_id from kmc.content_versions v join kmc.content_items i on i.id = v.content_item_id where v.id = $1", [versionId])).rows[0];
   if (!v) throw new AppError("NOT_FOUND", "Không tìm thấy phiên bản", 404);
   const others = await c.query(
-    `select distinct on (content_item_id) content_item_id, body from kmc.content_versions where content_item_id <> $1 order by content_item_id, version desc limit 200`,
+    `select distinct on (v.content_item_id) v.content_item_id, v.body from kmc.content_versions v join kmc.content_items i on i.id = v.content_item_id
+      where v.content_item_id <> $1 and i.status <> 'cancelled' order by v.content_item_id, v.version desc limit 200`,
     [v.item_id],
   );
   const inv = await c.query("select value from kmc.org_settings where key = 'site_inventory'");
@@ -90,22 +91,42 @@ export async function runContentQa(c: PoolClient, orgId: string, versionId: stri
 }
 
 export function renderMarkdownToHtml(md: string): string {
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const inline = (s: string) =>
     esc(s)
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_m, t, u) => `<a href="${u}">${t}</a>`)
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_m, t, u) => `<a href="${u.replace(/"/g, "%22")}">${t}</a>`);
+      .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>");
+  const cells = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((x) => x.trim());
   const out: string[] = [];
-  let list = false;
-  for (const raw of md.split(/\r?\n/)) {
-    const line = raw.trimEnd();
-    const h = line.match(/^(#{1,4})\s+(.*)$/);
-    const li = line.match(/^[-*]\s+(.*)$/);
-    if (!li && list) { out.push("</ul>"); list = false; }
-    if (h) out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`);
-    else if (li) { if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${inline(li[1])}</li>`); }
-    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  const lines = md.split(/\r?\n/).map((l) => l.trimEnd());
+  let open: "ul" | "ol" | "blockquote" | null = null;
+  const close = () => { if (open) { out.push(`</${open}>`); open = null; } };
+  const enter = (t: "ul" | "ol" | "blockquote") => { if (open !== t) { close(); out.push(`<${t}>`); open = t; } };
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    const ul = line.match(/^\s*[-*•]\s+(.*)$/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const bq = line.match(/^>\s?(.*)$/);
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[n + 1] ?? "")) {
+      close();
+      out.push(`<table><thead><tr>${cells(line).map((x) => `<th>${inline(x)}</th>`).join("")}</tr></thead><tbody>`);
+      for (n += 2; n < lines.length && /^\s*\|.*\|\s*$/.test(lines[n]); n++) out.push(`<tr>${cells(lines[n]).map((x) => `<td>${inline(x)}</td>`).join("")}</tr>`);
+      n--;
+      out.push("</tbody></table>");
+    } else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { close(); out.push("<hr>"); }
+    else if (h) { close(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); }
+    else if (ul) { enter("ul"); out.push(`<li>${inline(ul[1])}</li>`); }
+    else if (ol) { enter("ol"); out.push(`<li>${inline(ol[1])}</li>`); }
+    else if (bq) { enter("blockquote"); if (bq[1].trim()) out.push(`<p>${inline(bq[1])}</p>`); }
+    else if (line.trim()) { close(); out.push(`<p>${inline(line)}</p>`); }
+    else if (open === "blockquote") close();
+    else if (open) { // blank line inside a list: keep the list only if the next non-blank line continues it
+      const next = lines.slice(n + 1).find((x) => x.trim()) ?? "";
+      if (!(open === "ol" ? /^\s*\d+[.)]\s+/ : /^\s*[-*•]\s+/).test(next)) close();
+    }
   }
-  if (list) out.push("</ul>");
+  close();
   return out.join("\n");
 }

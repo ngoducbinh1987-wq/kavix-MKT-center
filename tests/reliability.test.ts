@@ -1,0 +1,229 @@
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { z } from "zod";
+import { withOrg, withSystem, closePool } from "@/lib/db";
+import { resetDb, makeUser, q, ctxOf, drain, fakeServer, approveBudget, type FakeServer } from "./helpers";
+import { coerceToSchema, generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
+import { similarTopic } from "@/core/ai/context";
+import { explainError, resumeAfterReconcile } from "@/core/autonomy";
+import { createWorkflowRun } from "@/core/workflows";
+import { decideApproval, instructionFrom } from "@/core/approvals";
+import { addVersion, createContentItem, latestVersion, renderMarkdownToHtml, runContentQa } from "@/core/content";
+import { requestApproval } from "@/core/approvals";
+import { runQaRules, type ApprovedClaim } from "@/core/qa/rules";
+import { autoFix, cleanDraft } from "@/agents/content";
+import { ingestInboundLead } from "@/core/leads";
+import { a01SweepEscalations } from "@/core/escalation";
+
+/** Rà soát 06/12/2026: các lỗi thật làm phòng AI dừng liên tục trong ngày chạy đầu tiên. */
+let org: string, ceo: string;
+let llm: FakeServer;
+let replies: ((b: Record<string, unknown>) => unknown)[] = [];
+let seen: { max_tokens: number; tools: { name: string }[]; messages: { content: unknown }[] }[] = [];
+const S = z.object({ answer: z.string() });
+const cfg = async (a = "A10") => (await q(org, "select * from kmc.agent_configs where agent_id = $1 and is_current", [a]))[0] as unknown as AgentConfigRow;
+const msg = (input: unknown, extra: Record<string, unknown> = {}) => ({ id: "m", stop_reason: "tool_use", content: [{ type: "tool_use", input }], usage: { input_tokens: 1000, output_tokens: 200 }, ...extra });
+const count = async (sql: string, p: unknown[] = []) => Number((await q<{ n: number }>(org, `select count(*)::int n from ${sql}`, p))[0].n);
+
+beforeAll(async () => {
+  org = await resetDb();
+  ceo = await makeUser(org, "ceo@test.vn", "ceo"); // như hệ thống thật: chỉ có một tài khoản CEO
+  llm = await fakeServer((_r, body, res) => {
+    const b = JSON.parse(body);
+    seen.push(b);
+    const next = replies.shift();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(next ? next(b) : msg({ answer: "ok" })));
+  });
+  process.env.ANTHROPIC_API_BASE = llm.url;
+  process.env.ANTHROPIC_API_KEY = "sk-ant-test-0000000000000000";
+  await approveBudget(org, 100000);
+  await withOrg(ctxOf(org), async (c) => {
+    await c.query(`insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, source_ref, verified_by) values ($1,'anthropic','fake',1,5,26000,'test','test')`, [org]);
+    await c.query(`insert into kmc.model_routes (org_id, tier, provider, model, updated_by) values ($1,'cheap','anthropic','fake','test'), ($1,'strong','anthropic','fake','test')`, [org]);
+  });
+});
+beforeEach(() => { replies = []; seen = []; });
+afterAll(async () => { await llm.close(); delete process.env.ANTHROPIC_API_KEY; await closePool(); });
+
+const gen = async (x: string, agent = "A10") => generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: await cfg(agent), instructions: x, schema: S, toolName: "t" });
+
+describe("Gọi AI không tự khóa ngân sách", () => {
+  it("kết quả bị cắt → tính đúng tiền, gọi lại một lần với trần gấp đôi, không khoản nào 'không rõ'", async () => {
+    replies = [() => msg({}, { stop_reason: "max_tokens", usage: { input_tokens: 1000, output_tokens: 4000 } })];
+    const c = await cfg();
+    const r = await gen("cat-1");
+    expect(r.mode).toBe("real");
+    expect(seen.map((b) => b.max_tokens)).toEqual([c.max_tokens, c.max_tokens * 2]);
+    expect(await count("kmc.cost_reservations where status = 'unknown'")).toBe(0);
+    expect(await count("kmc.cost_reservations where status = 'reserved'")).toBe(0);
+    expect((await q(org, "select error_code from kmc.llm_calls order by created_at")).map((x) => x.error_code)).toEqual(["OUTPUT_TRUNCATED", null]);
+    if (r.mode === "real") expect(r.calls.length).toBe(2);
+  });
+  it("cắt cả hai lần → báo OUTPUT_TRUNCATED, vẫn không khóa; lượt sau gọi bình thường", async () => {
+    const cut = () => msg({}, { stop_reason: "max_tokens", usage: { input_tokens: 10, output_tokens: 10 } });
+    replies = [cut, cut];
+    const e = await gen("cat-2").catch((x) => x);
+    expect(e.code).toBe("OUTPUT_TRUNCATED");
+    expect(e.aiCalls.length).toBe(2); // tiền của lần gọi lỗi vẫn thuộc về lượt chạy
+    expect((await gen("sau-do")).mode).toBe("real");
+  });
+  it("model nhận ngày hôm nay nhưng khóa cache không đổi theo ngày", async () => {
+    await gen("ngay");
+    expect(JSON.stringify(seen[0].messages)).toMatch(/Hôm nay là \d\d\/\d\d\/\d{4}/);
+    seen = [];
+    expect((await gen("ngay")).mode).toBe("cache_hit");
+  });
+  it("kết quả cache không hợp schema → bỏ, gọi lại (không chặn việc)", async () => {
+    await gen("cache-hong");
+    await withOrg(ctxOf(org), (c) => c.query("update kmc.llm_cache set output = '{\"x\":1}'"));
+    seen = [];
+    expect((await gen("cache-hong")).mode).toBe("real");
+  });
+  it("lỗi định dạng nhẹ được sửa trước khi loại kết quả", () => {
+    const js = z.toJSONSchema(z.object({ list: z.array(z.object({ s: z.enum(["fail", "warn"]), e: z.string().optional() })) }));
+    expect(coerceToSchema({ list: '[{"s":"FAIL","e":null}]' }, js)).toEqual({ list: [{ s: "fail" }] });
+    expect(coerceToSchema({ list: "không phải json" }, js)).toEqual({ list: "không phải json" });
+  });
+  it("lô Batch đang chờ quá 30 phút không bị coi là 'không rõ chi phí'; lượt gọi treo thì có", async () => {
+    const [a, b] = await withOrg(ctxOf(org), async (c) => {
+      const mk = async () => (await c.query("select kmc.reserve_budget_v2(array['ai:day','ai:month'], '{}', 10, null) id")).rows[0].id as string;
+      const ids = [await mk(), await mk()];
+      await c.query("insert into kmc.llm_batches (org_id, provider, model, external_id, status, reservation_id) values ($1,'anthropic','fake','msgbatch_1','submitted',$2)", [org, ids[0]]);
+      await c.query("update kmc.cost_reservations set created_at = now() - interval '2 hours' where id = any($1)", [ids]);
+      return ids;
+    });
+    await withSystem("kmc_worker", (c) => c.query("select kmc.flag_stale_reservations(30)"));
+    const st = Object.fromEntries((await q<{ id: string; status: string }>(org, "select id, status from kmc.cost_reservations where id = any($1)", [[a, b]])).map((x) => [x.id, x.status]));
+    expect(st[a]).toBe("reserved");
+    expect(st[b]).toBe("unknown");
+  });
+  it("chi phí không rõ thật: báo CEO một lần bằng tiếng Việt, không lặp vô hạn; đối soát xong việc tự chạy tiếp", async () => {
+    const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10", params: { request: "xin chào hỏi linh tinh" }, createdBy: "test", runKey: "unk" }));
+    await drain();
+    const t = () => q<{ status: string; last_error: string }>(org, "select status, last_error from kmc.tasks where id = $1", [run.rootId]);
+    expect((await t())[0]).toMatchObject({ status: "blocked" });
+    const n = await q<{ title: string; body: string; link: string }>(org, "select title, body, link from kmc.notifications where kind = 'ceo_decision'");
+    expect(n.length).toBe(1);
+    expect(n[0].body).toContain("KHÔNG phải hết ngân sách");
+    expect(n[0].link).toBe("/settings#budget");
+    expect(await count("kmc.approvals where action_type = 'escalation'")).toBe(0);
+    await a01SweepEscalations(org);
+    expect((await t())[0].status).toBe("blocked"); // chưa đối soát thì không chạy lại vô ích
+    const rid = (await q<{ id: string }>(org, "select id from kmc.cost_reservations where status = 'unknown'"))[0].id;
+    await withOrg(ctxOf(org), (c) => c.query("select kmc.reconcile_reservation($1, 35)", [rid]));
+    expect(await withOrg(ctxOf(org), resumeAfterReconcile)).toBe(1);
+    expect((await t())[0].status).toBe("queued");
+  });
+  it("mã lỗi được diễn giải cho người không làm kỹ thuật", () => {
+    expect(explainError("Bị chặn (BUDGET_EXCEEDED): BUDGET_EXCEEDED:ai:day")).toContain("trong ngày");
+    expect(explainError("BUDGET_EXCEEDED:ai:agent:A04:day")).toContain("A04");
+    expect(explainError("HTTP 400: credit balance is too low")).toContain("hết tiền");
+    expect(explainError("SCHEMA_INVALID")).toBeNull();
+  });
+});
+
+const claim = (p: Partial<ApprovedClaim> = {}): ApprovedClaim => ({ id: "c1", code: "C", claim_type: "test_result", statement: "Cáp KAVIX F120 2×1,5 mm² đạt thử nghiệm theo IEC 60331-21:1999 tại Quatest 1", standard_ref: "IEC 60331-21:1999", status: "approved", valid_until: null, product_sku: null, ...p });
+const qa = (body: string) => runQaRules({ title: "Tiêu đề bài viết", body: body + " Nhận báo giá KAVIX. " + "Nội dung hữu ích cho nhà thầu. ".repeat(15), meta: { cta: "x", meta_title: "Chọn cáp cho hệ thống báo cháy", meta_description: "Cách chọn cáp. ".repeat(7) }, claim_ids: ["c1"], claims: [claim()], knownUrls: [], allowedHosts: ["kavix.vn"], otherBodies: [] }).findings.filter((f) => f.severity === "fail");
+
+describe("Chất lượng bài viết", () => {
+  it("tiêu chuẩn phải khớp đúng số: claim IEC 60331-21 không che cho IEC 60331-2", () => {
+    expect(qa("Đạt IEC 60331-21:1999.").length).toBe(0);
+    expect(qa("Đạt IEC 60331-21.").length).toBe(0);
+    expect(qa("Đạt IEC 60331-2 theo mẫu.").map((f) => f.rule)).toEqual(["R1_STANDARD_NO_CLAIM"]);
+    expect(qa("Dòng KAVIX F120 dùng cho báo cháy.").length).toBe(0);
+  });
+  it("câu chữ nội bộ không được lọt ra bài công khai, và tự xóa được", () => {
+    const bad = "> **Ghi chú nguồn dữ liệu:** Phần sản phẩm và claim trong bài dựa trên hồ sơ SKU đã duyệt của KAVIX.\n\nĐoạn tốt còn lại.";
+    const f = qa(bad);
+    expect(f.length).toBeGreaterThan(0);
+    expect(f.every((x) => x.rule === "R12_INTERNAL")).toBe(true);
+    expect(autoFix(bad, f, { text: "x", url: null })).toBe("Đoạn tốt còn lại.");
+    expect(qa("Bản vẽ phải được cơ quan PCCC thẩm duyệt. Hồ sơ thiết kế đã được chủ đầu tư chấp thuận.").length).toBe(0);
+  });
+  it("bài đã trả tiền không bị bỏ vì meta dài quá vài ký tự; bỏ thẻ H1 trùng tiêu đề", () => {
+    const d = cleanDraft({ title: "Cáp chống cháy cho loa PA/VA", meta_title: "m ".repeat(60), meta_description: "n ".repeat(200), slug: "Cáp Chống Cháy", body_markdown: "\n# Tiêu đề\n\nNội dung" }, "cáp");
+    expect(d.meta_title.length).toBeLessThanOrEqual(65);
+    expect(d.meta_description.length).toBeLessThanOrEqual(158);
+    expect(d.slug).toBe("cap-chong-chay");
+    expect(d.body_markdown).toBe("Nội dung");
+  });
+  it("markdown → HTML: bảng, danh sách số, trích dẫn, link an toàn", () => {
+    const h = renderMarkdownToHtml('## A\n| M | N |\n|---|---|\n| 1 | **2** |\n\n1. x\n\n2. y\n\n> q\n\n[a](https://kavix.vn/"onx) <script>');
+    expect(h).toContain("<table><thead><tr><th>M</th><th>N</th></tr></thead><tbody>\n<tr><td>1</td><td><strong>2</strong></td></tr>\n</tbody></table>");
+    expect(h).toContain("<ol>\n<li>x</li>\n<li>y</li>\n</ol>");
+    expect(h).toContain("<blockquote>\n<p>q</p>\n</blockquote>");
+    expect(h).not.toContain('"onx');
+    expect(h).not.toContain("<script>");
+  });
+  it("không đề xuất các bài na ná chủ đề", () => {
+    expect(similarTopic("cáp tín hiệu chống cháy cho hệ thống báo cháy", "cách chọn cáp tín hiệu chống cháy cho công trình")).toBe(true);
+    expect(similarTopic("cáp tín hiệu chống cháy cho hệ thống báo cháy", "làm đại lý dây cáp điện chống cháy")).toBe(false);
+  });
+});
+
+describe("Ý kiến người duyệt tới được Agent", () => {
+  const good = "Cáp tín hiệu dùng cho hệ thống báo cháy cần chọn đúng cấu trúc theo thiết kế. ".repeat(8) + "\n\nNhận báo giá KAVIX.";
+  async function article(runKey: string) {
+    return withOrg(ctxOf(org), async (c) => {
+      const run = await createWorkflowRun(c, { orgId: org, workflowId: "W03", params: { keyword: `bài ${runKey}` }, createdBy: "test", runKey });
+      await c.query("update kmc.tasks set status = 'running' where root_id = $1", [run.rootId]);
+      await c.query("update kmc.tasks set status = 'succeeded' where root_id = $1", [run.rootId]);
+      const item = await createContentItem(c, org, { channel: "website", keyword: `bài ${runKey}`, title: "Bài viết thử nghiệm", task_id: run.taskIds.draft, created_by: "agent:A04" });
+      const v = await addVersion(c, org, item.id, { title: "Bài viết thử nghiệm", body: Array.from({ length: 12 }, (_x, k) => `Cáp ${runKey}${k} dùng cho phòng ${runKey}${k * 7} cần chọn đúng cấu trúc.`).join(" ") + "\n\nNhận báo giá KAVIX.", meta: { cta: "Nhận báo giá KAVIX" }, claim_ids: [] }, "agent:A04");
+      await runContentQa(c, org, v.id, "agent:A10");
+      const ap = await requestApproval(c, { orgId: org, actionType: "publish_website", targetType: "content_item", targetId: item.id, hash: v.hash, scope: { wp_status: "draft", env: "staging" }, summary: "x", requestedByAgent: "A01" });
+      return { run, item, v, ap };
+    });
+  }
+  const decide = (id: string, d: "approved" | "rejected", note: string, hash: string) => withOrg(ctxOf(org), (c) => decideApproval(c, { userId: ceo, role: "ceo", orgId: org }, id, d, note, hash));
+
+  it("từ chối bài kèm lý do → A04 gọi AI sửa đúng lý do → QA → gửi duyệt lại", async () => {
+    await withOrg(ctxOf(org), (c) => c.query("update kmc.tasks set status = 'cancelled' where status = 'queued'"));
+    const a = await article("sua-theo-y-ceo");
+    await decide(a.ap.id, "rejected", "Bài chung chung, thêm ví dụ công trình cụ thể", a.v.hash);
+    replies = [() => msg({ title: "Bài viết đã sửa theo ý CEO", body_markdown: "Ví dụ công trình: " + good }), () => msg({ findings: [] })];
+    await drain();
+    expect(seen[0].tools[0].name).toBe("content_revision");
+    expect(JSON.stringify(seen[0].messages)).toContain("thêm ví dụ công trình cụ thể");
+    const v2 = await withOrg(ctxOf(org), (c) => latestVersion(c, a.item.id));
+    expect(v2.version).toBe(2);
+    expect(v2.title).toBe("Bài viết đã sửa theo ý CEO");
+    expect(await count("kmc.approvals where target_id = $1 and status = 'pending' and artifact_hash = $2", [a.item.id, v2.hash])).toBe(1);
+  });
+  it("lỗi do AI kiểm duyệt nêu cũng phải sửa thật (trước đây trả lại y nguyên rồi bị chặn)", async () => {
+    const a = await article("loi-ai-review");
+    await withOrg(ctxOf(org), async (c) => {
+      await c.query("insert into kmc.tasks (org_id, root_id, workflow_id, step_key, agent_id, title, objective, input_json, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds) values ($1,$2,'W03','revise','A04','Sửa','Sửa',$3,'agent:A10', now() + interval '1 hour', 30000, 'air:rev', 1)",
+        [org, a.run.rootId, JSON.stringify({ qa_findings: [{ rule: "AI_REVIEW", severity: "fail", message: "Suy rộng sang HOMESAFE" }, { rule: "AI_REVIEW", severity: "warn", message: "góp ý nhỏ" }] })]);
+    });
+    replies = [() => msg({ body_markdown: "Đã sửa. " + good })];
+    await drain();
+    expect(seen.length).toBe(1);
+    expect(JSON.stringify(seen[0].messages)).toContain("Suy rộng sang HOMESAFE");
+    expect((await withOrg(ctxOf(org), (c) => latestVersion(c, a.item.id))).body).toContain("Đã sửa.");
+  });
+  it("'hủy bài' thì dừng hẳn, không viết lại", async () => {
+    const a = await article("huy-bai");
+    await decide(a.ap.id, "rejected", "Hủy bài này, trùng chủ đề", a.v.hash);
+    expect((await q<{ status: string }>(org, "select status from kmc.content_items where id = $1", [a.item.id]))[0].status).toBe("cancelled");
+    expect(await count("kmc.tasks where root_id = $1 and status = 'queued'", [a.run.rootId])).toBe(0);
+  });
+  it("ghi chú khi duyệt đề xuất được chuyển cho Agent viết bài; 'ok/duyệt' thì không", async () => {
+    expect(instructionFrom("Duyệt")).toBeNull();
+    const plan = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W09", params: {}, createdBy: "test", runKey: "plan-src" }));
+    const ap = await withOrg(ctxOf(org), (c) => requestApproval(c, { orgId: org, actionType: "run_plan", targetType: "task", targetId: plan.rootId, hash: "h", scope: { workflow_id: "W03", params: { keyword: "cáp điều khiển cho BMS" } }, summary: "x", requestedByAgent: "A01" }));
+    await decide(ap.id, "approved", "Đồng ý. Bài phải chuẩn SEO, rà soát kỹ", "h");
+    const t = await q<{ note: string }>(org, "select input_json->>'ceo_note' note from kmc.tasks where step_key = 'brief' and idempotency_key = $1", [`approval:${ap.id}:brief`]);
+    expect(t[0].note).toContain("chuẩn SEO");
+  });
+});
+
+describe("Khách hàng mới không bị bỏ sót", () => {
+  it("chưa có tài khoản Sales → CEO được báo (có email)", async () => {
+    const r = await withOrg(ctxOf(org), (c) => ingestInboundLead(c, org, "website_form", "h", { event_id: "evt-123456", form: "rfq", contact_name: "Anh A", phone: "0900000001", need: "Báo giá 2000 m F120", consent: true } as never));
+    const n = await q<{ title: string; body: string; link: string; user_id: string }>(org, "select title, body, link, user_id from kmc.notifications where kind = 'lead_unassigned'");
+    expect(n).toMatchObject([{ user_id: ceo, link: `/crm/leads/${r.leadId}` }]);
+    expect(n[0].title).toContain("Yêu cầu báo giá");
+    expect(n[0].body).toContain("2000 m");
+  });
+});

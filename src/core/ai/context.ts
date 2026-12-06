@@ -11,6 +11,13 @@ export function terms(q: string): string[] {
   return [...new Set(stripAccents(q).split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !STOP.has(w)))];
 }
 
+/** Two keywords that would produce near-identical articles: ≥60% of the shorter one's words appear in the other. */
+export function similarTopic(a: string, b: string): boolean {
+  const A = terms(a), B = new Set(terms(b));
+  const n = Math.min(A.length, B.size);
+  return n >= 2 && A.filter((t) => B.has(t)).length / n >= 0.6;
+}
+
 /** Keep only the paragraphs most related to the query (term overlap), in original order, within maxChars. */
 export function relevantChunks(text: string, query: string, maxChars = 4000, chunkChars = 600): string {
   if (text.length <= maxChars) return text;

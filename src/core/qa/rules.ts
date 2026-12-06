@@ -1,7 +1,7 @@
 import { stripAccents } from "@/lib/util";
 
 /** A10 rule engine (deterministic). AI review may add findings but can never turn a rule FAIL into PASS. */
-export const QA_RULE_VERSION = "qa-rules-v1-2026-12-06";
+export const QA_RULE_VERSION = "qa-rules-v2-2026-12-06";
 
 export interface ApprovedClaim {
   id: string;
@@ -39,13 +39,22 @@ const COMMIT = /(giá chỉ|giá rẻ nhất|chiết khấu\s*\d+\s*%|giảm\s*\
 const COMPETITORS = /(cadivi|trần phú|tran phu|lioa|cadisun|daphaco|goldcup|thịnh phát|thinh phat)/gi;
 const COMPARE = /(hơn|vượt|thua|so với|tốt hơn|rẻ hơn|bền hơn)/i;
 const PLACEHOLDER = /(lorem ipsum|\[điền|\[dien|\bTODO\b|\bTBD\b|xxx+|\{\{.*?\}\})/gi;
+/** Working vocabulary of the AI team that must never reach a customer. */
+const INTERNAL = /(\bclaims?\b|claim_id|is_inference|ghi chú nguồn dữ liệu|dữ kiện lưu ý|(?:là|mang tính) suy luận|thiếu dữ liệu|cần xác minh thêm|theo brief|(?:SKU|claim|catalog|catalogue|kết quả thử nghiệm|nội dung|thông tin kỹ thuật|hồ sơ kỹ thuật)(?: \S+){0,3} (?:đã được duyệt|được duyệt|đã duyệt)|những nội dung đã duyệt|bài viết (?:này )?(?:không|chưa) (?:đưa ra|có|nêu) (?:tiêu chuẩn|thông số|giá)[^.\n]{0,40})/gi;
 const CTA_RE = /(báo giá|yêu cầu báo giá|đăng ký (làm )?đại lý|liên hệ|tư vấn kỹ thuật|tải catalogue|tải e-catalogue)/i;
 
 const normStd = (s: string) => s.toUpperCase().replace(/\s+/g, "").replace(/[\u2010-\u2015]/g, "-");
 
 function claimCovers(claim: ApprovedClaim, token: string): boolean {
   const t = normStd(token);
-  return normStd(claim.standard_ref ?? "").includes(t) || normStd(claim.statement).includes(t);
+  // A numbered standard must match to its end: a claim for "IEC 60331-21" does not cover "IEC 60331-2" (or "IEC 60331" as a whole).
+  const exactEnd = /^(IEC|EN|BS|TCVN|QCVN|ISO|UL|IEEE|NFPA|DIN|JIS|ASTM)/.test(t);
+  const has = (hay: string) => {
+    for (let k = hay.indexOf(t); k >= 0; k = hay.indexOf(t, k + 1)) if (!exactEnd || !/[\d-]/.test(hay[k + t.length] ?? "")) return true;
+    return false;
+  };
+  // standard_ref keeps its own text; in the statement spaces are significant ("IEC 60331-21:1999 tại…"), so normalise per word gap
+  return has(normStd(claim.standard_ref ?? "")) || has(normStd(claim.statement.replace(/\s+(?=\d)/g, "").replace(/\s+/g, " ").replace(/ /g, "_")).replace(/_/g, " "));
 }
 
 export function isClaimUsable(c: ApprovedClaim, sku?: string | null, today = new Date()): boolean {
@@ -92,7 +101,7 @@ export function runQaRules(i: QaInput): { verdict: "pass" | "fail"; findings: Fi
   const usable = referenced.filter((c): c is ApprovedClaim => !!c && isClaimUsable(c, i.meta.sku));
 
   // R1 every standard / test class mentioned must be covered by an approved referenced claim
-  const stds = new Set([...text.matchAll(STANDARD_RE)].map((m) => m[0].trim()));
+  const stds = new Set([...text.matchAll(STANDARD_RE)].map((m) => m[0].trim().replace(/[.-]+$/, "")));
   for (const s of stds) {
     if (!usable.some((c) => claimCovers(c, s))) {
       f.push({ rule: "R1_STANDARD_NO_CLAIM", severity: "fail", message: `Nêu "${s}" nhưng không có claim đã duyệt cho đúng tiêu chuẩn/SKU`, excerpt: s });
@@ -146,6 +155,10 @@ export function runQaRules(i: QaInput): { verdict: "pass" | "fail"; findings: Fi
   // R10 placeholders
   for (const m of new Set([...text.matchAll(PLACEHOLDER)].map((x) => x[0]))) {
     f.push({ rule: "R10_PLACEHOLDER", severity: "fail", message: `Còn nội dung giữ chỗ: "${m}"` });
+  }
+  // R12 internal vocabulary
+  for (const m of new Set([...text.matchAll(INTERNAL)].map((x) => x[0]))) {
+    f.push({ rule: "R12_INTERNAL", severity: "fail", message: `Câu chữ nội bộ lọt vào bài đăng công khai: "${m}"`, excerpt: m });
   }
   if (i.body.trim().length < 300) f.push({ rule: "R11_TOO_SHORT", severity: "fail", message: "Bài quá ngắn (< 300 ký tự)" });
 

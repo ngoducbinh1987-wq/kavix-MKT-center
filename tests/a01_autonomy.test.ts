@@ -118,7 +118,7 @@ describe("Chỉ ngân sách/giá mới lên CEO", () => {
 
 describe("Email: CEO chỉ nhận việc quan trọng", () => {
   it("CEO không nhận email việc bị chặn/thất bại/giao việc; vẫn nhận báo cáo và việc chỉ CEO quyết", async () => {
-    expect(CEO_KINDS).toEqual(["ceo_report", "plan_proposals", "ceo_decision", "budget_alert"]);
+    expect(CEO_KINDS).toEqual(["ceo_report", "plan_proposals", "ceo_decision", "budget_alert", "lead_unassigned"]);
     await withOrg(ctxOf(org), (c) => c.query(`insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key) values
       ($1,$2,'task_failed','x','x','/','m1'), ($1,$2,'approval_pending','x','x','/','m2'), ($1,$2,'a01_assigned','x','x','/','m3'), ($1,$2,'ceo_report','Báo cáo','x','/','report:2026-12-07')`, [org, ceo]));
     process.env.SMTP_USER = "test@local"; process.env.SMTP_PASS = "x"; process.env.SMTP_HOST = "127.0.0.1"; process.env.SMTP_PORT = "1"; process.env.SMTP_REQUIRE_TLS = "no";

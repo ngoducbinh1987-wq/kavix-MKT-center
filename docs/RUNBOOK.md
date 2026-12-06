@@ -73,3 +73,14 @@ Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, kh�
 - Đồng bộ GA4/GSC: tick worker, tối đa 1 lần/20 giờ mỗi nguồn, đọc lại 30 ngày gần nhất (ghi đè, không trùng). Lỗi quyền → `health=error`, thử lại sau 20 giờ.
 - Email: gửi các loại `ceo_report, lead_assigned, approval_pending, budget_alert, task_blocked, task_failed, prospects_unassigned` tới email của người nhận (bảng users). Đổi danh sách: `org_settings.email_kinds`. Chặn: Kill switch `channel:email`. Mỗi thông báo gửi tối đa 1 lần; thông báo cũ hơn 24 giờ không gửi.
 - Kiểm tra: Cài đặt → Kết nối → nút **Kiểm tra** (chỉ đọc: không đăng bài, không gửi mail, không gọi model trả phí).
+
+## 10. Lỗi thường gặp khi Agent chạy (cập nhật 06/12/2026)
+| Mã lỗi | Nghĩa | Hệ thống tự làm | Người cần làm |
+|---|---|---|---|
+| `BUDGET_COST_UNKNOWN` | Một lượt gọi AI mất kết nối, chưa biết tốn bao nhiêu. **Không phải hết ngân sách** | Tạm dừng gọi AI, báo CEO 1 lần; đối soát xong mọi việc tự chạy tiếp | Cài đặt → Ngân sách: nhập chi phí thực tế |
+| `BUDGET_EXCEEDED:ai:day` | Chạm hạn mức ngày | Mở lại lúc 0 giờ | CEO tăng hạn mức nếu cần |
+| `OUTPUT_TRUNCATED` | Kết quả AI dài quá trần token | Tự gọi lại 1 lần với trần gấp đôi (≤ 16.000), tính đủ tiền | Chỉ khi vẫn lỗi: tăng `max_tokens` của Agent |
+| `SCHEMA_INVALID:<trường>` | AI trả sai định dạng | Tự sửa lỗi nhẹ; A04/A10 thử model mạnh; A01 chạy lại sau 10 và 60 phút | Xem trường lỗi trong `kmc.llm_calls.error_code` |
+| "credit balance is too low" / HTTP 401 | Tài khoản API hết tiền / khóa sai | Chuyển CEO | Nạp tiền / thay khóa |
+
+Luồng bài viết: CEO **Duyệt** → tự tạo bản nháp WordPress. **Từ chối kèm lý do** → A04 sửa theo lý do → A10 kiểm → gửi duyệt lại. Từ chối ghi "Hủy bài" → dừng hẳn. Ghi chú khi duyệt đề xuất viết bài được chuyển cho A04.

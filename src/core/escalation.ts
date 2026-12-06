@@ -7,7 +7,7 @@ import { sha256 } from "@/lib/util";
 import { notificationBody, type AgentOutput } from "./ai/schema";
 import { requestApproval } from "./approvals";
 import { appUrl } from "./mailer";
-import { a01Resolve } from "./autonomy";
+import { a01Resolve, explainError, resumeAfterReconcile } from "./autonomy";
 
 export const STALE_APPROVAL_HOURS = 24;
 type Proposal = AgentOutput["proposed_actions"][number];
@@ -59,7 +59,8 @@ export async function escalateStuckTask(c: PoolClient, task: StuckTask, status: 
     scope, summary: `Vướng mắc (${task.agent_id ?? "hệ thống"}): ${task.title}`.slice(0, 200), requestedByAgent: task.agent_id ?? "system", ttlHours: 24 * 7,
   });
   if (!ap.duplicate) {
-    const body = notificationBody({ summary: out.summary, proposed_actions: out.proposed_actions, missing_inputs: out.missing_inputs })
+    const plain = explainError(out.summary);
+    const body = notificationBody({ summary: plain ? `${plain}\n\nMã lỗi: ${out.summary}` : out.summary, proposed_actions: out.proposed_actions, missing_inputs: out.missing_inputs })
       + `\n\nĐã chuyển lên CEO quyết: ${appUrl()}/approvals/${ap.id}`;
     await c.query(
       `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
@@ -93,11 +94,12 @@ export async function escalateStaleApprovals(orgId: string): Promise<number> {
 export async function a01SweepEscalations(orgId: string): Promise<number> {
   const ctx = { orgId, actor: "agent:A01", role: "kmc_worker" as const };
   return withOrg(ctx, async (c) => {
+    await resumeAfterReconcile(c);
     const rows = (await c.query(
       `select a.id, a.scope, t.id task_id, t.root_id, t.org_id, t.title, t.agent_id, t.workflow_id, t.status
          from kmc.approvals a join kmc.tasks t on t.id = a.target_id
         where a.action_type = 'escalation' and a.target_type = 'task' and a.status = 'pending' and a.expires_at > now()
-        order by a.created_at limit 20`)).rows;
+        order by a.created_at limit 20 for update of a skip locked`)).rows;
     let n = 0;
     for (const r of rows) {
       const sc = (r.scope ?? {}) as { status?: string; summary?: string; missing?: string[]; runnable?: { description: string; payload: Record<string, unknown> }[]; assign?: { description: string; owner_role: string }[] };

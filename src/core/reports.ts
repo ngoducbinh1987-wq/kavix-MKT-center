@@ -49,7 +49,7 @@ export async function buildKpiSnapshot(c: PoolClient, now = new Date()): Promise
   const ordersAny = await q1("select count(*)::int n from kmc.orders where status = 'confirmed'");
   const newDealers = await q1(`select count(distinct company_id)::int n from kmc.orders where status = 'confirmed' and is_first_order and confirmed_at >= ($1::date at time zone 'Asia/Ho_Chi_Minh')`, [monthStart]);
   const revenue = await q1(`select sum(actual_revenue) s from kmc.orders where status = 'confirmed' and confirmed_at >= ($1::date at time zone 'Asia/Ho_Chi_Minh')`, [monthStart]);
-  const ai = await q1(`select coalesce(sum(cost_vnd),0)::numeric s, count(*) filter (where mode = 'real')::int n from kmc.agent_runs where started_at >= ($1::date at time zone 'Asia/Ho_Chi_Minh')`, [monthStart]);
+  const ai = await q1(`select coalesce(sum(actual),0)::numeric s, count(*)::int n from kmc.cost_reservations where status = 'settled' and created_at >= ($1::date at time zone 'Asia/Ho_Chi_Minh')`, [monthStart]);
   const ads = await q1(`select sum(value) s, count(*)::int n from kmc.metrics_daily where metric_name = 'ad_spend_vnd' and date >= $1::date`, [monthStart]);
   const crmLive = live("crm_internal");
   // Orders come from Sales confirming them in the CRM. The source can be connected (health ok) before the first order exists;
@@ -65,7 +65,7 @@ export async function buildKpiSnapshot(c: PoolClient, now = new Date()): Promise
     {
       key: "total_cost", label: "Tổng chi phí marketing (tháng)",
       value: adsKnown ? Number(ai.s) + Number(ads.s ?? 0) : null, unit: "vnd",
-      source: "agent_runs (chi phí AI thực tế từ API) + metrics_daily (ads)",
+      source: "Sổ chi phí AI (token API × bảng giá) + metrics_daily (ads)",
       note: adsKnown ? undefined : `Chi phí AI đã ghi nhận: ${Math.round(Number(ai.s)).toLocaleString("vi-VN")} đ (${ai.n} lượt gọi thật). Ads: chưa kết nối — tổng = N/A`,
     },
   ];
@@ -108,10 +108,10 @@ export async function buildKpiSnapshot(c: PoolClient, now = new Date()): Promise
   const slaBreach = await q1("select count(*)::int n from kmc.leads where stage in ('new','assigned') and sla_due_at < now()");
   if (slaBreach.n) risks.push({ text: `${slaBreach.n} lead quá SLA liên hệ đầu tiên`, owner: "Trưởng Sales", due: today, link: "/crm/leads?sla=breach" });
   const unknownCost = await q1("select count(*)::int n from kmc.cost_reservations where status = 'unknown'");
-  if (unknownCost.n) risks.push({ text: `${unknownCost.n} lượt gọi AI chưa rõ chi phí — đang chặn chi tiêu AI`, owner: "Admin", due: today, link: "/settings#budget" });
+  if (unknownCost.n) risks.unshift({ text: `${unknownCost.n} lượt gọi AI chưa rõ chi phí — đang chặn chi tiêu AI`, owner: "Admin", due: today, link: "/settings#budget" });
   const dlq = await q1("select count(*)::int n from kmc.dead_letters where replayed_at is null");
   if (dlq.n) risks.push({ text: `${dlq.n} lỗi trong hàng đợi chết (DLQ) chờ xử lý`, owner: "Admin", due: today, link: "/settings#dlq" });
-  const budgetHigh = (await c.query("select scope, spent, reserved, limit_amount from kmc.budgets where limit_amount > 0 and (spent + reserved) >= 0.8 * limit_amount and period_start >= ($1::date - 31)", [today])).rows;
+  const budgetHigh = (await c.query("select scope, spent, reserved, limit_amount from kmc.budgets where limit_amount > 0 and (spent + reserved) >= 0.8 * limit_amount and period_start = kmc.budget_period(scope)")).rows;
   for (const b of budgetHigh) risks.push({ text: `Ngân sách ${b.scope} đã dùng ${Math.round((100 * (Number(b.spent) + Number(b.reserved))) / Number(b.limit_amount))}%`, owner: "CEO", due: today, link: "/settings#budget" });
   const missing = sources.filter((s) => s.health !== "ok").map((s) => s.provider);
   if (missing.length) risks.push({ text: `Nguồn chưa đồng bộ: ${missing.slice(0, 6).join(", ")}${missing.length > 6 ? "…" : ""}`, owner: "Admin/Marketing", due: tomorrow, link: "/settings#integrations" });

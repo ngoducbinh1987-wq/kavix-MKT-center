@@ -6,7 +6,8 @@ import { AppError, sha256 } from "@/lib/util";
 import { hashPassword } from "@/lib/auth-core";
 import { can, ROLES, type Role } from "@/lib/rbac";
 import { addVersion, latestVersion, runContentQa } from "@/core/content";
-import { requestApproval, executeAction } from "@/core/approvals";
+import { requestApproval, enqueueWpDraft } from "@/core/approvals";
+import { resumeAfterReconcile } from "@/core/autonomy";
 import { mergeCompanies, parseCsv } from "@/core/dealer/import";
 import { changeLeadStage, pickSalesOwner } from "@/core/leads";
 import { normalizeProvince } from "@/core/dealer/provinces";
@@ -60,13 +61,7 @@ export async function publishStagingAction(f: FormData) {
   const id = str(f, "id", 40);
   return runAction(`/content/${id}`, async () => {
     await db(u, async (c) => {
-      const v = await latestVersion(c, id);
-      const ap = (await c.query("select id from kmc.approvals where target_id = $1 and artifact_hash = $2 and status = 'approved' and action_type = 'publish_website' order by decided_at desc limit 1", [id, v.hash])).rows[0];
-      if (!ap) throw new AppError("APPROVAL_REQUIRED", "Phiên bản hiện tại chưa được duyệt");
-      const key = `pub:${id}:${v.hash.slice(0, 16)}:staging`;
-      await c.query(`insert into kmc.publications (org_id, content_item_id, version_id, channel, environment, approval_id, status, idempotency_key)
-        values ($1,$2,$3,'wordpress','staging',$4,'approved',$5) on conflict (channel, idempotency_key) do nothing`, [u.orgId, id, v.id, ap.id, key]);
-      await executeAction(c, u.orgId, `user:${u.userId}`, { action_type: "publish_website", target_id: id, artifact_hash: v.hash, scope: { channel: "wordpress", env: "staging", wp_status: "draft" }, idempotency_key: key, approval_id: ap.id, payload: { version_id: v.id } });
+      await enqueueWpDraft(c, u.orgId, `user:${u.userId}`, id);
     });
     return "Đã đưa vào hàng đợi tạo bản nháp WordPress (không đăng live)";
   }, u);
@@ -363,9 +358,10 @@ export async function reconcileCostAction(f: FormData) {
     if (actual === null) throw new AppError("EMPTY", "Nhập chi phí thực tế theo hóa đơn/usage của nhà cung cấp");
     await db(u, async (c) => {
       await c.query("select kmc.reconcile_reservation($1, $2)", [str(f, "id", 40), actual]);
+      await resumeAfterReconcile(c);
       await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'cost.reconcile','cost_reservation',$3,$4)", [u.orgId, `user:${u.userId}`, str(f, "id", 40), JSON.stringify({ actual })]);
     });
-    return "Đã đối soát chi phí";
+    return "Đã đối soát chi phí — các việc bị tạm dừng sẽ tự chạy tiếp";
   }, u);
 }
 

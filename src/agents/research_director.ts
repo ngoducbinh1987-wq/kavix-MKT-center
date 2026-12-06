@@ -1,7 +1,7 @@
 import { smtpConfigFromEnv } from "@/core/adapters/email";
 import { z } from "zod";
 import { out, saveArtifact, runArtifact, notifyRoles, aiFeatures, nonUrgent, type Handler } from "./ctx";
-import { relevantChunks } from "@/core/ai/context";
+import { relevantChunks, similarTopic } from "@/core/ai/context";
 import { safeFetch, type FetchedPage } from "@/core/research/fetch";
 import { buildKpiSnapshot, type KpiSnapshot } from "@/core/reports";
 import { cleanParams, createWorkflowRun, WORKFLOWS } from "@/core/workflows";
@@ -137,7 +137,7 @@ export const a01CeoReport: Handler = async (h) => {
        on conflict (org_id, report_type, report_date) do update set data_as_of = excluded.data_as_of, body = excluded.body, task_id = excluded.task_id`,
       [h.orgId, date, snap.body.data_as_of, JSON.stringify(body), h.task.id],
     );
-    await notifyRoles(c, h.orgId, ["ceo"], "ceo_report", `Báo cáo CEO ${date.split("-").reverse().join("/")}`, narrative?.headline ?? "Báo cáo ngày đã sẵn sàng", "/", `report:${date}`);
+    await notifyRoles(c, h.orgId, ["ceo"], "ceo_report", `Báo cáo CEO ${date.split("-").reverse().join("/")}`, narrative?.headline ?? "Báo cáo ngày đã sẵn sàng", "/", `report:${date}:${h.task.root_id}`);
   });
   return out({ status: "succeeded", summary: `Đã lập báo cáo CEO ngày ${date} (số liệu đến ${snap.body.data_as_of}).`, artifacts: [{ kind: "ceo_report", title: date }] });
 };
@@ -170,7 +170,7 @@ export interface SeoSignals {
   anyApprovedClaim: boolean;
   pendingClaims: { code: string; approvalId: string | null }[];
 }
-export interface SeoProposal { keyword: string; audience: string; source: string; technical: boolean }
+export interface SeoProposal { keyword: string; audience: string; source: string; technical: boolean; line?: string | null }
 
 const BRAND_QUERY = /(kavix|heizka|\bbmt\b|cap chuyen dung|cong ty co phan|ihn)/;
 const TECH = /(chong chay|iec|tieu chuan|chung nhan|lszh|chong nhieu|silicone|ph\s?\d{2,3}|f\s?120)/;
@@ -208,18 +208,27 @@ export function proposeSeoKeywords(text: string, sig: SeoSignals): { run: SeoPro
       line: t.line }))
     // lines with an approved claim first: their articles can actually be written
     .sort((a, b) => Number(!!b.line && sig.approvedLines.includes(b.line)) - Number(!!a.line && sig.approvedLines.includes(a.line)))
-    .map(({ keyword, audience: au, technical, source }) => ({ keyword, audience: au, technical, source }));
+    .map(({ keyword, audience: au, technical, source, line }) => ({ keyword, audience: au, technical, source, line }));
   if (!sig.queries.length) notes.push("Chưa có dữ liệu từ khóa Search Console (đồng bộ lần tới sẽ có) — đề xuất theo mẫu từ khóa của dòng sản phẩm.");
   const all = [...fromGsc, ...fromTpl];
   // A technical article without any approved claim would be blocked at the draft step — do not spend budget on it.
-  const runnable = (p: SeoProposal) => !p.technical || sig.anyApprovedClaim;
-  const run = all.find(runnable) ?? null;
+  // Template for a product line: the claim must belong to THAT line (an F120 test report says nothing about HOMESAFE).
+  const runnable = (p: SeoProposal) => !p.technical || (p.line ? sig.approvedLines.includes(p.line) : sig.anyApprovedClaim);
+  const run = all.find((p) => runnable(p) && !sig.existingKeywords.some((k) => similarTopic(k, p.keyword))) ?? null;
   if (!run && all.length) {
     notes.push(sig.pendingClaims.length
       ? `Các từ khóa phù hợp đều là chủ đề kỹ thuật, cần claim đã duyệt. Đang chờ duyệt: ${sig.pendingClaims.map((c) => c.code).join(", ")}.`
       : "Các từ khóa phù hợp đều là chủ đề kỹ thuật nhưng chưa có claim nào — Kỹ thuật cần nhập phiếu thử nghiệm/datasheet ở Kho kiến thức.");
   }
-  return { run, alternatives: all.filter((p) => p !== run).slice(0, 4), notes };
+  // CEO 06/12/2026: "4 bài na ná chủ đề" — never propose near-copies of an existing article or of each other.
+  const seen = [...sig.existingKeywords, ...(run ? [run.keyword] : [])];
+  const alternatives: SeoProposal[] = [];
+  for (const p of all) {
+    if (p === run || alternatives.length >= 3 || seen.some((k) => similarTopic(k, p.keyword))) continue;
+    alternatives.push(p);
+    seen.push(p.keyword);
+  }
+  return { run, alternatives, notes };
 }
 
 /** Rule-based planner: deterministic routing of a CEO request to workflow templates. */
@@ -263,7 +272,8 @@ export async function loadSeoSignals(c: PoolClient): Promise<SeoSignals & { targ
   return {
     queries: Array.isArray(gsc?.rows) ? gsc.rows : [],
     gscAsOf: gsc?.to ?? null,
-    existingKeywords: (await c.query("select keyword from kmc.content_items where keyword is not null and status <> 'cancelled'")).rows.map((r) => r.keyword as string),
+    existingKeywords: (await c.query(`select keyword from kmc.content_items where keyword is not null and status <> 'cancelled'
+      union select input_json->>'keyword' from kmc.tasks where workflow_id = 'W03' and step_key = 'brief' and status <> 'cancelled' and coalesce(input_json->>'keyword','') not in ('','<UNKNOWN>') and created_at > now() - interval '60 days'`)).rows.map((r) => r.keyword as string),
     approvedLines: [...new Set(usable.map((cl) => (cl.product_sku ? lines.get(cl.product_sku) : null)).filter((x): x is string => !!x))],
     anyApprovedClaim: usable.length > 0,
     pendingClaims: pending.map((r) => ({ code: r.code as string, approvalId: (r.approval_id as string | null) ?? null })),
@@ -381,7 +391,8 @@ export const a01Plan: Handler = async (h) => {
   ].join("\n");
   const status = created.length ? "succeeded" : "needs_review";
   // Proposals must reach the CEO even when the plan itself succeeded (the runner only notifies needs_review/blocked).
-  if (status === "succeeded" && (done.proposals.length || done.clarifications.length)) {
+  // needs_review too: A01's own proposals/questions are addressed to the CEO, nobody else would see them.
+  if (done.proposals.length || done.clarifications.length) {
     await h.db((c) => notifyRoles(c, h.orgId, ["ceo"], "plan_proposals", `Đề xuất của Giám đốc AI: ${text.slice(0, 80)}`,
       notificationBody({ summary, proposed_actions: done.proposals, missing_inputs: done.clarifications }), `/tasks/${h.task.root_id}`, `plan:${h.task.id}`));
   }

@@ -81,7 +81,19 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
   await c.query("update kmc.approvals set status = $2, approver_id = $3, decision_note = $4, decided_at = now() where id = $1", [approvalId, decision, who.userId, note || null]);
   if (ap.target_type === "content_item" && decision === "approved") {
     await c.query("update kmc.content_items set status = 'approved' where id = $1", [ap.target_id]);
+    if (ap.action_type === "publish_website" && ap.scope?.wp_status === "draft") {
+      // The request says "duyệt để tạo bản nháp trên WordPress" → do it, no second button. A stopped channel must not undo the approval.
+      await c.query("savepoint wp_draft");
+      try {
+        await enqueueWpDraft(c, who.orgId, `user:${who.userId}`, ap.target_id);
+        await c.query("release savepoint wp_draft");
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e;
+        await c.query("rollback to savepoint wp_draft");
+      }
+    }
   }
+  if (ap.target_type === "content_item" && ap.action_type === "publish_website" && decision === "rejected") await reviseAfterRejection(c, who.orgId, approvalId, ap.target_id, note);
   if (ap.target_type === "claim") {
     await c.query("update kmc.claims set status = $2, reviewer_id = $3, reviewed_at = now(), review_note = $4 where id = $1", [ap.target_id, decision === "approved" ? "approved" : "rejected", who.userId, note || null]);
     if (decision === "approved") await requeueBlockedByClaim(c, ap.target_id);
@@ -90,7 +102,8 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
     // CEO approved an A01 proposal → start it now, linked under the original plan so progress is visible to the end result.
     const wfId = String(ap.scope?.workflow_id ?? "");
     if (!WORKFLOWS[wfId]) throw new AppError("WORKFLOW_UNKNOWN", `Đề xuất trỏ tới quy trình không tồn tại: ${wfId}`, 422);
-    const params = { ...(ap.scope?.params ?? {}), priority: "ceo" };
+    const instruction = instructionFrom(note);
+    const params = { ...(ap.scope?.params ?? {}), priority: "ceo", ...(instruction ? { ceo_note: instruction } : {}) };
     const run = await createWorkflowRun(c, { orgId: who.orgId, workflowId: wfId, params, createdBy: `user:${who.userId}`, ownerUserId: who.userId,
       runKey: `approval:${approvalId}`, title: WORKFLOWS[wfId].name });
     if (ap.target_type === "task") await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [ap.target_id, run.rootId]);
@@ -132,6 +145,45 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
   await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,$3,'approval',$4,$5)",
     [who.orgId, `user:${who.userId}`, `approval.${decision}`, approvalId, JSON.stringify({ hash: ap.artifact_hash, action_type: ap.action_type, note })]);
   return { ...ap, status: decision };
+}
+
+/** Approved article → WordPress DRAFT (never live): exactly what the approval request says. Idempotent per content hash. */
+export async function enqueueWpDraft(c: PoolClient, orgId: string, actor: string, itemId: string) {
+  const v = await latestVersion(c, itemId);
+  const ap = v && (await c.query("select id from kmc.approvals where target_id = $1 and artifact_hash = $2 and status = 'approved' and action_type = 'publish_website' order by decided_at desc limit 1", [itemId, v.hash])).rows[0];
+  if (!ap) throw new AppError("APPROVAL_REQUIRED", "Phiên bản hiện tại chưa được duyệt");
+  const key = `pub:${itemId}:${v.hash.slice(0, 16)}:staging`;
+  const res = await executeAction(c, orgId, actor, { action_type: "publish_website", target_id: itemId, artifact_hash: v.hash, scope: { channel: "wordpress", env: "staging", wp_status: "draft" }, idempotency_key: key, approval_id: ap.id, payload: { version_id: v.id } });
+  await c.query(`insert into kmc.publications (org_id, content_item_id, version_id, channel, environment, approval_id, status, idempotency_key)
+    values ($1,$2,$3,'wordpress','staging',$4,'approved',$5) on conflict (channel, idempotency_key) do nothing`, [orgId, itemId, v.id, ap.id, key]);
+  return res;
+}
+
+/** What the approver typed beyond a bare "ok/duyệt": an instruction the agents must follow. */
+export function instructionFrom(note: string): string | null {
+  const n = note.trim();
+  return n.length > 3 && !looksLikeApproval(n) ? n.slice(0, 1000) : null;
+}
+
+/** CEO/Marketing rejected an article with a reason → A04 rewrites it by that reason, A10 re-checks, then it is sent for approval again. */
+async function reviseAfterRejection(c: PoolClient, orgId: string, approvalId: string, itemId: string, note: string): Promise<void> {
+  if (/(hủy bài|huỷ bài|bỏ bài|không cần bài|không viết nữa|dừng bài|huy bai|bo bai|khong can bai)/i.test(note.normalize("NFC"))) {
+    await c.query("update kmc.content_items set status = 'cancelled' where id = $1", [itemId]);
+    return;
+  }
+  const src = (await c.query("select t.root_id, t.workflow_id, t.campaign_id, t.owner_user_id from kmc.content_items i join kmc.tasks t on t.id = i.task_id where i.id = $1", [itemId])).rows[0];
+  if (!src || src.workflow_id !== "W03") return; // written by a person: nothing for A04 to continue
+  const add = async (step: string, agent: string, title: string, input: unknown, cost: number, dep: string | null) => {
+    const id = (await c.query(
+      `insert into kmc.tasks (org_id, root_id, workflow_id, step_key, agent_id, title, objective, input_json, created_by, owner_user_id, due_at, max_cost_vnd, idempotency_key, campaign_id)
+       values ($1,$2,'W03',$3,$4,$5,'Sửa bài theo ý kiến người duyệt',$6,'system:approval',$7, now() + interval '6 hours',$8,$9,$10) returning id`,
+      [orgId, src.root_id, step, agent, title, JSON.stringify(input), src.owner_user_id, cost, `reject:${approvalId}:${step}`, src.campaign_id])).rows[0].id as string;
+    if (dep) await c.query("insert into kmc.task_dependencies (org_id, task_id, depends_on_id) values ($1,$2,$3)", [orgId, id, dep]);
+    return id;
+  };
+  const rev = await add("revise", "A04", "Sửa bài theo ý kiến người duyệt", { qa_findings: [{ rule: "CEO_NOTE", severity: "fail", message: note.slice(0, 1000) }], priority: "ceo" }, 30000, null);
+  const qa = await add("qa", "A10", "QA lại sau khi sửa theo ý kiến người duyệt", {}, 10000, rev);
+  await add("approval", "A01", "Gửi duyệt lại", {}, 0, qa);
 }
 
 /** Tool action envelope (spec). Every external side effect goes through here, then the outbox dispatcher. */

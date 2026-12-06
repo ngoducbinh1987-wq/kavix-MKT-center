@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, q, ctxOf, drain, fakeServer, approveBudget, anthropicReply } from "./helpers";
 import { createWorkflowRun } from "@/core/workflows";
-import { decideApproval, executeAction } from "@/core/approvals";
+import { decideApproval, enqueueWpDraft } from "@/core/approvals";
 import { latestVersion } from "@/core/content";
 import { dispatchOutbox } from "@/core/outbox";
 import { importCompanies } from "@/core/dealer/import";
@@ -136,19 +136,16 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     process.env.WP_STAGING_URL = wp.url;
     process.env.WP_STAGING_USER = "kmc-bot";
     process.env.WP_STAGING_APP_PASSWORD = "abcd efgh ijkl mnop qrst uvwx";
-    await withOrg(ctxOf(org), async (c) => {
-      await c.query(`insert into kmc.publications (org_id, content_item_id, version_id, channel, environment, approval_id, status, idempotency_key)
-        values ($1,$2,$3,'wordpress','staging',$4,'approved','pub:w03-ok')`, [org, item.id, v.id, ap.id]);
-      await executeAction(c, org, `user:${ceo}`, { action_type: "publish_website", target_id: item.id, artifact_hash: v.hash, scope: { channel: "wordpress", env: "staging", wp_status: "draft" }, idempotency_key: "pub:w03-ok", approval_id: ap.id, payload: { version_id: v.id } });
-    });
-    const { upsertPost } = await import("@/core/adapters/wordpress");
-    void upsertPost;
+    // the approval itself queued the WordPress draft (no second button); asking again changes nothing
+    const key = `pub:${item.id}:${v.hash.slice(0, 16)}:staging`;
+    expect((await withOrg(ctxOf(org), (c) => enqueueWpDraft(c, org, `user:${ceo}`, item.id))).duplicate).toBe(true);
+    expect((await q(org, "select idempotency_key, status from kmc.outbox where target_id = $1", [item.id]))).toEqual([{ idempotency_key: key, status: "pending" }]);
     // 1st dispatch: POST hangs → unknown outcome (shortened timeout via fake: we abort by closing server connections)
     const p1 = dispatchOutbox(org);
     await new Promise((r) => setTimeout(r, 300));
     wp.close().catch(() => undefined); // drop connection → fetch fails → UnknownOutcome
     await p1;
-    let ob = (await q<{ status: string }>(org, "select status from kmc.outbox where idempotency_key = 'pub:w03-ok'"))[0];
+    let ob = (await q<{ status: string }>(org, "select status from kmc.outbox where idempotency_key = $1", [key]))[0];
     expect(ob.status).toBe("unknown");
     expect(posts.length).toBe(1); // WordPress did store it
 
@@ -156,17 +153,18 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     const wp2 = await fakeServer(async (req, _body, res) => {
       const url = new URL(req.url!, "http://x");
       if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(posts.filter((p) => p.slug === url.searchParams.get("slug")))); return; }
+      if (url.pathname === "/wp-json/wp/v2/posts/500") { res.writeHead(200); res.end("{}"); return; } // refresh of the same draft
       posts.push({ id: 999, slug: "dup", link: "", status: "draft" });
       res.writeHead(201); res.end("{}");
     });
     process.env.WP_STAGING_URL = wp2.url;
-    await withOrg(ctxOf(org), (c) => c.query("update kmc.outbox set next_retry_at = now() where idempotency_key = 'pub:w03-ok'"));
+    await withOrg(ctxOf(org), (c) => c.query("update kmc.outbox set next_retry_at = now() where idempotency_key = $1", [key]));
     await dispatchOutbox(org);
-    ob = (await q<{ status: string; external_id: string }>(org, "select status, external_id from kmc.outbox where idempotency_key = 'pub:w03-ok'"))[0] as never;
+    ob = (await q<{ status: string; external_id: string }>(org, "select status, external_id from kmc.outbox where idempotency_key = $1", [key]))[0] as never;
     expect(ob).toMatchObject({ status: "sent", external_id: "500" });
     expect(posts.length).toBe(1);
-    expect(wp2.hits.every((h) => h.method === "GET")).toBe(true);
-    const pub = (await q<{ status: string; external_id: string; url: string }>(org, "select status, external_id, url from kmc.publications where idempotency_key = 'pub:w03-ok'"))[0];
+    expect(wp2.hits.filter((h) => h.method === "POST").map((h) => h.path)).toEqual(["/wp-json/wp/v2/posts/500"]);
+    const pub = (await q<{ status: string; external_id: string; url: string }>(org, "select status, external_id, url from kmc.publications where idempotency_key = $1", [key]))[0];
     expect(pub).toMatchObject({ status: "approved", external_id: "500" }); // WP draft, not live
     await wp2.close();
   });

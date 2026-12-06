@@ -28,7 +28,22 @@ const A01_RETRY_DELAYS_MIN = [10, 60];
 const CEO_CODES = /^(BUDGET_EXCEEDED|BUDGET_NOT_APPROVED|BUDGET_MISSING|PRICE_COMMIT)/;
 const WAIT_CODES = /^(KILL_SWITCH|DEFERRED_BATCH)/;
 /** Giới hạn cấu hình (token, lượt gọi, giá model): chạy lại không giúp được → giao Quản trị hệ thống ngay. */
-const CONFIG_CODES = /(LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|OUTPUT_TRUNCATED|PRICE_UNKNOWN|TASK_COST_CAP|TASK_NO_COST_ALLOWANCE)/;
+const CONFIG_CODES = /(AGENT_DISABLED|NO_HANDLER|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|OUTPUT_TRUNCATED|PRICE_UNKNOWN|TASK_COST_CAP|TASK_NO_COST_ALLOWANCE)/;
+
+/** Việc nằm ngoài hệ thống mà chỉ chủ tài khoản xử lý được: hết tiền hoặc khóa API bị từ chối ở nhà cung cấp AI. */
+const PROVIDER_ACCOUNT = /(credit balance is too low|billing|HTTP 401|HTTP 403|authentication_error|permission_error|invalid x-api-key)/i;
+
+/** Mã lỗi → câu tiếng Việt cho người không làm kỹ thuật. null = không có diễn giải riêng. */
+export function explainError(text: string): string | null {
+  const agent = text.match(/BUDGET_EXCEEDED:ai:agent:(A\d\d)/)?.[1];
+  if (/BUDGET_COST_UNKNOWN/.test(text)) return "AI đang TẠM DỪNG vì có lượt gọi bị mất kết nối, chưa biết tốn bao nhiêu. Đây KHÔNG phải hết ngân sách. Vào Cài đặt → Ngân sách, nhập chi phí thực tế của lượt đó (xem trong tài khoản Anthropic, thường vài chục đến vài trăm đồng) là mọi việc tự chạy tiếp.";
+  if (agent) return `Agent ${agent} đã chạm hạn mức AI của riêng nó trong ngày. Hạn mức mở lại lúc 0 giờ, hoặc CEO tăng tại Cài đặt → Ngân sách.`;
+  if (/BUDGET_EXCEEDED:ai:day/.test(text)) return "Đã chạm hạn mức AI của cả phòng trong ngày. Hạn mức mở lại lúc 0 giờ, hoặc CEO tăng tại Cài đặt → Ngân sách.";
+  if (/BUDGET_EXCEEDED:ai:month/.test(text)) return "Đã chạm hạn mức AI của cả tháng. CEO tăng hạn mức tại Cài đặt → Ngân sách thì việc mới chạy tiếp.";
+  if (/BUDGET_(NOT_APPROVED|MISSING)/.test(text)) return "Chưa có hạn mức AI được duyệt cho phạm vi này. CEO đặt tại Cài đặt → Ngân sách.";
+  if (PROVIDER_ACCOUNT.test(text)) return "Nhà cung cấp AI từ chối: tài khoản API hết tiền hoặc khóa API không còn hiệu lực. Cần nạp tiền / thay khóa trong tài khoản nhà cung cấp.";
+  return null;
+}
 
 type Proposal = AgentOutput["proposed_actions"][number];
 export interface Stuck { id: string; root_id: string; org_id: string; title: string; agent_id: string | null; workflow_id?: string | null }
@@ -96,6 +111,21 @@ export async function a01Resolve(c: PoolClient, t: Stuck, status: "blocked" | "n
 
   if (WAIT_CODES.test(code)) return { handled: true, level: "a01", action: "wait", reason: "Đang chờ hệ thống (dừng khẩn cấp hoặc Batch API) — không cần ai quyết" };
 
+  if (/BUDGET_COST_UNKNOWN/.test(summary)) {
+    // Duyệt hay chạy lại đều không gỡ được: chỉ cần đối soát một lần, sau đó resumeAfterReconcile() cho mọi việc chạy tiếp.
+    const rid = (await c.query("select id from kmc.cost_reservations where status = 'unknown' order by created_at limit 1")).rows[0]?.id ?? "na";
+    await c.query(
+      `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+       select $1, u.id, 'ceo_decision', $2, $3, '/settings#budget', $4 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','admin')
+       on conflict do nothing`,
+      [t.org_id, "AI tạm dừng: cần xác nhận chi phí một lượt gọi", explainError("BUDGET_COST_UNKNOWN"), `cost_unknown:${rid}`]);
+    return done({ handled: true, level: "role", action: "handoff", ownerRole: "admin", reason: "Có lượt gọi AI chưa rõ chi phí — chờ đối soát, đối soát xong tự chạy tiếp" });
+  }
+
+  if (PROVIDER_ACCOUNT.test(summary) && /(HTTP 4\d\d|PROVIDER)/.test(summary)) {
+    return done({ handled: false, level: "ceo", action: "escalate_ceo", ownerRole: "ceo", reason: "Tài khoản nhà cung cấp AI hết tiền hoặc khóa API bị từ chối" });
+  }
+
   if (CEO_CODES.test(code) || /BUDGET_(EXCEEDED|NOT_APPROVED|MISSING)/.test(summary)) {
     return done({ handled: false, level: "ceo", action: "escalate_ceo", ownerRole: "ceo", reason: "Chạm hạn mức ngân sách — chỉ CEO đổi được hạn mức" });
   }
@@ -152,7 +182,23 @@ export async function a01Resolve(c: PoolClient, t: Stuck, status: "blocked" | "n
     return done({ handled: true, level: "a01", action: "accept", ownerRole: owner, reason: `A01 nhận kết quả cần xem, giao ${owner} xem lại` });
   }
 
-  // Bị chặn mà không nói thiếu gì → coi như lỗi kỹ thuật lần đầu.
-  await requeue(c, t.id, A01_RETRY_DELAYS_MIN[0], `A01 cho chạy lại: ${summary}`);
-  return done({ handled: true, level: "a01", action: "retry", reason: "Bị chặn không rõ lý do — A01 cho chạy lại sau 10 phút" }, { delay_min: A01_RETRY_DELAYS_MIN[0] });
+  // Bị chặn mà không nói thiếu gì → coi như lỗi kỹ thuật, cùng giới hạn số lần chạy lại (không lặp vô hạn).
+  const tried = Number((await c.query("select count(*)::int n from kmc.a01_decisions where task_id = $1 and action = 'retry'", [t.id])).rows[0].n);
+  if (tried >= A01_RETRY_DELAYS_MIN.length) {
+    await notifyRole(c, t, "admin", `Việc vẫn bị chặn sau ${tried} lần chạy lại: ${t.title}`, summary, `a01:admin:${t.id}`);
+    return done({ handled: true, level: "role", action: "handoff", ownerRole: "admin", reason: `Bị chặn không rõ lý do sau ${tried} lần chạy lại — giao Quản trị hệ thống` });
+  }
+  const wait = A01_RETRY_DELAYS_MIN.at(tried) ?? 60;
+  await requeue(c, t.id, wait, `A01 cho chạy lại: ${summary}`);
+  return done({ handled: true, level: "a01", action: "retry", reason: `Bị chặn không rõ lý do — A01 cho chạy lại sau ${wait} phút` }, { delay_min: wait });
+}
+
+/** Khi không còn lượt gọi "chưa rõ chi phí" nào: mọi việc từng bị khóa vì lý do đó tự chạy tiếp (không cần ai bấm). */
+export async function resumeAfterReconcile(c: PoolClient): Promise<number> {
+  const rows = (await c.query(
+    `select id from kmc.tasks where status = 'blocked' and last_error like '%BUDGET_COST_UNKNOWN%' and agent_id is not null and updated_at > now() - interval '7 days'
+        and not exists (select 1 from kmc.cost_reservations where status = 'unknown')`)).rows;
+  // Bước sau của việc bị khóa mang lỗi "Bước trước bị chặn: …" — requeue() tự mở lại chúng.
+  for (const r of rows) await requeue(c, r.id, 0, "Đã rõ chi phí AI — chạy tiếp");
+  return rows.length;
 }

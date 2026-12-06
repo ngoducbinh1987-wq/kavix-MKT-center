@@ -171,6 +171,7 @@ describe("WordPress drafts on kavix.vn (draft-only mode)", () => {
   it("only with WP_DRAFTS_ON_PRODUCTION=yes; never publishes; refuses to reuse a published slug", async () => {
     expect(wpDraftConfig({ WP_PRODUCTION_URL: "https://kavix.vn", WP_PRODUCTION_USER: "kmc-ai", WP_PRODUCTION_APP_PASSWORD: "x" })).toBeNull();
     const posts: { id: number; slug: string; status: string }[] = [{ id: 7, slug: "trang-cu", status: "publish" }];
+    const updated: number[] = [];
     const srv = await fakeServer((req, body, res) => {
       const u = new URL(req.url!, "http://x");
       res.setHeader("content-type", "application/json");
@@ -186,6 +187,8 @@ describe("WordPress drafts on kavix.vn (draft-only mode)", () => {
         res.end(JSON.stringify({ id: p.id, status: p.status, link: `https://kavix.vn/?p=${p.id}` }));
         return;
       }
+      const upd = u.pathname.match(/^\/wp-json\/wp\/v2\/posts\/(\d+)$/);
+      if (req.method === "POST" && upd) { updated.push(Number(upd[1])); res.end("{}"); return; }
       res.statusCode = 404; res.end("{}");
     });
     try {
@@ -197,6 +200,7 @@ describe("WordPress drafts on kavix.vn (draft-only mode)", () => {
       expect(r).toMatchObject({ status: "draft", reconciled: false });
       const again = await upsertPost(cfg!, { slug: "bai-moi", title: "T", html: "<p>x</p>", status: "draft" });
       expect(again).toMatchObject({ id: r.id, reconciled: true });
+      expect(updated).toEqual([r.id]); // the existing draft receives the new text, no duplicate post
       expect(posts.filter((p) => p.status === "publish").map((p) => p.slug)).toEqual(["trang-cu"]);
     } finally {
       await srv.close();

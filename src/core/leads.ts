@@ -117,6 +117,13 @@ export async function ingestInboundLead(c: PoolClient, orgId: string, provider: 
       );
     } else {
       await c.query("insert into kmc.lead_events (org_id, lead_id, event_type, actor, note) values ($1,$2,'note','system:routing',$3)", [orgId, leadId, owner.reason]);
+      // No Sales account yet: a customer request must never sit unseen in the CRM → CEO/admin get it (emailed).
+      await c.query(
+        `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+         select $1, u.id, 'lead_unassigned', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','admin') on conflict do nothing`,
+        [orgId, `Khách mới chưa có Sales phụ trách: ${lead.form === "rfq" ? "Yêu cầu báo giá" : lead.form === "dealer_application" ? "Đăng ký đại lý" : lead.form === "project" ? "Đăng ký dự án" : "Liên hệ"}${province ? " — " + province : ""}`,
+          [lead.company_name, lead.contact_name, lead.product_interest, (lead.need ?? "").slice(0, 300)].filter(Boolean).join("\n"), `/crm/leads/${leadId}`, `lead:${leadId}:unassigned`],
+      );
     }
   }
   await c.query("update kmc.webhook_events set status = 'processed', result_ref = $2 where org_id = $1 and provider = $3 and external_event_id = $4", [orgId, leadId, provider, lead.event_id]);
