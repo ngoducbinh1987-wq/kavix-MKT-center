@@ -9,6 +9,7 @@ import { loadClaims } from "@/core/content";
 import { isClaimUsable } from "@/core/qa/rules";
 import { appUrl } from "@/core/mailer";
 import { notificationBody } from "@/core/ai/schema";
+import { requestApproval } from "@/core/approvals";
 import type { PoolClient } from "pg";
 import { normalizeProvince, PROVINCES } from "@/core/dealer/provinces";
 import { ictDate, sha256, stripAccents } from "@/lib/util";
@@ -271,7 +272,7 @@ export async function loadSeoSignals(c: PoolClient): Promise<SeoSignals & { targ
 }
 
 type PlannedRun = { workflow_id: "W01" | "W02" | "W03" | "W09"; params: Record<string, unknown>; rationale: string };
-type Proposal = { type: string; description: string; owner_role?: string; due_in_hours?: number };
+type Proposal = { type: string; description: string; owner_role?: string; due_in_hours?: number; payload?: { workflow_id: PlannedRun["workflow_id"]; params: Record<string, unknown> } };
 
 /** Fill what the CEO did not say from real data (GSC queries, approved claims, target provinces) instead of
  *  running a workflow with placeholders or stopping with a question. Anything not run is returned as a proposal. */
@@ -292,7 +293,8 @@ export function completePlan(text: string, workflows: PlannedRun[], clarificatio
     }
     for (const a of p.alternatives) {
       proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 72,
-        description: `Viết bài SEO "${a.keyword}" cho ${AUDIENCE_LABEL[a.audience] ?? a.audience} — ${a.source}. Muốn chạy: giao việc «Viết bài SEO "${a.keyword}"».` });
+        description: `Viết bài SEO "${a.keyword}" cho ${AUDIENCE_LABEL[a.audience] ?? a.audience} — ${a.source}.`,
+        payload: { workflow_id: "W03", params: { keyword: a.keyword, audience: a.audience } } });
     }
     notes.push(...p.notes);
     clar = clar.filter((c) => c !== NEED_KEYWORD && !/(từ khóa|keyword|đối tượng|audience|sku|sản phẩm)/i.test(c));
@@ -308,12 +310,15 @@ export function completePlan(text: string, workflows: PlannedRun[], clarificatio
     // Nothing routable (e.g. "lập phương án marketing", "hướng đi tháng tới"): A01 drafts the options itself from data.
     const seo = proposeSeoKeywords(text, sig);
     const kws = [seo.run, ...seo.alternatives].filter((x): x is SeoProposal => !!x).slice(0, 3);
-    if (kws.length) proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 72,
-      description: `SEO kéo nhà thầu/chủ nhà vào kavix.vn: viết ${kws.length} bài — ${kws.map((k) => `"${k.keyword}"`).join(", ")}. Muốn chạy: giao việc «Viết bài SEO "${kws[0].keyword}"».` });
+    for (const k of kws) proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 72,
+      description: `SEO: viết bài "${k.keyword}" cho ${AUDIENCE_LABEL[k.audience] ?? k.audience} — ${k.source}.`,
+      payload: { workflow_id: "W03", params: { keyword: k.keyword, audience: k.audience } } });
     if (sig.targetProvinces.length) proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 72,
-      description: `Phát triển đại lý tại ${sig.targetProvinces.join(", ")}: A07 chấm điểm doanh nghiệp; cần CSV hoặc website doanh nghiệp (${base}/crm?tab=import). Muốn chạy: giao việc «Phát triển đại lý tại ${sig.targetProvinces[0]}».` });
-    proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 24, description: "Theo dõi KPI hằng ngày (lead, yêu cầu báo giá, lượt truy cập, chi phí) — đã chạy tự động mỗi sáng; giao «Báo cáo KPI tuần này» để xem ngay." });
-    notes.push("Yêu cầu chưa khớp quy trình tự động nào — A01 lập sẵn các phương án dưới đây từ dữ liệu hiện có, anh chọn phương án để chạy.");
+      description: `Đại lý: A07 lọc và chấm điểm doanh nghiệp tại ${sig.targetProvinces.join(", ")}, giao Sales danh sách ưu tiên (cần thêm CSV/website doanh nghiệp tại ${base}/crm?tab=import nếu CRM còn trống).`,
+      payload: { workflow_id: "W02", params: { provinces: sig.targetProvinces } } });
+    proposals.push({ type: "create_task", owner_role: "ceo", due_in_hours: 24, description: "KPI: lập ngay báo cáo lead, yêu cầu báo giá, lượt truy cập, chi phí (ngoài báo cáo tự động mỗi sáng).",
+      payload: { workflow_id: "W09", params: {} } });
+    notes.push("Yêu cầu chưa khớp quy trình tự động nào — A01 lập sẵn các phương án dưới đây từ dữ liệu hiện có và gửi vào Phê duyệt; anh duyệt phương án nào thì phương án đó chạy ngay.");
     clar = clar.filter((c) => !/chưa có quy trình tự động|Chưa xác định được loại việc/.test(c));
   }
   for (const pc of sig.pendingClaims.slice(0, 4)) {
@@ -347,16 +352,31 @@ export const a01Plan: Handler = async (h) => {
       const missingAgent = tpl.steps.map((s) => s.agent).filter((a) => !enabled.includes(a));
       if (missingAgent.length) { warnings.push(`${w.workflow_id} cần Agent chưa bật: ${missingAgent.join(", ")}`); continue; }
       const run = await createWorkflowRun(c, {
-        orgId: h.orgId, workflowId: w.workflow_id, params: w.params, createdBy: "agent:A01", ownerUserId: h.task.owner_user_id,
+        orgId: h.orgId, workflowId: w.workflow_id, params: { ...w.params, priority: "ceo" }, createdBy: "agent:A01", ownerUserId: h.task.owner_user_id,
         runKey: `plan:${h.task.id}:${w.workflow_id}:${sha256(JSON.stringify(w.params)).slice(0, 10)}`, title: tpl.name,
       });
       await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [h.task.id, run.rootId]);
       created.push(`${w.workflow_id} (${tpl.name}${w.params.keyword ? ` "${w.params.keyword}"` : ""}) → ${run.rootId}`);
     }
   });
+  // Every runnable proposal goes to the CEO's approval inbox; approving it starts the run immediately (no re-typing).
+  let sent = 0;
+  await h.db(async (c) => {
+    for (const p of done.proposals) {
+      if (!p.payload || !enabled.length) continue;
+      const tpl = WORKFLOWS[p.payload.workflow_id];
+      if (tpl.steps.some((st) => !enabled.includes(st.agent))) continue;
+      const ap = await requestApproval(c, { orgId: h.orgId, actionType: "run_plan", targetType: "task", targetId: h.task.id,
+        hash: sha256(JSON.stringify(p.payload)), scope: p.payload, summary: p.description.slice(0, 200), requestedByAgent: "A01", ttlHours: 24 * 7 });
+      p.description += ` → Duyệt để chạy: ${appUrl()}/approvals/${ap.id}`;
+      p.type = "request_approval";
+      sent++;
+    }
+  });
   const summary = [
-    created.length ? `Đã lập ${created.length} chuỗi việc: ${created.join("; ")}` : "Chưa chạy được việc nào — xem đề xuất bên dưới.",
+    created.length ? `Đã lập ${created.length} chuỗi việc: ${created.join("; ")}` : "Chưa chạy việc nào ngay.",
     ...done.notes,
+    ...(sent ? [`Đã gửi ${sent} đề xuất vào Phê duyệt (${appUrl()}/approvals) — duyệt cái nào, cái đó tự chạy tới bài nháp/kết quả gửi anh duyệt.`] : []),
   ].join("\n");
   const status = created.length ? "succeeded" : "needs_review";
   // Proposals must reach the CEO even when the plan itself succeeded (the runner only notifies needs_review/blocked).

@@ -22,7 +22,7 @@ export const APPROVAL_STATUS: Record<string, { label: string; cls: string }> = {
 };
 export const ACTION_LABEL: Record<string, string> = {
   publish_website: "Đăng website", publish_social: "Đăng mạng xã hội", outreach: "Tiếp cận khách", claim_new: "Claim kỹ thuật mới",
-  seo_change: "Thay đổi SEO kỹ thuật", ads_change: "Quảng cáo / ngân sách", price_commit: "Giá / cam kết", send_external: "Gửi ra ngoài",
+  seo_change: "Thay đổi SEO kỹ thuật", ads_change: "Quảng cáo / ngân sách", price_commit: "Giá / cam kết", send_external: "Gửi ra ngoài", run_plan: "Chạy đề xuất của Giám đốc AI",
 };
 export const TIER_CLS: Record<string, string> = { A: "ok", B: "info", C: "" };
 

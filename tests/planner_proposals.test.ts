@@ -89,6 +89,8 @@ describe("A01 tự đề xuất từ khóa từ dữ liệu thật", () => {
     expect(w03[0].params).toEqual({ keyword: "dây điện chống cháy cho nhà ở", audience: "nha_thau" });
     expect(JSON.stringify(d.runs)).not.toContain("UNKNOWN");
     expect(d.proposals.some((p) => p.description.includes(`${BASE}/approvals/ap-1`))).toBe(true);
+    // từ khóa thay thế có sẵn việc chạy được khi duyệt
+    expect(d.proposals.filter((p) => p.payload?.workflow_id === "W03").every((p) => typeof p.payload?.params.keyword === "string")).toBe(true);
     expect(d.clarifications).toEqual(["Có cần W02 không?"]);
   });
 
@@ -98,9 +100,12 @@ describe("A01 tự đề xuất từ khóa từ dữ liệu thật", () => {
     expect(d.runs).toHaveLength(0);
     expect(d.clarifications).toHaveLength(0);
     const all = d.proposals.map((p) => p.description).join("\n");
-    expect(all).toContain("Viết bài SEO");
-    expect(all).toContain("Phát triển đại lý tại Ninh Bình, Phú Thọ");
-    expect(d.notes.join(" ")).toContain("A01 lập sẵn các phương án");
+    expect(all).toContain("SEO: viết bài");
+    expect(all).toContain("Ninh Bình, Phú Thọ");
+    // mọi phương án đều chạy được ngay khi CEO duyệt (có sẵn quy trình + tham số)
+    expect(d.proposals.every((p) => p.payload && ["W02", "W03", "W09"].includes(p.payload.workflow_id))).toBe(true);
+    expect(d.proposals.find((p) => p.payload?.workflow_id === "W02")?.payload?.params).toEqual({ provinces: ["Ninh Bình", "Phú Thọ"] });
+    expect(d.notes.join(" ")).toContain("gửi vào Phê duyệt");
   });
 
   it("đại lý kèm website: chuyển URL cho A07 tự đọc", () => {

@@ -3,14 +3,14 @@ import { AppError } from "@/lib/util";
 import { can, type Permission, type Role } from "@/lib/rbac";
 import { killSwitchActive } from "./control";
 import { latestVersion } from "./content";
-import { requeueBlockedByClaim } from "./workflows";
+import { createWorkflowRun, requeueBlockedByClaim, WORKFLOWS } from "./workflows";
 
-export type ActionType = "publish_website" | "publish_social" | "outreach" | "claim_new" | "seo_change" | "ads_change" | "price_commit" | "send_external";
+export type ActionType = "publish_website" | "publish_social" | "outreach" | "claim_new" | "seo_change" | "ads_change" | "price_commit" | "send_external" | "run_plan";
 
 export interface ApprovalRequest {
   orgId: string;
   actionType: ActionType;
-  targetType: "content_item" | "claim" | "company" | "lead" | "campaign";
+  targetType: "content_item" | "claim" | "company" | "lead" | "campaign" | "task";
   targetId: string;
   hash: string;
   scope: Record<string, unknown>;
@@ -83,6 +83,16 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
   if (ap.target_type === "claim") {
     await c.query("update kmc.claims set status = $2, reviewer_id = $3, reviewed_at = now(), review_note = $4 where id = $1", [ap.target_id, decision === "approved" ? "approved" : "rejected", who.userId, note || null]);
     if (decision === "approved") await requeueBlockedByClaim(c, ap.target_id);
+  }
+  if (ap.action_type === "run_plan" && decision === "approved") {
+    // CEO approved an A01 proposal → start it now, linked under the original plan so progress is visible to the end result.
+    const wfId = String(ap.scope?.workflow_id ?? "");
+    if (!WORKFLOWS[wfId]) throw new AppError("WORKFLOW_UNKNOWN", `Đề xuất trỏ tới quy trình không tồn tại: ${wfId}`, 422);
+    const params = { ...(ap.scope?.params ?? {}), priority: "ceo" };
+    const run = await createWorkflowRun(c, { orgId: who.orgId, workflowId: wfId, params, createdBy: `user:${who.userId}`, ownerUserId: who.userId,
+      runKey: `approval:${approvalId}`, title: WORKFLOWS[wfId].name });
+    if (ap.target_type === "task") await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [ap.target_id, run.rootId]);
+    await c.query("update kmc.approvals set scope = scope || jsonb_build_object('run_root_id', $2::text) where id = $1", [approvalId, run.rootId]);
   }
   if (ap.target_type === "company" && ap.action_type === "outreach" && decision === "approved") {
     await c.query("update kmc.companies set outreach_approved = true where id = $1", [ap.target_id]);

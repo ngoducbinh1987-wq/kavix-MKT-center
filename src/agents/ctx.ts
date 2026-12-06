@@ -92,4 +92,5 @@ export async function aiFeatures(c: PoolClient): Promise<AiFeatures> {
 }
 
 /** A task is "non-urgent" (eligible for the cheaper Batch API) when its deadline is more than 12 hours away. */
-export const nonUrgent = (h: HandlerCtx) => new Date(h.task.due_at).getTime() - Date.now() > 12 * 3600_000;
+/** Batch (cheaper, may take hours) only for background work. Anything the CEO asked for or approved runs now. */
+export const nonUrgent = (h: HandlerCtx) => (h.task.input_json as { priority?: string } | null)?.priority !== "ceo" && new Date(h.task.due_at).getTime() - Date.now() > 12 * 3600_000;

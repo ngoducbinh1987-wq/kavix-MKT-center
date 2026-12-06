@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { notFound } from "next/navigation";
 import { requirePage, db } from "@/lib/session";
 import { can, type Permission } from "@/lib/rbac";
@@ -7,6 +8,9 @@ import { renderMarkdownToHtml, latestVersion } from "@/core/content";
 import { Flash, PageHead, BackLink, Hidden, When, Chip, APPROVAL_STATUS, ACTION_LABEL, Diff } from "@/components/ui";
 import type { Finding } from "@/core/qa/rules";
 import { fmtVnd } from "@/lib/util";
+import { WORKFLOWS } from "@/core/workflows";
+
+const PARAM_LABEL: Record<string, string> = { keyword: "Từ khóa", audience: "Đối tượng", provinces: "Tỉnh", product_sku: "Mã SP", priority: "Ưu tiên" };
 
 type P = Promise<{ id: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -49,7 +53,7 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
       <section className="card">
         <h2>Phạm vi</h2>
         <dl className="kv">
-          <dt>Đối tượng</dt><dd>{a.target_type === "content_item" ? <Link href={`/content/${a.target_id}`}>{d.item?.title}</Link> : a.target_type} </dd>
+          <dt>Đối tượng</dt><dd>{a.target_type === "content_item" ? <Link href={`/content/${a.target_id}`}>{d.item?.title}</Link> : a.target_type === "task" ? <Link href={`/tasks/${a.target_id}`}>Kế hoạch</Link> : a.target_type} </dd>
           <dt>Hash</dt><dd><code>{a.artifact_hash}</code></dd>
           <dt>Kênh / môi trường</dt><dd>{a.scope?.channel ?? "—"} / {a.scope?.env ?? "—"}{a.scope?.wp_status ? ` (WordPress: ${a.scope.wp_status === "draft" ? "bản nháp" : a.scope.wp_status})` : ""}</dd>
           <dt>Một lần</dt><dd>{a.scope?.once ? "Có" : "Không"}</dd>
@@ -71,6 +75,17 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
           </section>
           {d.prev && <section className="card"><h2>Khác biệt so với v{d.prev.version}</h2><Diff before={d.prev.body} after={d.v.body} /></section>}
         </>
+      )}
+      {a.action_type === "run_plan" && (
+        <section className="card"><h2>Việc sẽ chạy khi duyệt</h2>
+          <dl className="kv">
+            <dt>Quy trình</dt><dd>{a.scope?.workflow_id} · {WORKFLOWS[a.scope?.workflow_id]?.name ?? "—"}</dd>
+            {Object.entries((a.scope?.params ?? {}) as Record<string, unknown>).map(([k, v]) => (<Fragment key={k}><dt>{PARAM_LABEL[k] ?? k}</dt><dd>{Array.isArray(v) ? v.join(", ") : String(v)}</dd></Fragment>))}
+            <dt>Thuộc kế hoạch</dt><dd><Link href={`/tasks/${a.target_id}`}>Xem kế hoạch của Giám đốc AI</Link></dd>
+            {a.scope?.run_root_id && (<><dt>Đang chạy</dt><dd><Link href={`/tasks/${a.scope.run_root_id}`}>Theo dõi tiến độ →</Link></dd></>)}
+          </dl>
+          <p className="muted">Duyệt = cho phép chạy ngay. Kết quả cuối (bài nháp, danh sách…) vẫn quay lại đây để anh duyệt trước khi đăng/gửi.</p>
+        </section>
       )}
       {d.claim && (
         <section className="card"><h2>Claim cần duyệt</h2>
