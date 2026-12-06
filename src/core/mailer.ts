@@ -7,7 +7,7 @@ import { killSwitchActive } from "./control";
 import { sendMail, smtpConfigFromEnv } from "./adapters/email";
 import type { Kpi, ReportItem } from "./reports";
 
-export const DEFAULT_KINDS = ["ceo_report", "plan_proposals", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned"];
+export const DEFAULT_KINDS = ["ceo_report", "plan_proposals", "escalation_assigned", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned"];
 const MAX_PER_TICK = 20;
 const MAX_AGE_H = 24; // never email stale notifications (e.g. a backlog from before email was turned on)
 

@@ -76,6 +76,18 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
           {d.prev && <section className="card"><h2>Khác biệt so với v{d.prev.version}</h2><Diff before={d.prev.body} after={d.v.body} /></section>}
         </>
       )}
+      {a.action_type === "escalation" && (
+        <section className="card"><h2>Vướng mắc cần CEO quyết</h2>
+          <p style={{ whiteSpace: "pre-line" }}>{a.scope?.summary}</p>
+          <p className="muted">Agent {a.scope?.agent_id ?? "—"} · trạng thái {a.scope?.status} · <Link href={`/tasks/${a.scope?.root_id ?? a.target_id}`}>Xem chuỗi việc</Link></p>
+          {a.scope?.missing?.length ? (<><h3>Còn thiếu</h3><ul>{(a.scope.missing as string[]).map((m, i) => <li key={i}>{m}</li>)}</ul></>) : null}
+          {a.scope?.runnable?.length ? (<><h3>Duyệt sẽ chạy ngay</h3><ul>{(a.scope.runnable as { description: string }[]).map((r, i) => <li key={i}>{r.description}</li>)}</ul></>) : null}
+          {a.scope?.assign?.length ? (<><h3>Duyệt sẽ giao việc</h3><ul>{(a.scope.assign as { description: string; owner_role: string }[]).map((r, i) => <li key={i}>{r.description} <span className="muted">· {r.owner_role}</span></li>)}</ul></>) : null}
+          {a.scope?.waiting?.length ? (<><h3>Đang chờ duyệt ở mục khác</h3><ul>{(a.scope.waiting as string[]).map((r, i) => <li key={i}>{r}</li>)}</ul></>) : null}
+          {a.scope?.retry ? <p><b>Duyệt</b> = cho chạy lại bước bị dừng.</p> : null}
+          <p className="muted">Từ chối (ghi lý do) = dừng chuỗi việc này theo chỉ đạo của CEO.</p>
+        </section>
+      )}
       {a.action_type === "run_plan" && (
         <section className="card"><h2>Việc sẽ chạy khi duyệt</h2>
           <dl className="kv">

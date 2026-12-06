@@ -1,6 +1,7 @@
 /* Long-running worker: claims tasks from the Postgres queue, fires schedules, reaps expired leases, dispatches the outbox,
    submits/polls Batch API jobs. Event-driven: LISTEN kmc_tasks wakes the loop as soon as a task becomes ready
    (no busy polling, no model calls while idle).  Run as its own process/container:  npm run worker */
+import { escalateStaleApprovals } from "@/core/escalation";
 import { Client } from "pg";
 import { closePool } from "@/lib/db";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds, WORKER_ID } from "./runner";
@@ -38,6 +39,7 @@ async function loop() {
         const b = await batchWork();
         for (const id of await defaultOrgIds()) {
           await syncGoogle(id);
+          await escalateStaleApprovals(id);
           await emailNotifications(id);
         }
         if (reaped || fired || sent || b.submitted || b.completed) console.log(`[worker] reaped=${reaped} schedules=${fired} outbox=${sent} batch_submitted=${b.submitted} batch_done=${b.completed}`);

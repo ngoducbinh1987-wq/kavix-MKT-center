@@ -370,6 +370,7 @@ export const a01Plan: Handler = async (h) => {
         hash: sha256(JSON.stringify(p.payload)), scope: p.payload, summary: p.description.slice(0, 200), requestedByAgent: "A01", ttlHours: 24 * 7 });
       p.description += ` → Duyệt để chạy: ${appUrl()}/approvals/${ap.id}`;
       p.type = "request_approval";
+      delete p.payload;
       sent++;
     }
   });

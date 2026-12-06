@@ -11,6 +11,7 @@ import { dispatchOutbox } from "@/core/outbox";
 import { handlerFor } from "@/agents/registry";
 import type { HandlerCtx, TaskRow, Usage } from "@/agents/ctx";
 import { notifyRoles } from "@/agents/ctx";
+import { escalateStuckTask } from "@/core/escalation";
 
 export const WORKER_ID = `${os.hostname()}:${process.pid}:${randomToken(4)}`;
 const LEASE_SEC = Number(process.env.WORKER_LEASE_SEC ?? 60);
@@ -123,7 +124,9 @@ export async function runTask(task: TaskRow) {
         [task.id, status, JSON.stringify(output), status === "succeeded" ? null : output.summary]);
       if (status === "blocked" || status === "failed") await propagateBlocked(c, task.id, `Bước trước (${task.title}) ${status}: ${output.summary}`);
       if (status === "needs_review" || status === "blocked") {
-        await notifyRoles(c, task.org_id, ["ceo", "marketing"], `task_${status}`, `${status === "blocked" ? "Bị chặn" : "Cần xem"}: ${task.title}`, notificationBody(output), `/tasks/${task.root_id}`, `task:${task.id}:${status}`);
+        // Not resolved by the agent (nor by A01's data-driven fill-in) → next level: an approval item the CEO decides.
+        const esc = await escalateStuckTask(c, task, status, output);
+        await notifyRoles(c, task.org_id, esc ? ["marketing"] : ["ceo", "marketing"], `task_${status}`, `${status === "blocked" ? "Bị chặn" : "Cần xem"}: ${task.title}`, notificationBody(output), esc ? `/approvals/${esc}` : `/tasks/${task.root_id}`, `task:${task.id}:${status}`);
       }
     });
     await finishRun(written ? (status === "blocked" ? "blocked" : status === "failed" ? "failed" : "succeeded") : "cancelled", written ? undefined : "LEASE_LOST");
@@ -141,7 +144,8 @@ export async function runTask(task: TaskRow) {
       await finalize(async (c) => {
         await c.query("update kmc.tasks set status = 'blocked', lease_owner = null, last_error = $2 where id = $1", [task.id, `${code}: ${msg}`]);
         await propagateBlocked(c, task.id, `Bước trước bị chặn: ${code}`);
-        await notifyRoles(c, task.org_id, ["ceo", "admin"], "task_blocked", `Bị chặn (${code}): ${task.title}`, msg, `/tasks/${task.root_id}`, `task:${task.id}:blocked`);
+        const esc = await escalateStuckTask(c, task, "blocked", { summary: `Bị chặn (${code}): ${msg}`, proposed_actions: [], missing_inputs: [] });
+        await notifyRoles(c, task.org_id, ["admin"], "task_blocked", `Bị chặn (${code}): ${task.title}`, msg, esc ? `/approvals/${esc}` : `/tasks/${task.root_id}`, `task:${task.id}:blocked`);
       });
       await finishRun("blocked", code, msg);
     } else if (task.attempts < task.max_attempts) {
@@ -154,7 +158,8 @@ export async function runTask(task: TaskRow) {
         await c.query("update kmc.tasks set status = 'failed', lease_owner = null, last_error = $2 where id = $1", [task.id, `${code}: ${msg}`]);
         await c.query("insert into kmc.dead_letters (org_id, source_type, source_id, reason, payload) values ($1,'task',$2,$3,$4)", [task.org_id, task.id, `${code}: ${msg}`.slice(0, 500), JSON.stringify({ attempts: task.attempts })]);
         await propagateBlocked(c, task.id, "Bước trước thất bại");
-        await notifyRoles(c, task.org_id, ["ceo", "admin"], "task_failed", `Thất bại sau ${task.attempts} lần: ${task.title}`, msg, `/tasks/${task.root_id}`, `task:${task.id}:failed`);
+        const esc = await escalateStuckTask(c, task, "failed", { summary: `Thất bại sau ${task.attempts} lần: ${msg}`, proposed_actions: [], missing_inputs: [] });
+        await notifyRoles(c, task.org_id, ["admin"], "task_failed", `Thất bại sau ${task.attempts} lần: ${task.title}`, msg, esc ? `/approvals/${esc}` : `/tasks/${task.root_id}`, `task:${task.id}:failed`);
       });
       await finishRun("failed", code, msg);
     }

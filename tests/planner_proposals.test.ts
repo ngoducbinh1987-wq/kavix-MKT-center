@@ -5,6 +5,7 @@ import { looksLikeApproval } from "@/core/approvals";
 import { notificationBody } from "@/core/ai/schema";
 import { bodyHtml } from "@/core/mailer";
 import { classifyIntent } from "@/agents/content";
+import { planEscalation } from "@/core/escalation";
 
 const BASE = "https://kavix-mkt-center.vercel.app";
 const sig = (p: Partial<SeoSignals & { targetProvinces: string[] }> = {}): SeoSignals & { targetProvinces: string[] } => ({
@@ -141,5 +142,29 @@ describe("A03 phân loại ý định", () => {
     expect(classifyIntent("pvc cháy sinh ra khí gì")).toBe("informational");
     expect(classifyIntent("chọn dây điện như thế nào")).toBe("informational");
     expect(classifyIntent("báo giá cáp chống cháy")).toBe("transactional");
+  });
+});
+
+describe("Chuyển cấp vướng mắc lên CEO", () => {
+  const link = `${BASE}/approvals/11111111-2222-3333-4444-555555555555`;
+  it("chỉ chờ duyệt ở mục đã có → không tạo thêm yêu cầu trùng", () => {
+    const p = planEscalation({ proposed_actions: [{ type: "request_approval", description: `Duyệt claim X: ${link}` }], missing_inputs: ["Claim"] });
+    expect(p.escalate).toBe(false);
+  });
+  it("có phương án chạy được / cần giao người → chuyển CEO, phân loại đúng", () => {
+    const p = planEscalation({ proposed_actions: [
+      { type: "create_task", description: "Viết bài A", payload: { workflow_id: "W03", params: { keyword: "a" } } },
+      { type: "create_task", description: "Sales tải CSV", owner_role: "sales" },
+      { type: "request_approval", description: `Duyệt claim: ${link}` },
+    ], missing_inputs: [] });
+    expect(p.escalate).toBe(true);
+    expect(p.runnable).toHaveLength(1);
+    expect(p.assign).toEqual([{ description: "Sales tải CSV", owner_role: "sales" }]);
+    expect(p.waiting).toHaveLength(1);
+    expect(p.retry).toBe(false);
+  });
+  it("bị chặn vì lỗi hệ thống, không có phương án → CEO quyết chạy lại hay dừng", () => {
+    const p = planEscalation({ proposed_actions: [], missing_inputs: [] });
+    expect(p).toMatchObject({ escalate: true, retry: true });
   });
 });

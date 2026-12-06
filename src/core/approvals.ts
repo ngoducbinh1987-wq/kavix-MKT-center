@@ -1,11 +1,13 @@
 import type { PoolClient } from "pg";
-import { AppError } from "@/lib/util";
+import { AppError, sha256 } from "@/lib/util";
+
+const sha = (t: string) => sha256(t).slice(0, 12);
 import { can, type Permission, type Role } from "@/lib/rbac";
 import { killSwitchActive } from "./control";
 import { latestVersion } from "./content";
 import { createWorkflowRun, requeueBlockedByClaim, WORKFLOWS } from "./workflows";
 
-export type ActionType = "publish_website" | "publish_social" | "outreach" | "claim_new" | "seo_change" | "ads_change" | "price_commit" | "send_external" | "run_plan";
+export type ActionType = "publish_website" | "publish_social" | "outreach" | "claim_new" | "seo_change" | "ads_change" | "price_commit" | "send_external" | "run_plan" | "escalation";
 
 export interface ApprovalRequest {
   orgId: string;
@@ -93,6 +95,36 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
       runKey: `approval:${approvalId}`, title: WORKFLOWS[wfId].name });
     if (ap.target_type === "task") await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [ap.target_id, run.rootId]);
     await c.query("update kmc.approvals set scope = scope || jsonb_build_object('run_root_id', $2::text) where id = $1", [approvalId, run.rootId]);
+  }
+  if (ap.action_type === "escalation" && ap.target_type === "task") {
+    const sc = (ap.scope ?? {}) as { root_id?: string; status?: string; retry?: boolean;
+      runnable?: { description: string; payload: { workflow_id: string; params: Record<string, unknown> } }[]; assign?: { description: string; owner_role: string }[] };
+    if (decision === "approved") {
+      let i = 0;
+      for (const r of sc.runnable ?? []) {
+        i++;
+        if (!WORKFLOWS[r.payload?.workflow_id]) continue;
+        const run = await createWorkflowRun(c, { orgId: who.orgId, workflowId: r.payload.workflow_id, params: { ...(r.payload.params ?? {}), priority: "ceo" },
+          createdBy: `user:${who.userId}`, ownerUserId: who.userId, runKey: `approval:${approvalId}:${i}`, title: WORKFLOWS[r.payload.workflow_id].name });
+        await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [ap.target_id, run.rootId]);
+      }
+      for (const a of sc.assign ?? []) {
+        const role = ["ceo", "admin", "marketing", "sales", "technical"].includes(a.owner_role) ? a.owner_role : "ceo";
+        await c.query(
+          `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+           select $1, u.id, 'escalation_assigned', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = $6 on conflict do nothing`,
+          [who.orgId, "CEO giao việc để gỡ vướng mắc", `${a.description}${note ? `\nCEO: ${note}` : ""}`, `/tasks/${sc.root_id ?? ap.target_id}`, `esc:${approvalId}:${sha(a.description)}`, role]);
+      }
+      if (sc.status === "needs_review") await c.query("update kmc.tasks set status = 'succeeded' where id = $1 and status = 'needs_review'", [ap.target_id]);
+      if (sc.retry) {
+        await c.query("update kmc.tasks set status = 'queued', attempts = 0, next_run_at = now(), last_error = 'CEO cho chạy lại' where id = $1 and status in ('blocked','failed')", [ap.target_id]);
+        await c.query(`with recursive down(id) as (select task_id from kmc.task_dependencies where depends_on_id = $1
+            union select x.task_id from kmc.task_dependencies x join down on x.depends_on_id = down.id)
+          update kmc.tasks set status = 'queued', last_error = null where id in (select id from down) and status = 'blocked'`, [ap.target_id]);
+      }
+    } else if (sc.root_id) {
+      await c.query("update kmc.tasks set status = 'cancelled', last_error = $2 where root_id = $1 and status in ('queued','blocked','needs_review','failed')", [sc.root_id, `CEO dừng: ${note}`.slice(0, 500)]);
+    }
   }
   if (ap.target_type === "company" && ap.action_type === "outreach" && decision === "approved") {
     await c.query("update kmc.companies set outreach_approved = true where id = $1", [ap.target_id]);
