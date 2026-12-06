@@ -27,12 +27,12 @@ Worker không chạy liên tục: mỗi "tick" làm bảo trì (thu hồi lease)
 6. Theo dõi: /analytics/cost (chi phí theo model/Agent/chiến dịch/việc, tỷ lệ dùng lại kết quả, chi phí/lead đủ điều kiện).
 Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, không gọi model.
 
-## 4. Nối form kavix.vn (sau khi anh duyệt)
-1. Sao lưu site (All-in-One WP Migration). Ưu tiên cài trên bản staging trước.
-2. Chép `integrations/wordpress/kavix-kmc-webhook.php` vào `wp-content/mu-plugins/`.
-3. Thêm vào `wp-config.php`: `KAVIX_KMC_WEBHOOK_URL` = `https://<app>/api/webhooks/website_form?org=kavix`, `KAVIX_KMC_WEBHOOK_SECRET` = giá trị `WEBHOOK_SECRET_WEBSITE_FORM`.
-4. Gửi thử form → kiểm tra lead mới ở CRM → Lead; thông báo tới Sales phụ trách.
-Gỡ: xóa file mu-plugin (form vẫn hoạt động như cũ).
+## 4. Nối form kavix.vn
+1. Sao lưu kavix.vn (All-in-One WP Migration → Xuất → Tệp) trước khi bật plugin.
+2. Plugin `kavix-kmc-webhook` 0.2.0: gói tại `https://kavix-mkt-center.vercel.app/downloads/kavix-kmc-webhook-0.2.0.zip` (sha256 `dde9bdb5…8b8097`, mã nguồn `integrations/wordpress/`). Cài: `wp plugin install <url>` hoặc Plugin → Cài mới → Tải lên.
+3. Kích hoạt → Cài đặt → KAVIX Webhook → dán `WEBHOOK_SECRET_WEBSITE_FORM` (giống trên Vercel). Chưa có khóa thì plugin không gửi gì.
+4. Thử: gửi 1 form nội bộ có ghi "TEST NỘI BỘ" → lead xuất hiện ở CRM → Lead; trang KAVIX Webhook hiện "HTTP 200".
+5. Gỡ: tắt plugin (form vẫn gửi email như cũ).
 
 ## 5. Kill switch & sự cố
 - Dừng mọi việc mới + mọi ghi ra ngoài: Cài đặt → Kill switch "all" → Bật (ghi lý do). API: `POST /api/control/kill-switch`.
