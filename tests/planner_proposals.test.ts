@@ -182,5 +182,7 @@ describe("Gọi Claude 5.5: không ép tool_choice, không tốn token thinking"
     const r = parseProviderResponse("anthropic", { id: "m1", content: [{ type: "thinking" }, { type: "text", text: 'Kết quả:\n{"a": 1}' }], usage: { input_tokens: 1, output_tokens: 2 } }, null);
     expect(r.json).toEqual({ a: 1 });
     expect(() => parseProviderResponse("anthropic", { id: "m2", content: [{ type: "text", text: "không có" }], usage: { input_tokens: 1, output_tokens: 1 } }, null)).toThrow();
+    // bị cắt vì hết trần token → báo đúng nguyên nhân, không báo "sai schema"
+    expect(() => parseProviderResponse("anthropic", { id: "m3", stop_reason: "max_tokens", content: [{ type: "tool_use", input: {} }], usage: { input_tokens: 1, output_tokens: 2500 } }, null)).toThrow(/trần 2500 token/);
   });
 });

@@ -20,7 +20,7 @@ const TASK_TIMEOUT_MS = Number(process.env.TASK_TIMEOUT_MS ?? 5 * 60_000);
 class CancelledError extends Error {}
 
 /** Errors that must not be retried: they need a human (budget, price, config, permissions). */
-const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE)/;
+const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|OUTPUT_TRUNCATED|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE)/;
 const BATCH_POLL_SEC = Number(process.env.BATCH_POLL_SEC ?? 600);
 
 function errCode(e: unknown): string {

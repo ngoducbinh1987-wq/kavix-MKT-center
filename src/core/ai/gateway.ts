@@ -262,6 +262,9 @@ export interface ParsedResponse {
 export function parseProviderResponse(provider: string, j: unknown, requestId: string | null): ParsedResponse {
   if (provider === "anthropic") {
     const r = j as { id: string; content: { type: string; input?: unknown }[]; usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } };
+    if ((r as { stop_reason?: string }).stop_reason === "max_tokens") {
+      throw new AppError("OUTPUT_TRUNCATED", `Kết quả bị cắt vì chạm trần ${r.usage?.output_tokens ?? "?"} token đầu ra — cần tăng max_tokens của Agent`);
+    }
     const block = r.content?.find((b) => b.type === "tool_use");
     let json: unknown = block?.input;
     if (!block) {

@@ -85,9 +85,11 @@ export const AGENT_SEEDS: AgentSeed[] = [
 /** Cost limits per agent (mirrors migration 0005). Everyone starts on the cheap tier; only A04 (writing) and A10 (QA)
  *  may escalate once to the strong tier when a hard quality rule fails. */
 export function limitsFor(agentId: string) {
-  const outTok: Record<string, number> = { A04: 2500, A01: 1200, A10: 800, A02: 1500 };
+  // Vietnamese text is token-heavy: an 800–1200-word draft inside a JSON tool call needs ~4–5k output tokens.
+  // Too-low caps truncate the JSON mid-way (seen 06/12/2026: SCHEMA_INVALID with output_tokens = cap).
+  const outTok: Record<string, number> = { A04: 6000, A01: 2000, A03: 2000, A10: 2000, A02: 3000 };
   return {
-    max_tokens: outTok[agentId] ?? 1200,
+    max_tokens: outTok[agentId] ?? 1500,
     start_tier: "cheap" as const,
     max_tier: (["A04", "A10"].includes(agentId) ? "strong" : "cheap") as "cheap" | "strong",
     max_input_tokens: agentId === "A02" ? 8000 : agentId === "A04" ? 6000 : 4000,
