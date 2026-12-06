@@ -35,7 +35,8 @@ export function mesFacts(p: MesProduct): string[] {
   const src = `MES spec v${p.spec_version ?? "?"} (${p.spec_status ?? "?"}, ${day(p.released_at)})`;
   f.push(`${p.code} — ${p.sales_name ?? p.description ?? ""} [${src}]`);
   if (s.cores) f.push(`Số lõi: ${s.cores}${Number(s.pairs) ? ` (${s.pairs} cặp)` : ""}`);
-  if (s.wire_count && s.wire_dia_mm) f.push(`Ruột dẫn: ${mat(s.conductor_mat) ?? s.conductor_mat}, ${s.wire_count} sợi × Ø${vn(s.wire_dia_mm)} mm (đường kính sợi)`);
+  if (conductorOnHold(p)) f.push(`Ruột dẫn: ${mat(s.conductor_mat) ?? s.conductor_mat} (kết cấu sợi đang chờ chốt lại — xem LƯU Ý)`);
+  else if (s.wire_count && s.wire_dia_mm) f.push(`Ruột dẫn: ${mat(s.conductor_mat) ?? s.conductor_mat}, ${s.wire_count} sợi × Ø${vn(s.wire_dia_mm)} mm (đường kính sợi)`);
   if (r.a_total_mm2) f.push(`Tiết diện tính theo số sợi: ${vn(r.a_total_mm2, 3)} mm² (giá trị tính toán)`);
   if (s.insulation) f.push(`Cách điện: ${mat(s.insulation)}, dày danh định ${vn(s.ins_thickness_mm)} mm`);
   if (s.shield) f.push(`Chống nhiễu: băng AL/PET${s.alpet_width_mm ? ` rộng ${vn(s.alpet_width_mm)} mm` : ""}${Number(s.drain_wires) ? ` + dây thoát nhiễu ${mat(s.drain_mat) ?? s.drain_mat} ${s.drain_wires} sợi × Ø${vn(s.drain_dia_mm)} mm` : ""}`);
@@ -48,16 +49,27 @@ export function mesFacts(p: MesProduct): string[] {
   if (r.total_kgkm) f.push(`Khối lượng tính toán: ${vn(r.total_kgkm, 1)} kg/km`);
   if (s.m_per_pack) f.push(`Đóng gói: ${vn(s.m_per_pack, 0)} m/${s.pack_type ?? "cuộn"}`);
   if (r.tech_check) f.push(`Ghi chú kỹ thuật MES: ${r.tech_check}`);
+  const hold = conductorOnHold(p);
+  if (hold) f.push(`LƯU Ý: ${hold}`);
   if (s.source_basis) f.push(`Cơ sở spec: ${s.source_basis}`);
   return f;
 }
+
+/** Cỡ ruột có kết cấu sợi đang chờ Kỹ thuật BMT chốt lại (CEO duyệt 07/12/2026): sợi 0,24/0,236 mm lớn hơn Ø tối đa 0,21 mm
+ *  của ruột mềm cấp 5 IEC 60228 → A11 không tự lập claim về số sợi/Ø sợi và nêu rõ khi trả lời. */
+export const CONDUCTOR_ON_HOLD: Record<string, string> = {
+  "M0.75": "Kết cấu ruột cỡ 0,75 mm² đang chờ Kỹ thuật BMT chốt lại (sợi 0,24 mm lớn hơn Ø tối đa 0,21 mm của ruột mềm cấp 5 IEC 60228) — không công bố số sợi, Ø sợi.",
+  M1: "Kết cấu ruột cỡ 1 mm² đang chờ Kỹ thuật BMT chốt lại (sợi 0,236 mm lớn hơn Ø tối đa 0,21 mm của ruột mềm cấp 5 IEC 60228) — không công bố số sợi, Ø sợi.",
+};
+export const conductorOnHold = (p: MesProduct) => CONDUCTOR_ON_HOLD[String(p.spec.core_code ?? "")] ?? null;
 
 /** Construction claim A11 may approve itself: materials, cores, nominal thicknesses, conductor make-up — nothing measured or tested. */
 export function constructionClaim(p: MesProduct): string | null {
   const s = p.spec;
   if (p.spec_status !== "RELEASED" || !s.cores || !s.insulation || !s.sheath) return null;
+  const hold = conductorOnHold(p);
   const parts = [
-    `${s.cores} lõi, ruột ${mat(s.conductor_mat) ?? s.conductor_mat}${s.wire_count && s.wire_dia_mm ? ` ${s.wire_count} sợi × Ø${vn(s.wire_dia_mm)} mm` : ""}`,
+    `${s.cores} lõi, ruột ${mat(s.conductor_mat) ?? s.conductor_mat}${!hold && s.wire_count && s.wire_dia_mm ? ` ${s.wire_count} sợi × Ø${vn(s.wire_dia_mm)} mm` : ""}`,
     `cách điện ${mat(s.insulation)} dày danh định ${vn(s.ins_thickness_mm)} mm`,
     s.shield ? `chống nhiễu băng AL/PET${Number(s.drain_wires) ? " + dây thoát nhiễu" : ""}` : null,
     `vỏ ${mat(s.sheath)} dày danh định ${vn(s.sheath_thickness_mm)} mm`,

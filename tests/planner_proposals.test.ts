@@ -7,6 +7,7 @@ import { bodyHtml } from "@/core/mailer";
 import { classifyIntent } from "@/agents/content";
 import { planEscalation } from "@/core/escalation";
 import { buildRequestBody, parseProviderResponse, thinkingFor, usageOf } from "@/core/ai/gateway";
+import { constructionClaim, mesFacts, type MesProduct } from "@/agents/technical";
 
 const BASE = "https://kavix-mkt-center.vercel.app";
 const sig = (p: Partial<SeoSignals & { targetProvinces: string[] }> = {}): SeoSignals & { targetProvinces: string[] } => ({
@@ -190,5 +191,27 @@ describe("Gọi Claude 5.5: không ép tool_choice, không tốn token thinking"
     expect(usageOf("anthropic", truncated)).toEqual({ input: 1200, output: 2000, cacheRead: 300, cacheWrite: 0 });
     expect(usageOf("openai", { usage: { prompt_tokens: 100, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 40 } } })).toEqual({ input: 60, output: 50, cacheRead: 40, cacheWrite: 0 });
     expect(usageOf("anthropic", { error: "x" })).toBeNull();
+  });
+});
+
+describe("A11 — cỡ ruột chờ chốt kết cấu (CEO duyệt 07/12/2026)", () => {
+  const base: MesProduct = {
+    code: "HOME-KV10X2LZ", group_code: "CFR", group_name: "Dây dân dụng HOMESAFE", sales_name: "Dây điện dân dụng KAVIX HOMESAFE 2 lõi x 1mm, LSZH", description: null, brand: "KAVIX",
+    spec_version: 1, spec_status: "RELEASED", released_at: "2026-10-25", synced_at: "2026-12-07",
+    spec: { cores: 2, insulation: "SIL", sheath: "LSZH", ins_thickness_mm: 0.55, sheath_thickness_mm: 0.75, conductor_mat: "BC", wire_count: 21, wire_dia_mm: 0.2365, core_code: "M1" },
+    results: { rdc_calc: 19.143, rdc_limit: 19.5 },
+  };
+  it("0,75 và 1 mm²: claim cấu tạo không nêu số sợi/Ø sợi; dữ kiện trả lời có lưu ý", () => {
+    const cl = constructionClaim(base)!;
+    expect(cl).toContain("2 lõi, ruột đồng trần (BC);");
+    expect(cl).not.toMatch(/21 sợi|0,236/);
+    const f = mesFacts(base).join("\n");
+    expect(f).toContain("LƯU Ý: Kết cấu ruột cỡ 1 mm² đang chờ Kỹ thuật BMT chốt lại");
+    expect(f).not.toContain("21 sợi");
+  });
+  it("cỡ khác (1,5 mm²) vẫn nêu kết cấu sợi như cũ", () => {
+    const p = { ...base, code: "HOME-KV15X2LZ", spec: { ...base.spec, core_code: "M1.5", wire_count: 30, wire_dia_mm: 0.24 } };
+    expect(constructionClaim(p)).toContain("30 sợi × Ø0,24 mm");
+    expect(mesFacts(p).join("\n")).not.toContain("LƯU Ý");
   });
 });
