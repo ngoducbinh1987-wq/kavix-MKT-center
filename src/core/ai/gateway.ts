@@ -215,6 +215,16 @@ export function requestHash(provider: string, model: string, maxTokens: number, 
   return sha256(JSON.stringify([provider, model, maxTokens, promptVersion, system, staticContext, prompt, schema]));
 }
 
+/** Claude 5.5 models think by default and thinking tokens count against max_tokens (platform.claude.com docs, 12/2026).
+ *  Structured extraction/drafting does not need up-front thinking: turn it off where the model allows it.
+ *  Haiku 5.5: thinking "disabled" (valid at effort ≤ high). Sonnet 5.5: "between_tools" (valid at low/medium/high).
+ *  Opus 5.5 cannot disable thinking → left as is. Older models: no field. */
+export function thinkingFor(model: string): Record<string, unknown> {
+  if (/haiku-5-5/.test(model)) return { thinking: { type: "disabled" } };
+  if (/sonnet-5-5/.test(model)) return { thinking: { type: "between_tools" }, output_config: { effort: "medium" } };
+  return {};
+}
+
 /** Provider request body (also what goes into a Batch API line). Prompt caching markers only when cache prices are known. */
 export function buildRequestBody(provider: string, model: string, system: string, staticContext: string, prompt: string, maxTokens: number, toolName: string, schema: object, useCache: boolean) {
   if (provider === "anthropic") {
@@ -222,12 +232,14 @@ export function buildRequestBody(provider: string, model: string, system: string
     const content = staticContext
       ? [{ type: "text", text: staticContext, ...cc }, { type: "text", text: prompt }]
       : prompt;
+    // Newer Claude models (e.g. Sonnet/Opus 5.5) reject forced tool use (tool_choice "tool"/"any" → HTTP 400).
+    // Use "auto" + an explicit instruction; parseProviderResponse also accepts JSON returned as text.
     return {
-      model, max_tokens: maxTokens,
-      system: [{ type: "text", text: system, ...cc }],
+      model, max_tokens: maxTokens, ...thinkingFor(model),
+      system: [{ type: "text", text: `${system}\n\nBẮT BUỘC: trả kết quả bằng đúng một lần gọi công cụ "${toolName}" theo schema; không trả lời bằng văn bản thường.`, ...cc }],
       messages: [{ role: "user", content }],
-      tools: [{ name: toolName, description: "Trả kết quả có cấu trúc", input_schema: schema }],
-      tool_choice: { type: "tool", name: toolName },
+      tools: [{ name: toolName, description: "Trả kết quả có cấu trúc (bắt buộc dùng)", input_schema: schema }],
+      tool_choice: { type: "auto" },
     };
   }
   return {
@@ -251,8 +263,15 @@ export function parseProviderResponse(provider: string, j: unknown, requestId: s
   if (provider === "anthropic") {
     const r = j as { id: string; content: { type: string; input?: unknown }[]; usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } };
     const block = r.content?.find((b) => b.type === "tool_use");
-    if (!block) throw new AppError("NO_TOOL_OUTPUT", "Model không trả kết quả có cấu trúc");
-    return { json: block.input, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens, cacheReadTokens: r.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: r.usage.cache_creation_input_tokens ?? 0, requestId: requestId ?? r.id };
+    let json: unknown = block?.input;
+    if (!block) {
+      // tool_choice "auto": the model may answer with the JSON as text instead of a tool call
+      const text = (r.content ?? []).filter((b) => b.type === "text").map((b) => (b as { text?: string }).text ?? "").join("\n");
+      const m = text.match(/\{[\s\S]*\}/);
+      try { json = m ? JSON.parse(m[0]) : undefined; } catch { json = undefined; }
+      if (json === undefined) throw new AppError("NO_TOOL_OUTPUT", "Model không trả kết quả có cấu trúc");
+    }
+    return { json, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens, cacheReadTokens: r.usage.cache_read_input_tokens ?? 0, cacheWriteTokens: r.usage.cache_creation_input_tokens ?? 0, requestId: requestId ?? r.id };
   }
   const r = j as { id: string; choices: { message: { content: string } }[]; usage: { prompt_tokens: number; completion_tokens: number; prompt_tokens_details?: { cached_tokens?: number } } };
   const cached = r.usage.prompt_tokens_details?.cached_tokens ?? 0;

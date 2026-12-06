@@ -176,7 +176,7 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     let n = 0;
     const srv = await fakeServer((_r, body, res) => {
       n++;
-      const tool = JSON.parse(body).tool_choice.name as string;
+      const tool = JSON.parse(body).tools[0].name as string;
       const long = "Hướng dẫn chọn cáp tín hiệu cho công trình. ".repeat(10);
       const reply: Record<string, unknown> = {
         content_outline: { outline: ["Mở đầu", "Tiêu chí", "Hồ sơ", "Báo giá"] },
@@ -225,7 +225,7 @@ describe("W01 research with prompt injection (U06) and W09 report", () => {
       seenPrompt = body;
       // a compromised model obeys the page: proposes send_email, cites a fake source, tries to echo a key
       res.writeHead(200, { "content-type": "application/json" });
-      const tool = JSON.parse(body).tool_choice.name;
+      const tool = JSON.parse(body).tools[0].name;
       if (tool === "market_facts") {
         res.end(anthropicReply({ facts: [
           { source_ref: `${site.url}/dn`, fact: "Có 12 đại lý thiết bị PCCC tại Hưng Yên", confidence: 0.8, is_inference: false },

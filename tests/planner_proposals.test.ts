@@ -6,6 +6,7 @@ import { notificationBody } from "@/core/ai/schema";
 import { bodyHtml } from "@/core/mailer";
 import { classifyIntent } from "@/agents/content";
 import { planEscalation } from "@/core/escalation";
+import { buildRequestBody, parseProviderResponse, thinkingFor } from "@/core/ai/gateway";
 
 const BASE = "https://kavix-mkt-center.vercel.app";
 const sig = (p: Partial<SeoSignals & { targetProvinces: string[] }> = {}): SeoSignals & { targetProvinces: string[] } => ({
@@ -166,5 +167,20 @@ describe("Chuyển cấp vướng mắc lên CEO", () => {
   it("bị chặn vì lỗi hệ thống, không có phương án → CEO quyết chạy lại hay dừng", () => {
     const p = planEscalation({ proposed_actions: [], missing_inputs: [] });
     expect(p).toMatchObject({ escalate: true, retry: true });
+  });
+});
+
+describe("Gọi Claude 5.5: không ép tool_choice, không tốn token thinking", () => {
+  it("request dùng tool_choice auto và cấu hình thinking theo model", () => {
+    const b = buildRequestBody("anthropic", "claude-sonnet-5-5", "sys", "", "p", 2000, "content_draft", { type: "object" }, false) as Record<string, unknown>;
+    expect(b.tool_choice).toEqual({ type: "auto" });
+    expect(b.thinking).toEqual({ type: "between_tools" });
+    expect(thinkingFor("claude-haiku-5-5")).toEqual({ thinking: { type: "disabled" } });
+    expect(thinkingFor("claude-opus-5-5")).toEqual({});
+  });
+  it("đọc được kết quả khi model trả JSON dạng văn bản thay vì gọi công cụ", () => {
+    const r = parseProviderResponse("anthropic", { id: "m1", content: [{ type: "thinking" }, { type: "text", text: 'Kết quả:\n{"a": 1}' }], usage: { input_tokens: 1, output_tokens: 2 } }, null);
+    expect(r.json).toEqual({ a: 1 });
+    expect(() => parseProviderResponse("anthropic", { id: "m2", content: [{ type: "text", text: "không có" }], usage: { input_tokens: 1, output_tokens: 1 } }, null)).toThrow();
   });
 });
