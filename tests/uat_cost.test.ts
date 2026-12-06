@@ -110,7 +110,7 @@ describe("Caching", () => {
 
 describe("Token Budget Manager", () => {
   it("80% alert once, block at 100%, campaign cap enforced, caps carry over to a new period", async () => {
-    await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set limit_amount = 1000, spent = 800, reserved = 0 where scope = 'ai:month'"));
+    await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set limit_amount = 10000, spent = 8000, reserved = 0 where scope = 'ai:month'"));
     replies = [reply({ answer: "d" }, { input_tokens: 100, output_tokens: 10 })];
     await generateStructured({ orgId: org, taskId: null, maxCostVnd: 50000, config: await cfg("A10"), instructions: "bud-1", schema: S, toolName: "bud" });
     const n1 = await q(org, "select * from kmc.notifications where kind = 'budget_alert' and user_id = $1", [ceo]);
@@ -118,7 +118,7 @@ describe("Token Budget Manager", () => {
     replies = [reply({ answer: "e" }, { input_tokens: 100, output_tokens: 10 })];
     await generateStructured({ orgId: org, taskId: null, maxCostVnd: 50000, config: await cfg("A10"), instructions: "bud-2", schema: S, toolName: "bud" });
     expect((await q(org, "select * from kmc.notifications where kind = 'budget_alert' and user_id = $1", [ceo])).length).toBe(1); // no duplicate
-    await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set spent = 999 where scope = 'ai:month'"));
+    await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set spent = 9999 where scope = 'ai:month'"));
     await expect(generateStructured({ orgId: org, taskId: null, maxCostVnd: 50000, config: await cfg("A10"), instructions: "bud-3", schema: S, toolName: "bud" })).rejects.toThrow(/BUDGET_EXCEEDED:ai:month/);
     expect((await q(org, "select * from kmc.llm_calls where mode = 'blocked'")).length).toBeGreaterThan(0);
     await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set limit_amount = 100000, spent = 0 where scope = 'ai:month'"));

@@ -1,4 +1,4 @@
--- 0013: A01 tự quyết vướng mắc vận hành (CEO 06/12/2026: "CEO chỉ giao mục tiêu").
+-- 0014: A01 tự quyết vướng mắc vận hành (CEO 06/12/2026: "CEO chỉ giao mục tiêu").
 -- Mỗi quyết định của A01 được ghi lại để CEO xem trong báo cáo, không phải duyệt.
 create table kmc.a01_decisions (
   id uuid primary key default gen_random_uuid(),
