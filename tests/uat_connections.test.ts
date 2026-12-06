@@ -8,6 +8,7 @@ import { syncGoogle } from "@/core/sync";
 import { emailNotifications, renderEmail } from "@/core/mailer";
 import { smtpConfigFromEnv } from "@/core/adapters/email";
 import { upsertPost, wpDraftConfig } from "@/core/adapters/wordpress";
+import { InboundLeadSchema } from "@/core/leads";
 
 /** Data sources added 06/12/2026: GA4 + Search Console sync (service account), Zoho SMTP email, WordPress drafts on kavix.vn. */
 
@@ -192,5 +193,14 @@ describe("WordPress drafts on kavix.vn (draft-only mode)", () => {
     } finally {
       await srv.close();
     }
+  });
+});
+
+describe("Website form payload from WordPress", () => {
+  it("accepts utm as [] (PHP json_encode of an empty array) and as an object", () => {
+    const base = { event_id: "cf7-483-abcdef", form: "rfq", contact_name: "A", phone: "0900000000", email: null, consent: false };
+    expect(InboundLeadSchema.parse({ ...base, utm: [] }).utm).toEqual({});
+    expect(InboundLeadSchema.parse({ ...base, utm: { utm_source: "google" } }).utm).toEqual({ utm_source: "google" });
+    expect(() => InboundLeadSchema.parse({ ...base, utm: ["x"] })).toThrow();
   });
 });

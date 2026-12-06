@@ -29,7 +29,8 @@ export const InboundLeadSchema = z.object({
   need: z.string().max(2000).optional().nullable(),
   product_interest: z.string().max(300).optional().nullable(),
   consent: z.boolean(),
-  utm: z.record(z.string(), z.string().max(200)).optional(),
+  // PHP's json_encode turns an empty array into [] (not {}): accept it as "no UTM".
+  utm: z.preprocess((v) => (Array.isArray(v) && v.length === 0 ? {} : v), z.record(z.string(), z.string().max(200)).optional()),
   page_url: z.string().max(500).optional().nullable(),
   submitted_at: z.string().optional(),
 });
