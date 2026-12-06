@@ -25,5 +25,5 @@ Còn mở: benchmark THẬT (cần API key + giá model đã xác minh) → ch�
 - [x] 3.1 /api/cron/tick (CRON_SECRET) chạy bảo trì + lịch + outbox + batch + xử lý việc trong ~45 giây
 - [x] 3.2 Xử lý ngay sau sự kiện (after()) khi tạo việc / nhận webhook
 - [x] 3.3 Role đăng nhập riêng `kmc_app` qua Supabase pooler
-- [ ] 3.4 Deploy bằng Chrome, đặt biến môi trường, tạo tài khoản CEO
-- [ ] 3.5 kavix.vn: sao lưu → tắt Yoast (giữ Rank Math) → cài plugin nối form → thử đầu-cuối
+- [~] 3.4 Đã deploy (kavix-mkt-center.vercel.app), biến không bí mật đã đặt, pg_cron mỗi phút, tài khoản CEO đã tạo. CHỜ CEO dán DATABASE_URL + WEBHOOK_SECRET (Chrome không được gõ bí mật) rồi Redeploy
+- [~] 3.5 kavix.vn: Yoast đã tắt sẵn (Rank Math bật). Plugin 0.2.0 đóng gói tại /downloads. CHỜ CEO đăng nhập wp-admin → sao lưu → cài/bật plugin → dán khóa → thử 1 form
