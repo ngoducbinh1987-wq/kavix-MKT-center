@@ -29,7 +29,8 @@ Dung lượng sau đợt nhập: kho file **11,96 MB** (gói Free cho 1 GB), CSD
 
 ## Cần làm tiếp
 - CEO/Kỹ thuật duyệt 9 tài liệu chữ ở màn Kho kiến thức.
-- Kỹ thuật đề xuất claim "Đạt IEC 60331-21:1999, 750°C, 120 phút – Quatest 1 phiếu 26/TN2/3390-01/-02" cho đúng 2 mã KV15S2LZ, KV15U2LZ.
+- ĐÃ TẠO (06/12, chờ CEO/Kỹ thuật duyệt ở màn Duyệt): SKU `F120-KV15S2LZ`, `F120-KV15U2LZ` (nháp) và 2 claim kết quả thử nghiệm `CLM-F120-KV15S2LZ-IEC60331-21` (phiếu 26/TN2/3390-01), `CLM-F120-KV15U2LZ-IEC60331-21` (phiếu 26/TN2/3390-02). Claim gắn đúng SKU: bài viết cho dòng F120 chung hoặc cỡ khác vẫn bị QA chặn cho tới khi có phiếu riêng.
+- Rủi ro cần xử lý: (1) nội dung in trên vỏ (file mã SP 27/11) ghi IEC 60331-21 750°C 120 MIN cho mọi mã F120 và HOMESAFE, mới có phiếu cho 2 mã 2×1,5 mm²; (2) ảnh quảng cáo ghi "Chứng nhận quốc tế IEC 60331-21" – thực tế là phiếu kết quả thử nghiệm của Quatest 1; (3) catalog ghi "thử nghiệm tại QUATEST 1 và các tổ chức kiểm định độc lập" – hiện chỉ có phiếu Quatest 1; (4) luật QA so khớp kiểu chuỗi con: "IEC 60331-2" (không kèm năm) sẽ lọt qua nhờ claim IEC 60331-21.
 - Các câu trên tờ gấp chưa có chứng cứ (vận hành 25 năm; >75%/70% vụ cháy do điện; >3000 vụ cháy/năm; "đáp ứng quy chuẩn Việt Nam") – cần nguồn trước khi dùng lại.
 
 ## Danh mục 67 file trong kho `kavix-tai-lieu`
