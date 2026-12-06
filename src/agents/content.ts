@@ -428,6 +428,15 @@ export const a01RequestApproval: Handler = async (h) =>
       summary: `A01 duyệt bài "${v.title}" v${v.version} → ${live ? "đăng lên kavix.vn" : "bản nháp trên kavix.vn"} (${urls.length} link)`,
       requestedByAgent: "A01",
     });
+    // A person rejected an earlier version of this article → the rewrite goes back to that person, A01 does not overrule.
+    const rejectedBy = (await c.query(
+      "select a.approver_id, u.role from kmc.approvals a join kmc.users u on u.id = a.approver_id where a.target_id = $1 and a.action_type = 'publish_website' and a.status = 'rejected' order by a.decided_at desc limit 1",
+      [item.id])).rows[0] as { approver_id: string; role: string } | undefined;
+    if (rejectedBy) {
+      await c.query(`insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key) values ($1,$2,'ceo_decision',$3,$4,$5,$6) on conflict do nothing`,
+        [h.orgId, rejectedBy.approver_id, `Bài đã sửa theo ý anh/chị, chờ duyệt lại: ${v.title}`.slice(0, 200), v.title, `/approvals/${ap.id}`, `approval:${ap.id}:${rejectedBy.approver_id}`]);
+      return out({ status: "succeeded", summary: `"${v.title}" v${v.version} đã sửa theo ý kiến từ chối trước đó — chờ người đã từ chối duyệt lại.` });
+    }
     // A01 self-approval: QA pass on this exact hash is already enforced by requestApproval; claims were checked by QA rules.
     await c.query("update kmc.approvals set status = 'approved', decided_at = now(), decision_note = $2 where id = $1 and status = 'pending'",
       [ap.id, `A01 tự duyệt (CEO ủy quyền 06/12/2026): QA pass đúng phiên bản ${v.hash.slice(0, 12)}`]);
