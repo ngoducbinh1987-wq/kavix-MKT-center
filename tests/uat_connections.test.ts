@@ -63,6 +63,7 @@ describe("Google service account", () => {
         return json({ rows: [{ keys: ["2026-12-01"], clicks: 3, impressions: 120 }, { keys: ["2026-12-02"], clicks: 5, impressions: 140 }] });
       }
       const body = JSON.parse(String(init.body));
+      if (body.metrics[0].name === "advertiserAdCost") return json({ rows: [{ dimensionValues: [{ value: "20261202" }], metricValues: ["150000", "12", "300"].map((value) => ({ value })) }, { dimensionValues: [{ value: "20261203" }], metricValues: ["0", "0", "0"].map((value) => ({ value })) }] });
       if (body.dimensions.length === 2) return json({ rows: [{ dimensionValues: [{ value: "20261201" }, { value: "Organic Search" }], metricValues: [{ value: "7" }] }] });
       return json({ rows: [{ dimensionValues: [{ value: "20261201" }], metricValues: ["10", "4", "25", "6", "1"].map((value) => ({ value })) }] });
     });
@@ -74,6 +75,9 @@ describe("Google service account", () => {
     expect(rows).toContainEqual({ channel: "gsc", metric_name: "clicks", dimension: "", v: 8, n: 2 });
     expect(rows).toContainEqual({ channel: "ga4", metric_name: "sessions", dimension: "", v: 10, n: 1 });
     expect(rows).toContainEqual({ channel: "ga4", metric_name: "sessions_by_channel", dimension: "Organic Search", v: 7, n: 1 });
+    expect(rows).toContainEqual({ channel: "google_ads", metric_name: "ad_spend_vnd", dimension: "", v: 150000, n: 1 });
+    expect(rows).toContainEqual({ channel: "google_ads", metric_name: "clicks", dimension: "", v: 12, n: 1 });
+    expect(await q(org, "select health from kmc.integrations where provider = 'google_ads'")).toEqual([{ health: "ok" }]);
     const integ = await q(org, "select provider, health, last_sync_at is not null synced from kmc.integrations where provider in ('gsc','ga4') order by 1");
     expect(integ).toEqual([{ provider: "ga4", health: "ok", synced: true }, { provider: "gsc", health: "ok", synced: true }]);
     // not due again within 20 h

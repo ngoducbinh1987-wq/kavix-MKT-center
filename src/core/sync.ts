@@ -34,7 +34,7 @@ export async function saveRows(c: PoolClient, orgId: string, provider: GooglePro
       `insert into kmc.metrics_daily (org_id, date, channel, metric_name, dimension, value, source_ref, synced_at, coverage) values ($1,$2,$3,$4,$5,$6,$7, now(), 'full')
        on conflict (org_id, date, channel, coalesce(campaign_id, '00000000-0000-0000-0000-000000000000'::uuid), metric_name, dimension)
        do update set value = excluded.value, source_ref = excluded.source_ref, synced_at = now(), coverage = 'full'`,
-      [orgId, r.date, provider, r.metric, r.dimension, r.value, source],
+      [orgId, r.date, r.channel ?? provider, r.metric, r.dimension, r.value, source],
     );
   }
 }
@@ -63,6 +63,11 @@ export async function syncGoogle(orgId: string, opts: { force?: boolean; now?: D
       const { rows, source } = await fetchProvider(sa, d.provider, d.config ?? {}, from, to);
       await withOrg(ctx, async (c) => {
         await saveRows(c, orgId, d.provider, rows, source);
+        const adRows = rows.filter((r) => r.channel === "google_ads" && r.metric === "ad_spend_vnd");
+        if (adRows.length) {
+          await c.query("update kmc.integrations set mode = 'read', health = 'ok', last_sync_at = now(), last_error = $1, updated_at = now() where provider = 'google_ads'",
+            [`Qua liên kết GA4: ${adRows.length} ngày có chi phí, tổng ${Math.round(adRows.reduce((a, r) => a + r.value, 0)).toLocaleString("vi-VN")} đ (${from}→${to})`]);
+        }
         await c.query("update kmc.integrations set health = 'ok', last_sync_at = now(), last_error = $2, config = config || jsonb_build_object('last_attempt_at', now()), updated_at = now() where provider = $1",
           [d.provider, `${from}→${to}: ${rows.length} giá trị`]);
         await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:sync','metrics.sync','integration',$2,$3)",

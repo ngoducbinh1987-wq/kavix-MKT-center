@@ -62,7 +62,7 @@ async function gpost<T>(sa: ServiceAccount, url: string, body: unknown): Promise
   return j;
 }
 
-export interface MetricRow { date: string; metric: string; dimension: string; value: number }
+export interface MetricRow { date: string; metric: string; dimension: string; value: number; channel?: string }
 
 /** Search Console: clicks and impressions per day (summable). siteUrl = "sc-domain:kavix.vn" or "https://kavix.vn/". */
 export async function gscDaily(sa: ServiceAccount, siteUrl: string, from: string, to: string): Promise<MetricRow[]> {
@@ -93,6 +93,20 @@ export async function ga4Daily(sa: ServiceAccount, propertyId: string, from: str
   }
   for (const r of byChannel.rows ?? []) {
     out.push({ date: gaDate(r.dimensionValues[0].value), metric: "sessions_by_channel", dimension: r.dimensionValues[1].value || "(not set)", value: Number(r.metricValues[0].value) });
+  }
+  // Google Ads cost/clicks/impressions arrive through the Google Ads ↔ GA4 link (no Ads API developer token needed).
+  // Cost is in the property currency (VND). An unlinked property returns no rows; any error here must not break the GA4 sync.
+  const ads = await gpost<Ga4Report>(sa, url, {
+    dateRanges: [{ startDate: from, endDate: to }], dimensions: [{ name: "date" }],
+    metrics: [{ name: "advertiserAdCost" }, { name: "advertiserAdClicks" }, { name: "advertiserAdImpressions" }], limit: 1000,
+  }).catch(() => ({ rows: [] }) as Ga4Report);
+  for (const r of ads.rows ?? []) {
+    const d = gaDate(r.dimensionValues[0].value);
+    const [cost, clicks, impr] = r.metricValues.map((m) => Number(m.value));
+    if (!cost && !clicks && !impr) continue;
+    out.push({ channel: "google_ads", date: d, metric: "ad_spend_vnd", dimension: "", value: cost });
+    out.push({ channel: "google_ads", date: d, metric: "clicks", dimension: "", value: clicks });
+    out.push({ channel: "google_ads", date: d, metric: "impressions", dimension: "", value: impr });
   }
   return out;
 }
