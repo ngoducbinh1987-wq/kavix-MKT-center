@@ -58,6 +58,7 @@ describe("Google service account", () => {
       calls.push(String(url));
       const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
       if (String(url).includes("oauth2")) return json({ access_token: "t", expires_in: 3600 });
+      if (String(url).includes("googleAdsLinks")) return json({ googleAdsLinks: [{ customerId: "7874830498" }] });
       if (String(url).includes("searchAnalytics")) {
         expect(String(url)).toContain(encodeURIComponent("https://kavix.vn/"));
         return json({ rows: [{ keys: ["2026-12-01"], clicks: 3, impressions: 120 }, { keys: ["2026-12-02"], clicks: 5, impressions: 140 }] });
@@ -77,7 +78,10 @@ describe("Google service account", () => {
     expect(rows).toContainEqual({ channel: "ga4", metric_name: "sessions_by_channel", dimension: "Organic Search", v: 7, n: 1 });
     expect(rows).toContainEqual({ channel: "google_ads", metric_name: "ad_spend_vnd", dimension: "", v: 150000, n: 1 });
     expect(rows).toContainEqual({ channel: "google_ads", metric_name: "clicks", dimension: "", v: 12, n: 1 });
-    expect(await q(org, "select health from kmc.integrations where provider = 'google_ads'")).toEqual([{ health: "ok" }]);
+    const gads = await q(org, "select health, last_error from kmc.integrations where provider = 'google_ads'");
+    expect(gads[0].health).toBe("ok");
+    expect(gads[0].last_error).toContain("787-483-0498");
+    expect(gads[0].last_error).toContain("150.000 đ");
     const integ = await q(org, "select provider, health, last_sync_at is not null synced from kmc.integrations where provider in ('gsc','ga4') order by 1");
     expect(integ).toEqual([{ provider: "ga4", health: "ok", synced: true }, { provider: "gsc", health: "ok", synced: true }]);
     // not due again within 20 h

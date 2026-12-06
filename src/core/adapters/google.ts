@@ -110,3 +110,16 @@ export async function ga4Daily(sa: ServiceAccount, propertyId: string, from: str
   }
   return out;
 }
+
+async function gget<T>(sa: ServiceAccount, url: string): Promise<T> {
+  const res = await fetch(url, { headers: { authorization: `Bearer ${await accessToken(sa)}` }, signal: AbortSignal.timeout(20_000) });
+  const j = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; status?: string } };
+  if (!res.ok) throw new Error(`Google API HTTP ${res.status}: ${j.error?.status ?? ""} ${j.error?.message ?? ""}`.trim().slice(0, 300));
+  return j;
+}
+
+/** Google Ads accounts linked to the GA4 property (Analytics Admin API, read-only). Customer ids as "123-456-7890". */
+export async function ga4AdsLinks(sa: ServiceAccount, propertyId: string): Promise<string[]> {
+  const j = await gget<{ googleAdsLinks?: { customerId?: string }[] }>(sa, `https://analyticsadmin.googleapis.com/v1beta/properties/${propertyId}/googleAdsLinks`);
+  return (j.googleAdsLinks ?? []).map((l) => (l.customerId ?? "").replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3")).filter(Boolean);
+}

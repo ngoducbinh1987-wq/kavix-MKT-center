@@ -4,7 +4,7 @@
 import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
 import { ictDate } from "@/lib/util";
-import { ga4Daily, gscDaily, serviceAccountFromEnv, type MetricRow, type ServiceAccount } from "./adapters/google";
+import { ga4AdsLinks, ga4Daily, gscDaily, serviceAccountFromEnv, type MetricRow, type ServiceAccount } from "./adapters/google";
 
 const SYNC_EVERY_H = 20;
 const LOOKBACK_DAYS = 30; // re-read the last 30 days every run: GSC data lands 2–3 days late and gets revised
@@ -63,10 +63,14 @@ export async function syncGoogle(orgId: string, opts: { force?: boolean; now?: D
       const { rows, source } = await fetchProvider(sa, d.provider, d.config ?? {}, from, to);
       await withOrg(ctx, async (c) => {
         await saveRows(c, orgId, d.provider, rows, source);
-        const adRows = rows.filter((r) => r.channel === "google_ads" && r.metric === "ad_spend_vnd");
-        if (adRows.length) {
-          await c.query("update kmc.integrations set mode = 'read', health = 'ok', last_sync_at = now(), last_error = $1, updated_at = now() where provider = 'google_ads'",
-            [`Qua liên kết GA4: ${adRows.length} ngày có chi phí, tổng ${Math.round(adRows.reduce((a, r) => a + r.value, 0)).toLocaleString("vi-VN")} đ (${from}→${to})`]);
+        if (d.provider === "ga4") {
+          const adRows = rows.filter((r) => r.channel === "google_ads" && r.metric === "ad_spend_vnd");
+          const links = await ga4AdsLinks(sa, String(d.config?.property_id ?? "")).catch(() => null);
+          if (adRows.length || links?.length) {
+            const total = Math.round(adRows.reduce((a, r) => a + r.value, 0)).toLocaleString("vi-VN");
+            await c.query("update kmc.integrations set mode = 'read', health = 'ok', last_sync_at = now(), last_error = $1, updated_at = now() where provider = 'google_ads'",
+              [`Qua liên kết GA4${links?.length ? ` (Google Ads ${links.join(", ")})` : ""}: chi phí ${from}→${to} = ${total} đ${adRows.length ? ` (${adRows.length} ngày có chi)` : " — chưa có chiến dịch chạy"}`]);
+          }
         }
         await c.query("update kmc.integrations set health = 'ok', last_sync_at = now(), last_error = $2, config = config || jsonb_build_object('last_attempt_at', now()), updated_at = now() where provider = $1",
           [d.provider, `${from}→${to}: ${rows.length} giá trị`]);
