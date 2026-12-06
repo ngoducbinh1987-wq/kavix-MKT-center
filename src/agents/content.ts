@@ -420,7 +420,12 @@ export const a01RequestApproval: Handler = async (h) =>
     const v = item ? await latestVersion(c, item.id) : null;
     if (!v) return out({ status: "blocked", summary: "Không có nội dung để đăng" });
     const urls = extractUrls(v.body);
-    const live = process.env.WP_ALLOW_PRODUCTION === "yes" && !!process.env.WP_PRODUCTION_APP_PASSWORD;
+    // Live only when QA left no warnings on this exact version; otherwise a draft for a person to look at (CEO 07/12/2026: auto-publish).
+    const qaOut = (await c.query(
+      `select output_json from kmc.tasks where root_id = $1 and step_key = 'qa' and status = 'succeeded' order by finished_at desc nulls last limit 1`,
+      [h.task.root_id ?? h.task.id])).rows[0]?.output_json as { summary?: string; warnings?: string[] } | undefined;
+    const qaWarnings = qaOut && String(qaOut.summary ?? "").includes(`v${v.version}`) ? (qaOut.warnings ?? []) : [];
+    const live = process.env.WP_ALLOW_PRODUCTION === "yes" && !!process.env.WP_PRODUCTION_APP_PASSWORD && qaWarnings.length === 0;
     const env = live ? "production" : "staging";
     const wpStatus = live ? "publish" : "draft";
     const ap = await requestApproval(c, {
@@ -449,5 +454,9 @@ export const a01RequestApproval: Handler = async (h) =>
     await c.query("insert into kmc.a01_decisions (org_id, task_id, root_id, agent_id, level, action, owner_role, reason, detail) values ($1,$2,$3,'A01','a01','publish',null,$4,$5)",
       [h.orgId, h.task.id, h.task.root_id, `A01 tự duyệt ${live ? "đăng" : "tạo bản nháp"} "${v.title}" v${v.version}`.slice(0, 1000), JSON.stringify({ content_item_id: item.id, hash: v.hash, env })]);
     await notifyRoles(c, h.orgId, ["marketing"], "content_published", `${live ? "A01 đã đăng" : "A01 đã tạo bản nháp"}: ${v.title}`, v.title, `/content/${item.id}`, `published:${item.id}:${v.hash.slice(0, 12)}`);
-    return out({ status: "succeeded", summary: `A01 đã tự duyệt "${v.title}" v${v.version} → ${live ? "đăng lên kavix.vn" : "bản nháp trên kavix.vn (chưa bật đăng live)"}.` });
+    if (!live && qaWarnings.length && process.env.WP_ALLOW_PRODUCTION === "yes") {
+      await notifyRoles(c, h.orgId, ["ceo"], "approval_pending", `Bài để nháp vì QA còn ${qaWarnings.length} lưu ý: ${v.title}`.slice(0, 200),
+        qaWarnings.slice(0, 3).join(" | ").slice(0, 900), `/content/${item.id}`, `draft-warn:${item.id}:${v.hash.slice(0, 12)}`);
+    }
+    return out({ status: "succeeded", summary: `A01 đã tự duyệt "${v.title}" v${v.version} → ${live ? "đăng lên kavix.vn" : qaWarnings.length ? `bản nháp trên kavix.vn (QA còn ${qaWarnings.length} lưu ý)` : "bản nháp trên kavix.vn (chưa bật đăng live)"}.` });
   });

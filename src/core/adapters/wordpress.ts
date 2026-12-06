@@ -65,12 +65,16 @@ export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string
   if (existing && cfg.draftOnly && !["draft", "pending"].includes(existing.status)) {
     throw new Error(`Đường dẫn "${a.slug}" đã có bài ${existing.status} trên web — đổi slug trước khi tạo nháp`);
   }
-  if (existing && ["draft", "pending"].includes(existing.status) && a.status === "draft") {
-    // A newer approved version must replace the old draft text (a retry simply writes the same text again). 403/404 = not our draft.
-    const r = await call(cfg, `/wp/v2/posts/${existing.id}`, { method: "POST", body: JSON.stringify({ title: a.title, content: a.html, excerpt: a.excerpt ?? "" }), timeoutMs: 25000 });
+  if (existing && ["draft", "pending"].includes(existing.status)) {
+    // A newer approved version replaces the old draft text (a retry simply writes the same text again); when the approval
+    // says publish, the same post goes live — no second copy. 403/404 = not our draft.
+    const body: Record<string, unknown> = { title: a.title, content: a.html, excerpt: a.excerpt ?? "" };
+    if (a.status === "publish") body.status = "publish";
+    const r = await call(cfg, `/wp/v2/posts/${existing.id}`, { method: "POST", body: JSON.stringify(body), timeoutMs: 25000 });
     if (r.status >= 500 || r.status === 429) throw new UnknownOutcomeError(`WP HTTP ${r.status}`);
     if (r.status !== 200) throw new Error(`Đã có bản nháp "${a.slug}" trên web nhưng không cập nhật được (HTTP ${r.status}) — đổi slug hoặc xóa bản nháp cũ`);
-    return { id: existing.id, link: existing.link, status: existing.status, reconciled: true };
+    const j = (r.json ?? {}) as { status?: string; link?: string };
+    return { id: existing.id, link: j.link ?? existing.link, status: j.status ?? (a.status === "publish" ? "publish" : existing.status), reconciled: true };
   }
   if (existing) return { id: existing.id, link: existing.link, status: existing.status, reconciled: true };
   try {

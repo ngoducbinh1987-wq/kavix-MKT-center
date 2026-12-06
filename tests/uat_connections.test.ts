@@ -179,6 +179,16 @@ describe("WordPress drafts on kavix.vn (draft-only mode)", () => {
         res.end(JSON.stringify(posts.filter((p) => p.slug === u.searchParams.get("slug")).map((p) => ({ id: p.id, status: p.status, link: `https://kavix.vn/?p=${p.id}` }))));
         return;
       }
+      const m = u.pathname.match(/^\/wp-json\/wp\/v2\/posts\/(\d+)$/);
+      if (req.method === "POST" && m) {
+        const p = posts.find((x) => x.id === Number(m[1]));
+        if (!p) { res.statusCode = 404; res.end("{}"); return; }
+        const b = JSON.parse(body);
+        updated.push(p.id);
+        if (b.status) p.status = b.status;
+        res.end(JSON.stringify({ id: p.id, status: p.status, link: `https://kavix.vn/${p.slug}/` }));
+        return;
+      }
       if (req.method === "POST" && u.pathname === "/wp-json/wp/v2/posts") {
         const b = JSON.parse(body);
         const p = { id: posts.length + 100, slug: b.slug, status: b.status };
@@ -187,8 +197,6 @@ describe("WordPress drafts on kavix.vn (draft-only mode)", () => {
         res.end(JSON.stringify({ id: p.id, status: p.status, link: `https://kavix.vn/?p=${p.id}` }));
         return;
       }
-      const upd = u.pathname.match(/^\/wp-json\/wp\/v2\/posts\/(\d+)$/);
-      if (req.method === "POST" && upd) { updated.push(Number(upd[1])); res.end("{}"); return; }
       res.statusCode = 404; res.end("{}");
     });
     try {
@@ -202,6 +210,11 @@ describe("WordPress drafts on kavix.vn (draft-only mode)", () => {
       expect(again).toMatchObject({ id: r.id, reconciled: true });
       expect(updated).toEqual([r.id]); // the existing draft receives the new text, no duplicate post
       expect(posts.filter((p) => p.status === "publish").map((p) => p.slug)).toEqual(["trang-cu"]);
+      // Live publishing (Author account, WP_ALLOW_PRODUCTION): the existing draft is published in place, no second post.
+      const live = { ...cfg!, draftOnly: false };
+      const pub = await upsertPost(live, { slug: "bai-moi", title: "T2", html: "<p>y</p>", status: "publish" });
+      expect(pub).toMatchObject({ id: r.id, status: "publish", reconciled: true });
+      expect(posts.filter((p) => p.slug === "bai-moi")).toHaveLength(1);
     } finally {
       await srv.close();
     }
