@@ -119,6 +119,7 @@ export async function reviewTaskAction(f: FormData) {
   const id = str(f, "id", 40);
   const decision = str(f, "decision", 10);
   return runAction(safeBack(f, "/tasks"), async () => {
+    if (decision !== "accept" && decision !== "rerun") throw new AppError("DECISION_MISSING", "Không nhận được lựa chọn — chưa ghi nhận gì, hãy bấm lại", 422);
     await db(u, async (c) => {
       const t = (await c.query("select status from kmc.tasks where id = $1", [id])).rows[0];
       if (t?.status !== "needs_review") throw new AppError("BAD_STATE", "Việc không ở trạng thái chờ xem");
@@ -132,8 +133,11 @@ export async function reviewTaskAction(f: FormData) {
 export async function decideApprovalAction(f: FormData) {
   const u = await requireAction("approval.read");
   const id = str(f, "id", 40);
-  const decision = str(f, "decision", 10) === "approve" ? "approved" : "rejected";
+  const raw = str(f, "decision", 10);
   return runAction(`/approvals/${id}`, async () => {
+    // Never default to a decision: a missing/unknown value must not turn an approval into a rejection.
+    if (raw !== "approve" && raw !== "reject") throw new AppError("DECISION_MISSING", "Không nhận được lựa chọn Duyệt/Từ chối — chưa ghi nhận gì, hãy bấm lại", 422);
+    const decision = raw === "approve" ? "approved" : "rejected";
     await db(u, (c) => decideApproval(c, { userId: u.userId, role: u.role, orgId: u.orgId }, id, decision, str(f, "note", 1000), str(f, "hash", 80)));
     return decision === "approved" ? "Đã duyệt đúng phiên bản này" : "Đã từ chối";
   }, u);

@@ -86,16 +86,16 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
         <section className="card">
           <h2>Quyết định</h2>
           <form action={decideApprovalAction} className="stack">
-            <Hidden name="id" value={a.id} /><Hidden name="hash" value={a.artifact_hash} />
+            <Hidden name="id" value={a.id} /><Hidden name="hash" value={a.artifact_hash} /><Hidden name="decision" value="approve" />
             <textarea name="note" placeholder="Ghi chú khi duyệt (không bắt buộc)" maxLength={1000} />
-            <button name="decision" value="approve" className="primary full">Duyệt phiên bản này</button>
+            <button className="primary full">Duyệt phiên bản này</button>
           </form>
           <details style={{ marginTop: 12 }}>
             <summary className="muted">Từ chối…</summary>
             <form action={decideApprovalAction} className="stack" style={{ marginTop: 8 }}>
-              <Hidden name="id" value={a.id} /><Hidden name="hash" value={a.artifact_hash} />
+              <Hidden name="id" value={a.id} /><Hidden name="hash" value={a.artifact_hash} /><Hidden name="decision" value="reject" />
               <textarea name="note" placeholder="Lý do từ chối (bắt buộc)" maxLength={1000} required minLength={5} />
-              <button name="decision" value="reject" className="danger full">Xác nhận từ chối</button>
+              <button className="danger full">Xác nhận từ chối</button>
             </form>
           </details>
         </section>

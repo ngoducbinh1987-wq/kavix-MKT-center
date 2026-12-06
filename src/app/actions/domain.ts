@@ -160,7 +160,9 @@ export async function uploadDocAction(f: FormData) {
 export async function decideDocAction(f: FormData) {
   const u = await requireAction("knowledge.approve");
   return runAction("/knowledge", async () => {
-    const ok = str(f, "decision", 10) === "approve";
+    const raw = str(f, "decision", 10);
+    if (raw !== "approve" && raw !== "reject") throw new AppError("DECISION_MISSING", "Không nhận được lựa chọn Duyệt/Từ chối — hãy bấm lại", 422);
+    const ok = raw === "approve";
     await db(u, async (c) => {
       await c.query("update kmc.knowledge_docs set status = $2, approved_by = $3, approved_at = now() where id = $1", [str(f, "id", 40), ok ? "approved" : "rejected", u.userId]);
       await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id) values ($1,$2,$3,'knowledge_doc',$4)", [u.orgId, `user:${u.userId}`, ok ? "doc.approve" : "doc.reject", str(f, "id", 40)]);
@@ -213,6 +215,7 @@ export async function dedupeDecideAction(f: FormData) {
   return runAction("/crm?tab=review", async () => {
     const id = str(f, "id", 40);
     const decision = str(f, "decision", 20);
+    if (decision !== "merge" && decision !== "keep") throw new AppError("DECISION_MISSING", "Không nhận được lựa chọn — chưa ghi nhận gì, hãy bấm lại", 422);
     await db(u, async (c) => {
       const r = (await c.query("select * from kmc.dedupe_reviews where id = $1 and status = 'open'", [id])).rows[0];
       if (!r) throw new AppError("NOT_FOUND", "Không còn mục cần xem");
