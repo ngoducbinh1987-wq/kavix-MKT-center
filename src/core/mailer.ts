@@ -7,7 +7,10 @@ import { killSwitchActive } from "./control";
 import { sendMail, smtpConfigFromEnv } from "./adapters/email";
 import type { Kpi, ReportItem } from "./reports";
 
-export const DEFAULT_KINDS = ["ceo_report", "plan_proposals", "escalation_assigned", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned"];
+export const DEFAULT_KINDS = ["escalation_assigned", "a01_assigned", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned"];
+/** CEO (06/12/2026): "chỉ gửi email các việc quan trọng". CEO chỉ nhận: báo cáo ngày/tuần, phương án chờ CEO duyệt,
+ *  việc chỉ CEO quyết được (ngân sách/giá), cảnh báo ngân sách. Mọi việc khác xem trong ứng dụng và báo cáo ngày. */
+export const CEO_KINDS = ["ceo_report", "plan_proposals", "ceo_decision", "budget_alert"];
 const MAX_PER_TICK = 20;
 const MAX_AGE_H = 24; // never email stale notifications (e.g. a backlog from before email was turned on)
 
@@ -61,14 +64,17 @@ export async function emailNotifications(orgId: string): Promise<number> {
     await c.query("update kmc.integrations set mode = case when mode = 'disabled' then 'read' else mode end where provider = 'email_internal'");
     const kinds = (await c.query("select value from kmc.org_settings where key = 'email_kinds'")).rows[0]?.value;
     const list: string[] = Array.isArray(kinds) ? kinds : DEFAULT_KINDS;
+    const ceoKinds = (await c.query("select value from kmc.org_settings where key = 'email_kinds_ceo'")).rows[0]?.value;
+    const ceoList: string[] = Array.isArray(ceoKinds) ? ceoKinds : CEO_KINDS;
     return (await c.query(
       `update kmc.notifications n set email_status = 'sending', email_attempts = email_attempts + 1
         where n.id in (select n2.id from kmc.notifications n2 join kmc.users u on u.id = n2.user_id
-                        where u.status = 'active' and n2.kind = any($1) and n2.created_at > now() - make_interval(hours => $2)
+                        where u.status = 'active' and n2.kind = any(case when u.role = 'ceo' then $4::text[] else $1::text[] end)
+                          and n2.created_at > now() - make_interval(hours => $2)
                           and (n2.email_status is null or (n2.email_status = 'failed' and n2.email_attempts < 3))
                         order by n2.created_at limit $3 for update of n2 skip locked)
         returning n.id, n.kind, n.title, n.body, n.link, n.dedupe_key, (select email from kmc.users where id = n.user_id) as email`,
-      [list, MAX_AGE_H, MAX_PER_TICK],
+      [list, MAX_AGE_H, MAX_PER_TICK, ceoList],
     )).rows as { id: string; kind: string; title: string; body: string | null; link: string | null; dedupe_key: string | null; email: string }[];
   });
   let sent = 0;

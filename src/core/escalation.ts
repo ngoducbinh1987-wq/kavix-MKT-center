@@ -1,5 +1,5 @@
-/** Escalation chain (CEO 06/12/2026): an agent that cannot resolve something itself → A01 already tried to fill gaps
- *  from data → anything still open becomes an approval item ("Vướng mắc") for a human, the last level being the CEO.
+/** Escalation chain (CEO 06/12/2026): agent → A01 decides operational blockers itself (core/autonomy.ts) → only what
+ *  A01 may not decide (budget, price) becomes an approval item ("Vướng mắc") for the CEO.
  *  Human approvals left undecided for too long are also escalated to the CEO. Nothing is ever left as text only. */
 import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
@@ -7,6 +7,7 @@ import { sha256 } from "@/lib/util";
 import { notificationBody, type AgentOutput } from "./ai/schema";
 import { requestApproval } from "./approvals";
 import { appUrl } from "./mailer";
+import { a01Resolve } from "./autonomy";
 
 export const STALE_APPROVAL_HOURS = 24;
 type Proposal = AgentOutput["proposed_actions"][number];
@@ -41,13 +42,16 @@ export function planEscalation(out: Pick<AgentOutput, "proposed_actions" | "miss
   return { escalate: !onlyWaiting, runnable, assign, waiting, retry: !runnable.length && !assign.length && !waiting.length };
 }
 
-export interface StuckTask { id: string; root_id: string; org_id: string; title: string; agent_id: string | null }
+export interface StuckTask { id: string; root_id: string; org_id: string; title: string; agent_id: string | null; workflow_id?: string | null }
 
 /** Create (once) the "Vướng mắc" approval for a stuck task and notify the CEO. Returns the approval id or null. */
 export async function escalateStuckTask(c: PoolClient, task: StuckTask, status: "blocked" | "needs_review" | "failed",
   out: Pick<AgentOutput, "summary" | "proposed_actions" | "missing_inputs">): Promise<string | null> {
   const plan = planEscalation(out);
   if (!plan.escalate) return null;
+  // Phân cấp (CEO 06/12/2026): A01 tự chốt vướng mắc vận hành; chỉ việc ngân sách/giá mới lên CEO.
+  const a01 = await a01Resolve(c, task, status, out);
+  if (a01.handled) return null;
   const scope = { task_id: task.id, root_id: task.root_id, agent_id: task.agent_id, status, summary: out.summary.slice(0, 1500),
     missing: out.missing_inputs.slice(0, 8), runnable: plan.runnable.slice(0, 6), assign: plan.assign.slice(0, 6), waiting: plan.waiting.slice(0, 6), retry: plan.retry };
   const ap = await requestApproval(c, {
@@ -59,9 +63,9 @@ export async function escalateStuckTask(c: PoolClient, task: StuckTask, status: 
       + `\n\nĐã chuyển lên CEO quyết: ${appUrl()}/approvals/${ap.id}`;
     await c.query(
       `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
-       select $1, u.id, 'approval_pending', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = 'ceo'
+       select $1, u.id, 'ceo_decision', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = 'ceo'
        on conflict do nothing`,
-      [task.org_id, `Vướng mắc cần CEO quyết: ${task.title}`.slice(0, 200), body.slice(0, 3000), `/approvals/${ap.id}`, `escalation:${ap.id}`],
+      [task.org_id, `Cần CEO quyết (ngân sách/giá): ${task.title}`.slice(0, 200), body.slice(0, 3000), `/approvals/${ap.id}`, `escalation:${ap.id}`],
     );
   }
   return ap.id;
@@ -82,5 +86,37 @@ export async function escalateStaleApprovals(orgId: string): Promise<number> {
       [STALE_APPROVAL_HOURS],
     );
     return r.rowCount ?? 0;
+  });
+}
+
+/** A01 dọn các "Vướng mắc" đang chờ CEO: việc nào thuộc quyền A01 thì A01 tự xử lý và đóng yêu cầu (ghi lý do). */
+export async function a01SweepEscalations(orgId: string): Promise<number> {
+  const ctx = { orgId, actor: "agent:A01", role: "kmc_worker" as const };
+  return withOrg(ctx, async (c) => {
+    const rows = (await c.query(
+      `select a.id, a.scope, t.id task_id, t.root_id, t.org_id, t.title, t.agent_id, t.workflow_id, t.status
+         from kmc.approvals a join kmc.tasks t on t.id = a.target_id
+        where a.action_type = 'escalation' and a.target_type = 'task' and a.status = 'pending' and a.expires_at > now()
+        order by a.created_at limit 20`)).rows;
+    let n = 0;
+    for (const r of rows) {
+      const sc = (r.scope ?? {}) as { status?: string; summary?: string; missing?: string[]; runnable?: { description: string; payload: Record<string, unknown> }[]; assign?: { description: string; owner_role: string }[] };
+      const status = (["blocked", "needs_review", "failed"].includes(sc.status ?? "") ? sc.status : "blocked") as "blocked" | "needs_review" | "failed";
+      const out = {
+        summary: sc.summary ?? "",
+        missing_inputs: sc.missing ?? [],
+        proposed_actions: [
+          ...(sc.runnable ?? []).map((x) => ({ type: "create_task" as const, description: x.description, payload: x.payload })),
+          ...(sc.assign ?? []).map((x) => ({ type: "flag_for_review" as const, description: x.description, owner_role: x.owner_role })),
+        ],
+      } as Pick<AgentOutput, "summary" | "proposed_actions" | "missing_inputs">;
+      const task = { id: r.task_id, root_id: r.root_id ?? r.task_id, org_id: r.org_id, title: r.title, agent_id: r.agent_id, workflow_id: r.workflow_id };
+      const o = await a01Resolve(c, task, status, out);
+      if (!o.handled) continue;
+      await c.query("update kmc.approvals set status = 'superseded', decision_note = $2, decided_at = now() where id = $1 and status = 'pending'", [r.id, `A01 tự xử lý: ${o.reason}`.slice(0, 500)]);
+      await c.query("update kmc.notifications set read_at = coalesce(read_at, now()) where link = $1", [`/approvals/${r.id}`]);
+      n++;
+    }
+    return n;
   });
 }

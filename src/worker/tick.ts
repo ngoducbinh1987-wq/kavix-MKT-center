@@ -3,7 +3,7 @@
    - kick(): right after a user action / webhook, process ready tasks in the background (next/server after())
    Tasks are only STARTED while enough time is left for the slowest step (model timeout 90 s), so a function is
    not killed mid-call. If it is anyway, the lease expires and the reaper re-queues the task (at-least-once, idempotent steps). */
-import { escalateStaleApprovals } from "@/core/escalation";
+import { escalateStaleApprovals, a01SweepEscalations } from "@/core/escalation";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds } from "./runner";
 import { syncGoogle } from "@/core/sync";
 import { emailNotifications } from "@/core/mailer";
@@ -45,7 +45,7 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   const tasks = await drainReady(t0, opts.windowMs ?? START_WINDOW_MS, opts.maxTasks ?? MAX_TASKS, errors);
   await step("escalation", async () => {
     let n = 0;
-    for (const id of await defaultOrgIds()) n += await escalateStaleApprovals(id);
+    for (const id of await defaultOrgIds()) { await a01SweepEscalations(id); n += await escalateStaleApprovals(id); }
     return n;
   }, 0);
   // Email last, so a CEO report produced by this tick goes out in the same tick.

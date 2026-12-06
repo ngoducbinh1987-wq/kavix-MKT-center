@@ -99,7 +99,7 @@ describe("Caching", () => {
     expect(Number(row.saved_vnd)).toBeGreaterThan(0);
   });
   it("context is cut to max_input_tokens (untrusted data first); impossible fits are refused before any call", async () => {
-    await newVersion("A02", { max_input_tokens: 800 });
+    await newVersion("A02", { max_input_tokens: 1200 });
     replies = [reply({ answer: "c" })];
     seen.length = 0;
     await generateStructured({ orgId: org, taskId: null, maxCostVnd: 50000, config: await cfg("A02"), instructions: "ctx", untrusted: [{ source: "https://x.vn", text: "đoạn văn dài ".repeat(2000) }], schema: S, toolName: "ctx" });

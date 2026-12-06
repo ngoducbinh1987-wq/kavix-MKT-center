@@ -3,6 +3,7 @@ import { can } from "@/lib/rbac";
 import { agentConfigAction, setModelPriceAction, scheduleToggleAction, modelRouteAction, aiFeaturesAction } from "@/app/actions/domain";
 import { Flash, PageHead, BackLink, Hidden, When } from "@/components/ui";
 import { fmtVnd } from "@/lib/util";
+import { DECISION_RIGHTS } from "@/core/autonomy";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 
@@ -14,6 +15,7 @@ export default async function AgentsPage({ searchParams }: { searchParams: SP })
     prices: (await c.query("select * from kmc.model_prices order by provider, model")).rows,
     schedules: (await c.query("select * from kmc.schedules order by name")).rows,
     routes: (await c.query("select * from kmc.model_routes order by tier")).rows,
+    a01: (await c.query("select d.created_at, d.action, d.level, d.owner_role, d.reason, d.root_id, t.title from kmc.a01_decisions d left join kmc.tasks t on t.id = d.task_id order by d.created_at desc limit 15")).rows,
     features: Object.fromEntries((await c.query("select key, value from kmc.org_settings where key in ('ai_features','ai_batch')")).rows.map((r) => [r.key, r.value])),
   }));
   const f = (d.features.ai_features ?? {}) as Record<string, boolean>;
@@ -26,6 +28,19 @@ export default async function AgentsPage({ searchParams }: { searchParams: SP })
       <BackLink href="/settings">Cài đặt</BackLink>
       <PageHead title="Agent, model & lịch" sub="Mỗi thay đổi tạo phiên bản cấu hình mới; mỗi lượt chạy ghi phiên bản đã dùng." />
       <div className="banner warn">AI thật chỉ chạy khi đủ 4 điều kiện: có tuyến model (tầng rẻ), giá model đã nhập (có link nguồn), API key đặt ở máy chủ, và CEO đã duyệt hạn mức ngân sách. Thiếu một điều kiện → Agent chạy bằng luật hoặc bị chặn, không gọi model. Chi tiết chi phí: <a href="/analytics/cost">Token & chi phí AI</a>.</div>
+
+      <section className="card" id="a01">
+        <h2>Phân cấp quyết định</h2>
+        <p className="muted">CEO giao mục tiêu. A01 tự chốt vướng mắc vận hành và giao đúng người; chỉ ngân sách và cam kết giá mới trình CEO. Mọi quyết định của A01 được ghi lại dưới đây và tóm tắt trong báo cáo ngày.</p>
+        <div className="table-wrap"><table><thead><tr><th>Cấp</th><th>Ai</th><th>Tự quyết</th></tr></thead>
+          <tbody>{DECISION_RIGHTS.map((r, i) => <tr key={r.level}><td>{i + 1}</td><td>{r.who}</td><td>{r.decides.join("; ")}</td></tr>)}</tbody></table></div>
+        <h3 style={{ marginTop: 12 }}>A01 đã tự xử lý gần đây</h3>
+        {d.a01.length === 0 ? <p className="muted">Chưa có vướng mắc nào.</p> : (
+          <ul className="list">{d.a01.map((x, i) => (
+            <li key={i}><div className="row between"><a href={`/tasks/${x.root_id}`}>{x.title ?? "Việc"}</a><span className="muted"><When d={x.created_at} /></span></div>
+              <div className="muted">{({ retry: "Chạy lại", launch: "Chạy phương án", assign: "Giao người", accept: "Nhận kết quả", handoff: "Chuyển quản trị", escalate_ceo: "Trình CEO" } as Record<string, string>)[x.action] ?? x.action}{x.owner_role ? ` → ${x.owner_role}` : ""}: {x.reason}</div></li>))}</ul>
+        )}
+      </section>
 
       <section className="card" id="routes">
         <h2>Tuyến model theo độ khó</h2>

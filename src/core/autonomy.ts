@@ -1,0 +1,156 @@
+/** Phân cấp quyền quyết định (CEO 06/12/2026: "CEO chỉ giao mục tiêu; A01 tự chốt vướng mắc vận hành").
+ *
+ *  Cấp 1 — Agent tự làm: thử lại lỗi tạm thời, tự sửa lỗi QA, tự tìm dữ liệu thay thế, nêu phương án.
+ *  Cấp 2 — A01 quyết: việc kẹt sau khi Agent đã thử (lỗi kỹ thuật → cho chạy lại có giãn cách; phương án nội bộ
+ *          → chạy luôn; kết quả cần xem → nhận và giao người theo mảng; thiếu dữ liệu → giao đúng người phụ trách).
+ *  Cấp 3 — Người phụ trách mảng: kỹ thuật (chứng từ, thông số), kinh doanh (đại lý, giá, SLA), marketing (nội dung),
+ *          quản trị hệ thống (lỗi kỹ thuật A01 đã thử 2 lần không qua).
+ *  Cấp 4 — CEO: mục tiêu, ngân sách, cam kết giá, dừng khẩn cấp. Các cổng duyệt hành động ra ngoài
+ *          (đăng web/mạng xã hội, gửi khách, quảng cáo) giữ nguyên theo vai trò trong RBAC.
+ *
+ *  Mọi quyết định của A01 được ghi vào kmc.a01_decisions (không sửa/xóa được) và tóm tắt trong báo cáo CEO. */
+import type { PoolClient } from "pg";
+import { createWorkflowRun, WORKFLOWS } from "./workflows";
+import type { AgentOutput } from "./ai/schema";
+
+export type Level = "agent" | "a01" | "role" | "ceo";
+export type OwnerRole = "technical" | "sales" | "marketing" | "admin" | "ceo";
+
+/** Bảng phân quyền hiển thị cho người dùng (trang Cài đặt → Agent). */
+export const DECISION_RIGHTS: { level: Level; who: string; decides: string[] }[] = [
+  { level: "agent", who: "Từng Agent (A02–A10)", decides: ["Thử lại lỗi tạm thời (tối đa 3 lần)", "Tự sửa lỗi QA rồi kiểm tra lại", "Tìm dữ liệu thay thế khi thiếu đầu vào", "Nêu phương án kèm việc cụ thể khi bị chặn"] },
+  { level: "a01", who: "A01 — Giám đốc Marketing AI", decides: ["Lỗi kỹ thuật: cho chạy lại sau 10 phút, rồi 60 phút", "Chạy ngay phương án nội bộ Agent đề xuất (nghiên cứu, tìm đại lý, viết nháp, báo cáo)", "Nhận kết quả cần xem và giao người theo mảng", "Giao việc thiếu dữ liệu cho đúng người phụ trách"] },
+  { level: "role", who: "Người phụ trách mảng", decides: ["Kỹ thuật: chứng từ, thông số, claim", "Kinh doanh: đại lý, chính sách, giá công trình, phản hồi lead", "Marketing: nội dung, kênh", "Quản trị hệ thống: lỗi kỹ thuật A01 đã thử 2 lần"] },
+  { level: "ceo", who: "CEO", decides: ["Mục tiêu", "Ngân sách và hạn mức", "Cam kết giá", "Dừng khẩn cấp"] },
+];
+
+const A01_RETRY_DELAYS_MIN = [10, 60];
+const CEO_CODES = /^(BUDGET_EXCEEDED|BUDGET_NOT_APPROVED|BUDGET_MISSING|PRICE_COMMIT)/;
+const WAIT_CODES = /^(KILL_SWITCH|DEFERRED_BATCH)/;
+/** Giới hạn cấu hình (token, lượt gọi, giá model): chạy lại không giúp được → giao Quản trị hệ thống ngay. */
+const CONFIG_CODES = /(LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|OUTPUT_TRUNCATED|PRICE_UNKNOWN|TASK_COST_CAP|TASK_NO_COST_ALLOWANCE)/;
+
+type Proposal = AgentOutput["proposed_actions"][number];
+export interface Stuck { id: string; root_id: string; org_id: string; title: string; agent_id: string | null; workflow_id?: string | null }
+export interface Outcome { handled: boolean; level: Level; action: string; ownerRole?: OwnerRole; reason: string }
+
+/** Người phụ trách theo nội dung việc thiếu (tiếng Việt có/không dấu). */
+export function ownerFor(text: string, workflowId?: string | null): OwnerRole {
+  const s = text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").toLowerCase();
+  if (/(ngan sach|han muc|budget)/.test(s)) return "ceo";
+  if (/(claim|chung nhan|chung tu|tieu chuan|bien ban|thu nghiem|thong so|datasheet|ky thuat|iec|tcvn|en 50200)/.test(s)) return "technical";
+  if (/(dai ly|nha phan phoi|chiet khau|chinh sach|bao gia|gia ban|sla|lead|sales|kinh doanh)/.test(s)) return "sales";
+  if (/(api|key|token|ket noi|http|loi he thong|database|vercel|supabase|webhook)/.test(s)) return "admin";
+  if (workflowId === "W02") return "sales";
+  return "marketing";
+}
+
+/** Mã lỗi kỹ thuật (không phải thiếu dữ liệu, không phải quyết định của CEO). */
+export function isTechnical(summary: string): boolean {
+  return /(HTTP \d{3}|TIMEOUT|ECONN|fetch failed|SCHEMA_INVALID|NO_TOOL_OUTPUT|LEASE|PROVIDER|RESERVATION_|INTERNAL|Unexpected|TypeError|invalid_request_error|overloaded|rate.?limit)/i.test(summary);
+}
+
+const asRunnable = (p: Proposal) => {
+  const pl = p.payload as { workflow_id?: unknown; params?: unknown } | undefined;
+  return pl && typeof pl.workflow_id === "string" && WORKFLOWS[pl.workflow_id] ? { workflow_id: pl.workflow_id, params: (pl.params as Record<string, unknown>) ?? {} } : null;
+};
+
+async function record(c: PoolClient, t: Stuck, o: Outcome, detail: Record<string, unknown>) {
+  await c.query(
+    "insert into kmc.a01_decisions (org_id, task_id, root_id, agent_id, level, action, owner_role, reason, detail) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    [t.org_id, t.id, t.root_id, t.agent_id, o.level, o.action, o.ownerRole ?? null, o.reason.slice(0, 1000), JSON.stringify(detail)],
+  );
+  await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'agent:A01',$2,'task',$3,$4)",
+    [t.org_id, `a01.${o.action}`, t.id, JSON.stringify({ level: o.level, owner_role: o.ownerRole ?? null, reason: o.reason.slice(0, 300) })]);
+}
+
+async function notifyRole(c: PoolClient, t: Stuck, role: OwnerRole, title: string, body: string, key: string) {
+  const n = await c.query(
+    `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+     select $1, u.id, 'a01_assigned', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = $6
+     on conflict do nothing`,
+    [t.org_id, title.slice(0, 200), body.slice(0, 3000), `/tasks/${t.root_id}`, key, role]);
+  // Chưa có người giữ vai trò này → admin nhận thay (CEO không phải gánh việc vận hành).
+  if (!n.rowCount && role !== "admin") await notifyRole(c, t, "admin", `${title} (chưa có người vai trò ${role})`, body, `${key}:fallback`);
+}
+
+async function requeue(c: PoolClient, taskId: string, delayMin: number, note: string) {
+  await c.query(`update kmc.tasks set status = 'queued', attempts = 0, lease_owner = null, next_run_at = now() + make_interval(mins => $2), last_error = $3
+                  where id = $1 and status in ('blocked','failed','needs_review')`, [taskId, delayMin, note.slice(0, 500)]);
+  await c.query(`with recursive down(id) as (select task_id from kmc.task_dependencies where depends_on_id = $1
+      union select x.task_id from kmc.task_dependencies x join down on x.depends_on_id = down.id)
+    update kmc.tasks set status = 'queued', last_error = null where id in (select id from down) and status = 'blocked'`, [taskId]);
+}
+
+/**
+ * A01 xử lý một việc bị kẹt. handled=false + level='ceo' nghĩa là chỉ CEO quyết được (ngân sách/giá) → chuyển cấp.
+ * Thứ tự: chờ hệ thống → quyết định của CEO → lỗi kỹ thuật → phương án nội bộ → thiếu dữ liệu → kết quả cần xem.
+ */
+export async function a01Resolve(c: PoolClient, t: Stuck, status: "blocked" | "needs_review" | "failed",
+  out: Pick<AgentOutput, "summary" | "proposed_actions" | "missing_inputs">): Promise<Outcome> {
+  const summary = out.summary ?? "";
+  const code = summary.match(/\(([A-Z_]+)\)/)?.[1] ?? summary.match(/^([A-Z_]{4,})/)?.[1] ?? "";
+  const done = async (o: Outcome, detail: Record<string, unknown> = {}) => { await record(c, t, o, { status, summary: summary.slice(0, 800), ...detail }); return o; };
+
+  if (WAIT_CODES.test(code)) return { handled: true, level: "a01", action: "wait", reason: "Đang chờ hệ thống (dừng khẩn cấp hoặc Batch API) — không cần ai quyết" };
+
+  if (CEO_CODES.test(code) || /BUDGET_(EXCEEDED|NOT_APPROVED|MISSING)/.test(summary)) {
+    return done({ handled: false, level: "ceo", action: "escalate_ceo", ownerRole: "ceo", reason: "Chạm hạn mức ngân sách — chỉ CEO đổi được hạn mức" });
+  }
+
+  if (CONFIG_CODES.test(summary)) {
+    await notifyRole(c, t, "admin", `Giới hạn cấu hình chặn việc: ${t.title}`, `${summary}\n\nChạy lại không giúp được. Quản trị hệ thống chỉnh giới hạn (Cài đặt → Agent) hoặc giá model, rồi bấm "Chạy lại".`, `a01:config:${t.id}`);
+    return done({ handled: true, level: "role", action: "handoff", ownerRole: "admin", reason: "Giới hạn cấu hình (token/lượt gọi/giá) — giao Quản trị hệ thống chỉnh" });
+  }
+
+  if (status === "failed" || (status === "blocked" && isTechnical(summary))) {
+    const prior = Number((await c.query("select count(*)::int n from kmc.a01_decisions where task_id = $1 and action = 'retry'", [t.id])).rows[0].n);
+    if (prior < A01_RETRY_DELAYS_MIN.length) {
+      const delay = A01_RETRY_DELAYS_MIN.at(prior) ?? 60;
+      await requeue(c, t.id, delay, `A01 cho chạy lại sau ${delay} phút (lần ${prior + 1}/${A01_RETRY_DELAYS_MIN.length}): ${summary}`);
+      return done({ handled: true, level: "a01", action: "retry", reason: `Lỗi kỹ thuật — A01 cho chạy lại sau ${delay} phút (lần ${prior + 1})` }, { delay_min: delay });
+    }
+    await notifyRole(c, t, "admin", `Lỗi kỹ thuật A01 đã thử ${prior} lần: ${t.title}`, `${summary}\n\nA01 đã cho chạy lại ${prior} lần không qua. Quản trị hệ thống kiểm tra, sửa rồi bấm "Chạy lại" trên trang việc.`, `a01:admin:${t.id}`);
+    return done({ handled: true, level: "role", action: "handoff", ownerRole: "admin", reason: `Lỗi kỹ thuật lặp lại sau ${prior} lần chạy lại — giao Quản trị hệ thống` });
+  }
+
+  const runnable = out.proposed_actions.map(asRunnable).filter((x): x is NonNullable<typeof x> => !!x);
+  if (runnable.length) {
+    let i = 0;
+    const started: string[] = [];
+    for (const r of runnable.slice(0, 4)) {
+      i++;
+      const run = await createWorkflowRun(c, { orgId: t.org_id, workflowId: r.workflow_id, params: r.params, createdBy: "agent:A01", runKey: `a01:${t.id}:${i}`, title: WORKFLOWS[r.workflow_id].name });
+      await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [t.id, run.rootId]);
+      started.push(`${r.workflow_id} → ${run.rootId}`);
+    }
+    if (status === "needs_review") await c.query("update kmc.tasks set status = 'succeeded' where id = $1 and status = 'needs_review'", [t.id]);
+    return done({ handled: true, level: "a01", action: "launch", reason: `A01 chạy luôn ${started.length} phương án nội bộ: ${started.join("; ")}` }, { started });
+  }
+
+  const asks = [...out.missing_inputs, ...out.proposed_actions.map((p) => p.description)].filter(Boolean);
+  if (status === "blocked" && asks.length) {
+    // Gom theo người phụ trách; việc có chữ "ngân sách" mới lên CEO.
+    const byRole = new Map<OwnerRole, string[]>();
+    for (const a of asks) { const r = ownerFor(a, t.workflow_id); byRole.set(r, [...(byRole.get(r) ?? []), a]); }
+    if (byRole.size === 1 && byRole.has("ceo")) return done({ handled: false, level: "ceo", action: "escalate_ceo", ownerRole: "ceo", reason: "Cần CEO quyết ngân sách" });
+    byRole.delete("ceo");
+    for (const [role, items] of byRole) {
+      await notifyRole(c, t, role, `A01 giao: ${t.title}`, `${summary}\n\nCần bổ sung:\n- ${items.slice(0, 8).join("\n- ")}\n\nBổ sung xong, việc tự chạy tiếp (hoặc bấm "Chạy lại").`, `a01:${role}:${t.id}`);
+    }
+    const roles = [...byRole.keys()];
+    return done({ handled: true, level: "role", action: "assign", ownerRole: roles[0], reason: `Thiếu dữ liệu — A01 giao ${roles.join(", ")}` }, { roles, asks: asks.slice(0, 8) });
+  }
+
+  if (status === "needs_review") {
+    const role = ownerFor(`${t.title} ${summary}`, t.workflow_id);
+    const owner: OwnerRole = role === "ceo" ? "marketing" : role;
+    await c.query("update kmc.tasks set status = 'succeeded' where id = $1 and status = 'needs_review'", [t.id]);
+    await notifyRole(c, t, owner, `A01 nhận kết quả, giao xem: ${t.title}`, `${summary}\n\nA01 đã nhận kết quả để chuỗi việc chạy tiếp. Người phụ trách xem lại trong ngày.`, `a01:review:${t.id}`);
+    return done({ handled: true, level: "a01", action: "accept", ownerRole: owner, reason: `A01 nhận kết quả cần xem, giao ${owner} xem lại` });
+  }
+
+  // Bị chặn mà không nói thiếu gì → coi như lỗi kỹ thuật lần đầu.
+  await requeue(c, t.id, A01_RETRY_DELAYS_MIN[0], `A01 cho chạy lại: ${summary}`);
+  return done({ handled: true, level: "a01", action: "retry", reason: "Bị chặn không rõ lý do — A01 cho chạy lại sau 10 phút" }, { delay_min: A01_RETRY_DELAYS_MIN[0] });
+}

@@ -96,7 +96,11 @@ export async function buildKpiSnapshot(c: PoolClient, now = new Date()): Promise
   const qaPass = await q1("select count(*)::int n from kmc.content_items where status = 'qa_pass'");
   if (qaPass.n) opportunities.push({ text: `${qaPass.n} bài đã QA pass, có thể gửi duyệt`, owner: "Marketing", due: tomorrow, link: "/content" });
 
-  if (overdue.length) risks.push({ text: `${overdue.length} nhiệm vụ quá hạn`, owner: "CEO/Admin", due: today, link: "/tasks?filter=overdue" });
+  if (overdue.length) risks.push({ text: `${overdue.length} nhiệm vụ quá hạn`, owner: "A01/Admin", due: today, link: "/tasks?filter=overdue" });
+  // A01 tự xử lý vướng mắc trong 24 giờ qua — CEO chỉ xem, không phải duyệt.
+  const a01 = await q1(`select count(*)::int n, count(*) filter (where action = 'retry')::int retry, count(*) filter (where action = 'launch')::int launch,
+      count(*) filter (where action in ('assign','accept','handoff'))::int handed from kmc.a01_decisions where created_at > now() - interval '24 hours' and level <> 'ceo'`);
+  if (a01.n) suggestions.push({ text: `A01 đã tự xử lý ${a01.n} vướng mắc trong 24 giờ: chạy lại ${a01.retry}, chạy phương án ${a01.launch}, giao người phụ trách ${a01.handed}`, owner: "A01", due: today, link: "/settings/agents#a01" });
   const slaBreach = await q1("select count(*)::int n from kmc.leads where stage in ('new','assigned') and sla_due_at < now()");
   if (slaBreach.n) risks.push({ text: `${slaBreach.n} lead quá SLA liên hệ đầu tiên`, owner: "Trưởng Sales", due: today, link: "/crm/leads?sla=breach" });
   const unknownCost = await q1("select count(*)::int n from kmc.cost_reservations where status = 'unknown'");

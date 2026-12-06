@@ -188,11 +188,14 @@ describe("Orchestrator", () => {
       await withOrg(ctxOf(org), (c) => c.query("update kmc.tasks set next_run_at = now() where id = $1", [run.rootId]));
       await runOnce();
     }
-    const t = (await q<{ status: string; attempts: number; last_error: string }>(org, "select status, attempts, last_error from kmc.tasks where id = $1", [run.rootId]))[0];
-    expect(t.status).toBe("failed");
-    expect(t.attempts).toBe(3);
+    const t = (await q<{ status: string; attempts: number; last_error: string; later: boolean }>(org, "select status, attempts, last_error, next_run_at > now() + interval '5 minutes' later from kmc.tasks where id = $1", [run.rootId]))[0];
     expect(calls).toBe(3);
     expect((await q(org, "select * from kmc.dead_letters where source_id = $1", [run.rootId])).length).toBe(1);
+    // after 3 failed attempts A01 decides (CEO 06/12/2026): run again in 10 minutes — no approval for the CEO
+    expect(t).toMatchObject({ status: "queued", attempts: 0, later: true });
+    expect(t.last_error).toContain("A01 cho chạy lại sau 10 phút");
+    expect((await q(org, "select action, level from kmc.a01_decisions where task_id = $1", [run.rootId]))).toEqual([{ action: "retry", level: "a01" }]);
+    expect((await q(org, "select * from kmc.approvals where action_type = 'escalation'")).length).toBe(0);
     // provider rejected before work → reservation released, not charged
     const r = await q<{ status: string }>(org, "select status from kmc.cost_reservations");
     expect(r.every((x) => x.status === "released")).toBe(true);
