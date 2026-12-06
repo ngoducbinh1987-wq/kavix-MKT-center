@@ -34,3 +34,8 @@ Không bịa token, tài khoản, doanh số hay API ở bất kỳ chỗ nào.
 - B11: CEO chọn Zoho Mail. Còn: mật khẩu ứng dụng Zoho → `SMTP_PASS` (+ `SMTP_USER`) trên Vercel.
 - B12: CEO chọn Sales xác nhận đơn trong lead.
 - B04: ngân sách đã duyệt; còn `ANTHROPIC_API_KEY`.
+
+## Cập nhật 07/12/2026 (A11, A01 tự chủ)
+- **Đăng bài live lên kavix.vn**: A01 đã tự duyệt; bài hiện vào kavix.vn dạng NHÁP vì tài khoản WordPress đang là Contributor và `WP_ALLOW_PRODUCTION` chưa bật. Để đăng live: tạo Application Password cho tài khoản quyền Author/Editor, dán vào Vercel (`WP_PRODUCTION_USER`, `WP_PRODUCTION_APP_PASSWORD`), đặt `WP_ALLOW_PRODUCTION=yes`.
+- **MES chỉ-đọc**: A11 đang dùng bản chép MES 06/12/2026 (20 mã F120 + 26 vật liệu). Muốn tự cập nhật hằng ngày cần duyệt `docs/MES_READONLY.md` (view + tài khoản chỉ-đọc trên MES).
+- **Dữ liệu MES cần Kỹ thuật BMT xem**: (1) spec KAVIX F120 ghi vỏ RAL 2004 (cam) trong khi danh mục vật liệu ghi LSZH-O RAL 2004 dùng cho HEIZKA, LSZH-G RAL 6037 dùng cho KAVIX; (2) mọi spec F120 đã phát hành còn ghi chú "Cần pilot và duyệt BOM" hoặc "Rdc tính vượt tham chiếu"; (3) vật liệu CU-020/CU-025 tên ghi Ø0,20/Ø0,25 nhưng spec mua ghi Ø0,24.

@@ -28,3 +28,10 @@ Còn mở: benchmark THẬT (cần API key + giá model đã xác minh) → ch�
 - [~] 3.4 Đã deploy (kavix-mkt-center.vercel.app), biến không bí mật đã đặt, pg_cron mỗi phút, tài khoản CEO đã tạo. CHỜ CEO dán DATABASE_URL + WEBHOOK_SECRET (Chrome không được gõ bí mật) rồi Redeploy
 - [~] 3.5 kavix.vn: Yoast đã tắt sẵn (Rank Math bật). Plugin 0.2.0 đóng gói tại /downloads. CHỜ CEO đăng nhập wp-admin → sao lưu → cài/bật plugin → dán khóa → thử 1 form
 - [x] 3.6 Kho tài liệu: migration 0009 (bucket riêng tư `kavix-tai-lieu`), nhập 67 file (11,96 MB) + 67 dòng brand_assets + 9 knowledge_docs (pending, chờ duyệt). Xem `docs/TAI_LIEU.md`
+
+## Đợt 4 — Phân cấp, A11 Kỹ thuật, tự chủ kinh tế (06–07/12/2026) — XONG
+- A01 tự chốt vướng mắc vận hành (migration 0014), CEO chỉ nhận email việc quan trọng
+- A11 Kỹ thuật KAVIX: W11 hỏi kỹ thuật, W12 ghi chú vật liệu; claim cấu tạo từ MES; trình CEO khi MES không có (migration 0017_a11)
+- A01 tự duyệt đăng bài kavix.vn; tư duy chi phí – lợi ích (src/core/economics.ts)
+- CEO tạm phụ trách kinh doanh (acting_roles)
+- Chạy thật: A11 trả lời F120-KV15S2LZ từ MES, tự phát hiện lệch màu vỏ RAL 2004/6037, trình CEO phương án thử IEC 60331
