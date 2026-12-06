@@ -52,7 +52,9 @@ export async function buildKpiSnapshot(c: PoolClient, now = new Date()): Promise
   const ai = await q1(`select coalesce(sum(cost_vnd),0)::numeric s, count(*) filter (where mode = 'real')::int n from kmc.agent_runs where started_at >= ($1::date at time zone 'Asia/Ho_Chi_Minh')`, [monthStart]);
   const ads = await q1(`select sum(value) s, count(*)::int n from kmc.metrics_daily where metric_name = 'ad_spend_vnd' and date >= $1::date`, [monthStart]);
   const crmLive = live("crm_internal");
-  const ordersLive = ordersAny.n > 0 || live("orders");
+  // Orders come from Sales confirming them in the CRM. The source can be connected (health ok) before the first order exists;
+  // revenue stays N/A until then so the report never shows a 0 that only means "nobody has entered anything yet".
+  const ordersLive = ordersAny.n > 0;
   const adsKnown = (ads.n ?? 0) > 0;
 
   const kpis: Kpi[] = [
