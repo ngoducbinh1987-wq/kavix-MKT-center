@@ -88,9 +88,10 @@ const Answer = z.object({
 
 /** Every number with a decimal in the answer must appear in the MES facts (technical accuracy before style). */
 export function numbersNotInFacts(answer: string, facts: string): string[] {
-  const norm = (x: string) => x.replace(/\./g, "").replace(",", ".");
-  const factNums = new Set((facts.match(/\d+(?:[.,]\d+)?/g) ?? []).map(norm));
-  return [...new Set((answer.match(/\d+[.,]\d+/g) ?? []).filter((n) => !factNums.has(norm(n))))];
+  // "1.5" (tên sản phẩm) và "1,5" (kiểu Việt) là cùng một số; "1.357" có thể là 1357 hoặc 1,357 → xét cả hai cách đọc.
+  const reads = (x: string) => [x.replace(",", "."), x.replace(/\./g, "").replace(",", ".")].map(Number);
+  const factNums = new Set((facts.match(/\d+(?:[.,]\d+)*/g) ?? []).flatMap(reads));
+  return [...new Set((answer.match(/\d+[.,]\d+/g) ?? []).filter((n) => !reads(n).some((v) => factNums.has(v))))];
 }
 
 async function ensureSpecClaims(c: PoolClient, orgId: string, products: MesProduct[]): Promise<string[]> {

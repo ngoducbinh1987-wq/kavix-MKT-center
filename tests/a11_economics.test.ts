@@ -51,6 +51,7 @@ describe("A11 — dữ liệu MES", () => {
     const facts = mesFacts(F120).join("\n");
     expect(numbersNotInFacts("Vỏ dày 0,75 mm, OD 7,04 mm", facts)).toEqual([]);
     expect(numbersNotInFacts("Chịu 750,5 °C", facts)).toEqual(["750,5"]);
+    expect(numbersNotInFacts("Cáp 2 lõi x 1,5 mm² (tên thương mại 1.5mm)", facts)).toEqual([]); // from the sales name "1.5mm"
   });
 
   it("W11: trả lời từ MES, tự lập claim cấu tạo đã duyệt; câu hỏi chống cháy (MES không có) → trình CEO", async () => {
