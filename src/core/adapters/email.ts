@@ -4,7 +4,7 @@ import nodemailer, { type Transporter } from "nodemailer";
 
 export interface SmtpConfig { host: string; port: number; user: string; pass: string; from: string; requireTls: boolean }
 
-export function smtpConfigFromEnv(env: NodeJS.ProcessEnv = process.env): SmtpConfig | null {
+export function smtpConfigFromEnv(env: Record<string, string | undefined> = process.env): SmtpConfig | null {
   const user = env.SMTP_USER?.trim();
   const pass = env.SMTP_PASS;
   if (!user || !pass) return null;

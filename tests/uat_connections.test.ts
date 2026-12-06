@@ -45,9 +45,13 @@ describe("Google service account", () => {
   });
 
   it("daily sync writes GSC + GA4 metrics, is idempotent, and records errors without throwing", async () => {
-    process.env.GOOGLE_SA_JSON = JSON.stringify(SA);
     await q(org, `update kmc.integrations set mode = 'read', config = '{"site_url":"https://kavix.vn/"}' where provider = 'gsc'`);
     await q(org, `update kmc.integrations set mode = 'read', config = '{"property_id":"567496961"}' where provider = 'ga4'`);
+    delete process.env.GOOGLE_SA_JSON;
+    const none = await syncGoogle(org);
+    expect(none.every((r) => !r.ok)).toBe(true);
+    expect(await q(org, "select health, config ? 'last_attempt_at' backoff from kmc.integrations where provider = 'gsc'")).toEqual([{ health: "not_configured", backoff: false }]);
+    process.env.GOOGLE_SA_JSON = JSON.stringify(SA);
     const calls: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       calls.push(String(url));

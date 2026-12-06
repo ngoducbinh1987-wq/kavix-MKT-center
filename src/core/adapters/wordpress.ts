@@ -25,7 +25,7 @@ export function wpConfigFromEnv(env: "staging" | "production"): WpConfig | null 
 }
 
 /** Where approved content goes as a DRAFT (never published by the system). */
-export function wpDraftConfig(env: NodeJS.ProcessEnv = process.env): WpConfig | null {
+export function wpDraftConfig(env: Record<string, string | undefined> = process.env): WpConfig | null {
   const staging = wpConfigFromEnv("staging");
   if (staging) return staging;
   if (env.WP_DRAFTS_ON_PRODUCTION !== "yes") return null;

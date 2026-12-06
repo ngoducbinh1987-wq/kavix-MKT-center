@@ -52,10 +52,14 @@ export async function syncGoogle(orgId: string, opts: { force?: boolean; now?: D
     )).rows as { provider: GoogleProvider; config: Record<string, unknown> }[],
   );
   const out: { provider: string; ok: boolean; rows: number; detail: string }[] = [];
+  if (!sa) {
+    // Not configured yet: say so, but do not start the 20-hour back-off (sync runs as soon as the key is set).
+    if (due.length) await withOrg(ctx, (c) => c.query("update kmc.integrations set health = 'not_configured', last_error = 'Chưa đặt GOOGLE_SA_JSON trên máy chủ' where provider = any($1) and health <> 'not_configured'", [due.map((d) => d.provider)]));
+    return due.map((d) => ({ provider: d.provider, ok: false, rows: 0, detail: "Chưa đặt GOOGLE_SA_JSON trên máy chủ" }));
+  }
   for (const d of due) {
     const { from, to } = range(opts.now);
     try {
-      if (!sa) throw new Error("Chưa đặt GOOGLE_SA_JSON trên máy chủ");
       const { rows, source } = await fetchProvider(sa, d.provider, d.config ?? {}, from, to);
       await withOrg(ctx, async (c) => {
         await saveRows(c, orgId, d.provider, rows, source);
