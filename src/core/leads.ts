@@ -48,7 +48,7 @@ export async function pickSalesOwner(c: PoolClient, province: string | null, cat
   const sales = (await c.query(
     `select u.id, u.provinces, u.categories, u.is_sales_lead,
             (select max(e.created_at) from kmc.lead_events e where e.event_type = 'assigned' and e.note like '%' || u.id::text || '%') as last_assigned
-       from kmc.users u where u.role = 'sales' and u.status = 'active'`,
+       from kmc.users u where (u.role = 'sales' or u.is_sales_lead) and u.status = 'active'`, // CEO may act as head of sales (is_sales_lead)
   )).rows;
   const byLast = (a: { last_assigned: Date | null }, b: { last_assigned: Date | null }) => (a.last_assigned?.getTime() ?? 0) - (b.last_assigned?.getTime() ?? 0);
   if (province) {

@@ -19,9 +19,10 @@ export type OwnerRole = "technical" | "sales" | "marketing" | "admin" | "ceo";
 /** Bảng phân quyền hiển thị cho người dùng (trang Cài đặt → Agent). */
 export const DECISION_RIGHTS: { level: Level; who: string; decides: string[] }[] = [
   { level: "agent", who: "Từng Agent (A02–A10)", decides: ["Thử lại lỗi tạm thời (tối đa 3 lần)", "Tự sửa lỗi QA rồi kiểm tra lại", "Tìm dữ liệu thay thế khi thiếu đầu vào", "Nêu phương án kèm việc cụ thể khi bị chặn"] },
-  { level: "a01", who: "A01 — Giám đốc Marketing AI", decides: ["Lỗi kỹ thuật: cho chạy lại sau 10 phút, rồi 60 phút", "Chạy ngay phương án nội bộ Agent đề xuất (nghiên cứu, tìm đại lý, viết nháp, báo cáo)", "Nhận kết quả cần xem và giao người theo mảng", "Giao việc thiếu dữ liệu cho đúng người phụ trách"] },
-  { level: "role", who: "Người phụ trách mảng", decides: ["Kỹ thuật: chứng từ, thông số, claim", "Kinh doanh: đại lý, chính sách, giá công trình, phản hồi lead", "Marketing: nội dung, kênh", "Quản trị hệ thống: lỗi kỹ thuật A01 đã thử 2 lần"] },
-  { level: "ceo", who: "CEO", decides: ["Mục tiêu", "Ngân sách và hạn mức", "Cam kết giá", "Dừng khẩn cấp"] },
+  { level: "a01", who: "A01 — Giám đốc Marketing AI", decides: ["Lỗi kỹ thuật: cho chạy lại sau 10 phút, rồi 60 phút", "Chạy ngay phương án nội bộ Agent đề xuất (nghiên cứu, tìm đại lý, viết nháp, báo cáo)", "Tự duyệt đăng bài lên kavix.vn khi bài qua QA", "Câu hỏi kỹ thuật giao A11", "Điều tiết chi AI theo nhịp ngân sách; đề xuất chỉnh quảng cáo theo chi phí/kết quả", "Nhận kết quả cần xem và giao người theo mảng"] },
+  { level: "agent", who: "A11 — Kỹ thuật KAVIX", decides: ["Trả lời kỹ thuật bằng dữ liệu MES BMT", "Tự duyệt claim cấu tạo chép từ spec MES đã phát hành", "Ghi chú vật liệu hằng tuần", "Trình CEO phương án khi MES không có dữ liệu"] },
+  { level: "role", who: "Người phụ trách mảng", decides: ["Kinh doanh (CEO tạm phụ trách): đại lý, chính sách, giá công trình, phản hồi lead", "Marketing: nội dung, kênh", "Quản trị hệ thống: lỗi kỹ thuật A01 đã thử 2 lần"] },
+  { level: "ceo", who: "CEO", decides: ["Mục tiêu", "Ngân sách và hạn mức (AI, quảng cáo)", "Cam kết giá", "Phương án kỹ thuật khi MES không có dữ liệu", "Dừng khẩn cấp"] },
 ];
 
 const A01_RETRY_DELAYS_MIN = [10, 60];
@@ -79,7 +80,10 @@ async function record(c: PoolClient, t: Stuck, o: Outcome, detail: Record<string
     [t.org_id, `a01.${o.action}`, t.id, JSON.stringify({ level: o.level, owner_role: o.ownerRole ?? null, reason: o.reason.slice(0, 300) })]);
 }
 
-async function notifyRole(c: PoolClient, t: Stuck, role: OwnerRole, title: string, body: string, key: string) {
+async function notifyRole(c: PoolClient, t: Stuck, roleIn: OwnerRole, title: string, body: string, key: string) {
+  // Vai trò tạm kiêm (org_settings.acting_roles, ví dụ {"sales":"ceo"}: CEO tạm phụ trách kinh doanh).
+  const acting = (await c.query("select value from kmc.org_settings where key = 'acting_roles'")).rows[0]?.value as Record<string, OwnerRole> | undefined;
+  const role: OwnerRole = acting?.[roleIn] ?? roleIn;
   const n = await c.query(
     `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
      select $1, u.id, 'a01_assigned', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = $6
@@ -167,6 +171,20 @@ export async function a01Resolve(c: PoolClient, t: Stuck, status: "blocked" | "n
     for (const a of asks) { const r = ownerFor(a, t.workflow_id); byRole.set(r, [...(byRole.get(r) ?? []), a]); }
     if (byRole.size === 1 && byRole.has("ceo")) return done({ handled: false, level: "ceo", action: "escalate_ceo", ownerRole: "ceo", reason: "Cần CEO quyết ngân sách" });
     byRole.delete("ceo");
+    // Kỹ thuật → giao A11 (AI Kỹ thuật KAVIX) tra MES; A11 chỉ trình CEO phần MES không có.
+    const tech = byRole.get("technical");
+    if (tech?.length) {
+      byRole.delete("technical");
+      let i = 0;
+      for (const q of tech.slice(0, 3)) {
+        i++;
+        const run = await createWorkflowRun(c, { orgId: t.org_id, workflowId: "W11", params: { question: `${q}\n(Bối cảnh: ${t.title} — ${summary.slice(0, 300)})`, from_task: t.id },
+          createdBy: "agent:A01", runKey: `a01:tech:${t.id}:${i}`, title: "Hỏi Kỹ thuật KAVIX" });
+        await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [t.id, run.rootId]);
+      }
+      await record(c, t, { handled: true, level: "a01", action: "delegate", ownerRole: "technical", reason: `A01 giao A11 (Kỹ thuật KAVIX) ${Math.min(3, tech.length)} câu hỏi` }, { status, questions: tech.slice(0, 3) });
+      if (!byRole.size) return { handled: true, level: "a01", action: "delegate", ownerRole: "technical", reason: "A01 giao A11 tra MES" };
+    }
     for (const [role, items] of byRole) {
       await notifyRole(c, t, role, `A01 giao: ${t.title}`, `${summary}\n\nCần bổ sung:\n- ${items.slice(0, 8).join("\n- ")}\n\nBổ sung xong, việc tự chạy tiếp (hoặc bấm "Chạy lại").`, `a01:${role}:${t.id}`);
     }

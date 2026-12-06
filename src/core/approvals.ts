@@ -7,7 +7,7 @@ import { killSwitchActive } from "./control";
 import { latestVersion } from "./content";
 import { createWorkflowRun, requeueBlockedByClaim, WORKFLOWS } from "./workflows";
 
-export type ActionType = "publish_website" | "publish_social" | "outreach" | "claim_new" | "seo_change" | "ads_change" | "price_commit" | "send_external" | "run_plan" | "escalation";
+export type ActionType = "publish_website" | "publish_social" | "outreach" | "claim_new" | "seo_change" | "ads_change" | "price_commit" | "send_external" | "run_plan" | "escalation" | "tech_proposal";
 
 export interface ApprovalRequest {
   orgId: string;
@@ -138,6 +138,15 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
     } else if (sc.root_id) {
       await c.query("update kmc.tasks set status = 'cancelled', last_error = $2 where root_id = $1 and status in ('queued','blocked','needs_review','failed')", [sc.root_id, `CEO dừng: ${note}`.slice(0, 500)]);
     }
+  }
+  if (ap.action_type === "tech_proposal" && decision === "approved") {
+    // CEO duyệt phương án kỹ thuật của A11 → thành ghi chú kỹ thuật đã duyệt (đội marketing/sales dùng được ngay).
+    const sc = (ap.scope ?? {}) as { question?: string; not_in_mes?: string[]; proposal?: { title: string; steps: string[]; why: string } };
+    const body = `Câu hỏi: ${sc.question ?? ""}\nMES chưa có: ${(sc.not_in_mes ?? []).join("; ")}\n\nCEO duyệt phương án "${sc.proposal?.title ?? ""}":\n- ${(sc.proposal?.steps ?? []).join("\n- ")}\nLý do: ${sc.proposal?.why ?? ""}${note ? `\nCEO: ${note}` : ""}`;
+    await c.query(
+      `insert into kmc.knowledge_docs (org_id, doc_type, title, body_text, source_ref, status, hash, uploaded_by, approved_by, approved_at, effective_from)
+       values ($1,'tech_note',$2,$3,$4,'approved',$5,'agent:A11',$6,now(),current_date) on conflict (org_id, source_ref, version) do nothing`,
+      [who.orgId, `CEO duyệt: ${sc.proposal?.title ?? "phương án kỹ thuật"}`.slice(0, 200), body, `tech_proposal:${approvalId}`, sha256(body), who.userId]);
   }
   if (ap.target_type === "company" && ap.action_type === "outreach" && decision === "approved") {
     await c.query("update kmc.companies set outreach_approved = true where id = $1", [ap.target_id]);

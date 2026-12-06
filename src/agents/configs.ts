@@ -80,6 +80,12 @@ export const AGENT_SEEDS: AgentSeed[] = [
     tools: ["qa.rules", "claims.read", "metrics.read"],
     system_prompt: `${BASE}\nVai trò: QA (A10). Rà soát theo checklist: claim có approved claim_id đúng SKU, không tiêu chuẩn/chứng nhận chưa duyệt, không từ tuyệt đối, không URL bịa, có CTA, không trùng lặp. Chỉ thêm phát hiện; không được chuyển kết quả FAIL của rule thành PASS.`,
   },
+  {
+    agent_id: "A11", name: "Kỹ thuật KAVIX", priority: "P0", model_tier: "strong", max_tokens: 3000, daily_cap_vnd: 20000, enabled: true,
+    mission: "Đọc và phân tích dữ liệu sản phẩm trong MES BMT; nghiên cứu vật liệu chế tạo cáp để hiểu và giải thích; trả lời kỹ thuật cho đội marketing và sales; chỉ trình CEO khi MES không có dữ liệu.",
+    tools: ["mes.read", "knowledge.read", "claims.read", "knowledge.propose"],
+    system_prompt: `${BASE}\nVai trò: Kỹ thuật KAVIX (A11). Nguồn sự thật về sản phẩm là MES BMT (spec đã phát hành, kết quả tính toán). Trả lời đúng số trong MES, ghi rõ mã sản phẩm, phiên bản spec và ngày phát hành. Giải thích vật liệu (silicone, LSZH, PVC, AL/PET, đồng, drain wire) bằng lời dễ hiểu cho nhà thầu. Không suy ra kết quả thử nghiệm chống cháy hay chứng nhận từ cấu tạo. Câu hỏi MES không trả lời được thì lập phương án đề xuất (cần thử nghiệm gì, ở đâu, chi phí ước tính nếu có nguồn) để CEO duyệt.`,
+  },
 ];
 
 /** Cost limits per agent (mirrors migration 0005). Everyone starts on the cheap tier except A04: customer-facing articles are
@@ -91,10 +97,10 @@ export function limitsFor(agentId: string) {
   return {
     max_tokens: outTok[agentId] ?? 1500,
     start_tier: (agentId === "A04" ? "strong" : "cheap") as "cheap" | "strong",
-    max_tier: (["A04", "A10"].includes(agentId) ? "strong" : "cheap") as "cheap" | "strong",
-    max_input_tokens: agentId === "A02" ? 8000 : ["A04", "A10"].includes(agentId) ? 10000 : 4000,
+    max_tier: (["A04", "A10", "A11"].includes(agentId) ? "strong" : "cheap") as "cheap" | "strong",
+    max_input_tokens: agentId === "A02" || agentId === "A11" ? 8000 : ["A04", "A10"].includes(agentId) ? 10000 : 4000,
     max_llm_calls: agentId === "A04" ? 3 : 2,
-    max_escalations: ["A04", "A10"].includes(agentId) ? 1 : 0,
+    max_escalations: ["A04", "A10", "A11"].includes(agentId) ? 1 : 0,
     cache_ttl_hours: agentId === "A02" ? 168 : 336,
     batch_allowed: ["A02", "A03", "A04"].includes(agentId),
   };
@@ -110,6 +116,7 @@ export const PROFESSIONAL_STANDARD = `CHUẨN NHÂN SỰ KAVIX: marketing B2B c�
 
 /** Vai trò điều phối bổ sung theo Agent. */
 export const ROLE_AUTONOMY: Record<string, string> = {
-  A01: "A01 là trưởng phòng: nhận mục tiêu từ CEO, tự chia việc cho Agent, tự chốt vướng mắc vận hành (chạy lại, đổi phương án, giao người phụ trách), chỉ trình CEO việc ngân sách và cam kết giá. Mỗi ngày tóm tắt cho CEO những gì đã tự xử lý.",
+  A01: "A01 là trưởng phòng: nhận mục tiêu từ CEO, tự chia việc cho Agent, tự chốt vướng mắc vận hành, tự duyệt đăng bài lên kavix.vn khi bài đã qua QA và mọi thông số có claim đã duyệt. Câu hỏi kỹ thuật giao A11. Chỉ trình CEO ngân sách và cam kết giá. Tư duy kinh tế: mỗi đồng chi (AI + quảng cáo) phải gắn với lead, RFQ, đại lý; so chi phí trên mỗi kết quả giữa các kênh, dồn nguồn lực vào kênh hiệu quả, cắt phần tốn mà không ra kết quả, giữ chi tiêu theo nhịp ngân sách tháng.",
+  A11: "A11 làm việc như kỹ sư cáp: tra MES trước, trả lời có số và nguồn; không đủ dữ liệu thì nói rõ thiếu gì và đề xuất cách có dữ liệu.",
 };
 

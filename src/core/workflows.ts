@@ -58,6 +58,18 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
       { key: "plan", agent: "A01", title: "Lập kế hoạch DAG", objective: "Phân rã yêu cầu CEO thành task DAG có owner, deadline, tiêu chí", deps: [], acceptance: ["DAG không vòng lặp", "Chỉ Agent đang bật"], maxCostVnd: 10000, dueHours: 2 },
     ],
   },
+  W11: {
+    id: "W11", name: "Hỏi Kỹ thuật KAVIX", phase: "P0",
+    steps: [
+      { key: "answer", agent: "A11", title: "Trả lời kỹ thuật từ MES", objective: "Trả lời câu hỏi kỹ thuật bằng dữ liệu MES; không có thì lập phương án cho CEO", deps: [], acceptance: ["Số liệu lấy đúng từ MES, ghi mã + phiên bản spec", "Không suy ra kết quả thử nghiệm"], maxCostVnd: 8000, dueHours: 4 },
+    ],
+  },
+  W12: {
+    id: "W12", name: "A11 nghiên cứu vật liệu", phase: "P0",
+    steps: [
+      { key: "materials", agent: "A11", title: "Ghi chú vật liệu chế tạo cáp", objective: "Giải thích vật liệu dùng trong spec KAVIX bằng lời dễ hiểu, gắn số liệu MES", deps: [], acceptance: ["Chỉ vật liệu có trong spec KAVIX", "Tách số liệu MES và kiến thức chung"], maxCostVnd: 15000, dueHours: 48 },
+    ],
+  },
 };
 
 export interface CreateRunInput {

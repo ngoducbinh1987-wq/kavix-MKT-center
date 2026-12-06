@@ -67,14 +67,16 @@ describe("A01 tự xử lý — không chuyển CEO", () => {
     expect((await q(org, "select * from kmc.approvals where action_type = 'escalation'"))).toHaveLength(0);
   });
 
-  it("thiếu chứng từ → giao Kỹ thuật; thiếu chính sách đại lý → giao Kinh doanh", async () => {
+  it("thiếu chứng từ → giao A11 Kỹ thuật; thiếu chính sách đại lý → giao Kinh doanh", async () => {
     const t = await stuckTask("missing");
     const o = await withOrg(ctxOf(org), (c) => a01Resolve(c, t, "blocked", {
       summary: "Chưa viết được bài F120", proposed_actions: [],
       missing_inputs: ["Biên bản thử nghiệm chống cháy F120 (claim đã duyệt)", "Chính sách chiết khấu đại lý"],
     }));
     expect(o).toMatchObject({ handled: true, level: "role", action: "assign" });
-    expect((await notes("technical")).at(-1)?.kind).toBe("a01_assigned");
+    // technical questions go to A11 (AI Kỹ thuật KAVIX), not to a person
+    expect((await q(org, "select * from kmc.tasks where workflow_id = 'W11' and created_by = 'agent:A01'")).length).toBe(1);
+    expect(await notes("technical")).toHaveLength(0);
     expect((await notes("sales")).at(-1)?.kind).toBe("a01_assigned");
     expect(await notes("ceo")).toHaveLength(0);
   });
@@ -118,7 +120,7 @@ describe("Chỉ ngân sách/giá mới lên CEO", () => {
 
 describe("Email: CEO chỉ nhận việc quan trọng", () => {
   it("CEO không nhận email việc bị chặn/thất bại/giao việc; vẫn nhận báo cáo và việc chỉ CEO quyết", async () => {
-    expect(CEO_KINDS).toEqual(["ceo_report", "plan_proposals", "ceo_decision", "budget_alert", "lead_unassigned"]);
+    expect(CEO_KINDS).toEqual(["ceo_report", "plan_proposals", "ceo_decision", "budget_alert", "lead_assigned", "lead_unassigned"]);
     await withOrg(ctxOf(org), (c) => c.query(`insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key) values
       ($1,$2,'task_failed','x','x','/','m1'), ($1,$2,'approval_pending','x','x','/','m2'), ($1,$2,'a01_assigned','x','x','/','m3'), ($1,$2,'ceo_report','Báo cáo','x','/','report:2026-12-07')`, [org, ceo]));
     process.env.SMTP_USER = "test@local"; process.env.SMTP_PASS = "x"; process.env.SMTP_HOST = "127.0.0.1"; process.env.SMTP_PORT = "1"; process.env.SMTP_REQUIRE_TLS = "no";

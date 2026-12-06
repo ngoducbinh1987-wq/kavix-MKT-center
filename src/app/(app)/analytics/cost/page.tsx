@@ -1,6 +1,7 @@
 import { requirePage, db } from "@/lib/session";
 import { can } from "@/lib/rbac";
 import { costSummary } from "@/core/ai/budget";
+import { costBenefit } from "@/core/economics";
 import { setBudgetAction } from "@/app/actions/domain";
 import { Flash, PageHead, Empty, BackLink, When } from "@/components/ui";
 import { fmtVnd } from "@/lib/util";
@@ -15,6 +16,8 @@ export default async function CostPage({ searchParams }: { searchParams: SP }) {
   const days = [7, 30, 90].includes(Number(sp.days)) ? Number(sp.days) : 30;
   const d = await db(u, async (c) => ({
     s: await costSummary(c, days),
+    cb: await costBenefit(c, days),
+    econ: (await c.query("select created_at, action, reason from kmc.a01_decisions where action in ('cost_cut','cost_restore','escalate_ceo') order by created_at desc limit 5")).rows,
     budgets: (await c.query(`select scope, limit_amount, spent, reserved from kmc.budgets b where approved_by is not null and period_start = kmc.budget_period(scope)
        and scope in ('ai:day','ai:month') order by scope`)).rows,
     daily: (await c.query(`select (created_at at time zone 'Asia/Ho_Chi_Minh')::date d, coalesce(sum(cost_vnd),0)::float cost, count(*) filter (where mode in ('real','batch'))::int paid,
@@ -63,6 +66,16 @@ export default async function CostPage({ searchParams }: { searchParams: SP }) {
           <p className="muted">Token vào {n(t.input_tokens)} · ra {n(t.output_tokens)} · đọc cache {n(t.cache_read_tokens)}</p>
         </section>
       </div>
+
+      <section className="card">
+        <h2>Hiệu quả theo kênh (AI + quảng cáo)</h2>
+        <p className="muted">A01 dùng bảng này để dồn nguồn lực vào kênh ra lead đủ điều kiện và cắt phần tốn mà không ra kết quả. Chưa có kết quả thì ghi N/A, không thay bằng 0.</p>
+        {d.cb.channels.length === 0 ? <Empty>Chưa có chi phí hoặc lead trong kỳ</Empty> : (
+          <div className="table-wrap"><table><thead><tr><th>Kênh</th><th className="num">AI</th><th className="num">Quảng cáo</th><th className="num">Lead</th><th className="num">Đủ ĐK</th><th className="num">đ/lead đủ ĐK</th></tr></thead>
+            <tbody>{d.cb.channels.map((x) => <tr key={x.channel}><td>{x.label}</td><td className="num">{fmtVnd(x.ai_vnd)}</td><td className="num">{fmtVnd(x.ads_vnd)}</td><td className="num">{x.leads}</td><td className="num">{x.qualified}</td><td className="num">{x.cost_per_qualified === null ? "N/A" : fmtVnd(x.cost_per_qualified)}</td></tr>)}</tbody></table></div>
+        )}
+        {d.econ.length > 0 && <ul className="list" style={{ marginTop: 8 }}>{d.econ.map((e, i) => <li key={i}><span className="muted"><When d={e.created_at} /></span> — {e.reason}</li>)}</ul>}
+      </section>
 
       <section className="card">
         <h2>Chi phí trên kết quả</h2>

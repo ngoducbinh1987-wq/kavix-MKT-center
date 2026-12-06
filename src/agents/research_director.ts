@@ -1,3 +1,4 @@
+import { a01Economics } from "@/core/economics";
 import { smtpConfigFromEnv } from "@/core/adapters/email";
 import { z } from "zod";
 import { out, saveArtifact, runArtifact, notifyRoles, aiFeatures, nonUrgent, type Handler } from "./ctx";
@@ -108,6 +109,8 @@ export const a01ResearchSummary: Handler = async (h) =>
 /** A10 — W09 KPI snapshot from real tables only. */
 export const a10Kpi: Handler = async (h) =>
   h.db(async (c) => {
+    // A01 điều tiết chi phí trước khi lập số liệu ngày (nhịp chi AI, quảng cáo không ra kết quả).
+    await a01Economics(c, h.orgId);
     const snap = await buildKpiSnapshot(c);
     const aid = await saveArtifact(c, h, "kpi_snapshot", `KPI ${ictDate()}`, snap);
     const na = snap.kpis.filter((k) => k.value === null).map((k) => k.label);

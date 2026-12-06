@@ -1,6 +1,7 @@
 import type { Handler } from "./ctx";
 import { a07Prospect, a10ProspectQa, a01DealerHandoff } from "./dealer";
 import { a03Brief, a04Draft, a04Revise, a10ContentQa, a01RequestApproval } from "./content";
+import { a11Answer, a11Materials } from "./technical";
 import { a02Research, a10ResearchQa, a01ResearchSummary, a10Kpi, a01CeoReport, a01Plan } from "./research_director";
 
 /** (workflow, step) → handler. A step without a handler is blocked, never faked. */
@@ -19,6 +20,8 @@ const HANDLERS: Record<string, Handler> = {
   "W09:kpi": a10Kpi,
   "W09:report": a01CeoReport,
   "W10:plan": a01Plan,
+  "W11:answer": a11Answer,
+  "W12:materials": a11Materials,
 };
 
 export function handlerFor(workflowId: string | null, stepKey: string | null): Handler | null {

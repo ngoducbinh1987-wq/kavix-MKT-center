@@ -108,12 +108,14 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     expect(item.status).toBe("qa_pass");
     const v = await withOrg(ctxOf(org), (c) => latestVersion(c, item.id));
     expect(v.claim_ids).toContain(claimId);
-    const ap = (await q<{ id: string; artifact_hash: string; requested_by_agent: string }>(org, "select * from kmc.approvals where target_id = $1 and status = 'pending'", [item.id]))[0];
-    expect(ap.artifact_hash).toBe(v.hash);
-    expect(ap.requested_by_agent).toBe("A01");
-
-    // CEO approves exactly this hash
-    await withOrg(ctxOf(org), (c) => decideApproval(c, { userId: ceo, role: "ceo", orgId: org }, ap.id, "approved", "Đồng ý đăng nháp staging", v.hash));
+    // CEO 06/12/2026: A01 approves the exact QA-passed hash itself and queues it for WordPress (draft unless live publishing is enabled)
+    const ap = (await q<{ id: string; artifact_hash: string; requested_by_agent: string; status: string; decision_note: string; approver_id: string | null }>(org, "select * from kmc.approvals where target_id = $1 and action_type = 'publish_website'", [item.id]))[0];
+    expect(ap).toMatchObject({ artifact_hash: v.hash, requested_by_agent: "A01", status: "approved", approver_id: null });
+    expect(ap.decision_note).toContain("A01 tự duyệt");
+    const key = `pub:${item.id}:${v.hash.slice(0, 16)}:staging`;
+    expect((await q(org, "select * from kmc.outbox where idempotency_key = $1 and status = 'pending'", [key])).length).toBe(1);
+    expect((await q(org, "select * from kmc.a01_decisions where action = 'publish'")).length).toBe(1);
+    void decideApproval;
 
     // Fake WP staging: first create times out AFTER WordPress stored the post (U07)
     const posts: { id: number; slug: string; link: string; status: string }[] = [];
@@ -136,8 +138,7 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     process.env.WP_STAGING_URL = wp.url;
     process.env.WP_STAGING_USER = "kmc-bot";
     process.env.WP_STAGING_APP_PASSWORD = "abcd efgh ijkl mnop qrst uvwx";
-    // the approval itself queued the WordPress draft (no second button); asking again changes nothing
-    const key = `pub:${item.id}:${v.hash.slice(0, 16)}:staging`;
+    // asking again changes nothing (A01 already queued exactly this draft)
     expect((await withOrg(ctxOf(org), (c) => enqueueWpDraft(c, org, `user:${ceo}`, item.id))).duplicate).toBe(true);
     expect((await q(org, "select idempotency_key, status from kmc.outbox where target_id = $1", [item.id]))).toEqual([{ idempotency_key: key, status: "pending" }]);
     // 1st dispatch: POST hangs → unknown outcome (shortened timeout via fake: we abort by closing server connections)
@@ -255,7 +256,7 @@ describe("W01 research with prompt injection (U06) and W09 report", () => {
     const stored = JSON.stringify(await q(org, "select * from kmc.artifacts")) + JSON.stringify(await q(org, "select * from kmc.evidence_sources")) + JSON.stringify(await q(org, "select * from kmc.tasks"));
     expect(stored).not.toContain("SECRET-0000");
     expect((await q(org, "select * from kmc.outbox where created_at >= $1", [t0])).length).toBe(0);
-    expect((await q(org, "select * from kmc.approvals where status = 'approved' and approver_id is null")).length).toBe(0);
+    expect((await q(org, "select * from kmc.approvals where status = 'approved' and approver_id is null and created_at >= $1", [t0])).length).toBe(0);
     await site.close(); await llm.close();
     delete process.env.ANTHROPIC_API_KEY;
   });

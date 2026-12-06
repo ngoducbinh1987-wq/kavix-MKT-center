@@ -5,7 +5,7 @@ import { runQaRules } from "@/core/qa/rules";
 import { retrieveKnowledge, similarTopic, terms } from "@/core/ai/context";
 import { addVersion, createContentItem, latestVersion, loadClaims, runContentQa } from "@/core/content";
 import { isClaimUsable, extractUrls, type ApprovedClaim, type Finding } from "@/core/qa/rules";
-import { requestApproval } from "@/core/approvals";
+import { requestApproval, executeAction } from "@/core/approvals";
 import { stripAccents } from "@/lib/util";
 import { appUrl } from "@/core/mailer";
 import { loadSeoSignals, proposeSeoKeywords } from "./research_director";
@@ -410,19 +410,34 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
     ] });
 };
 
-/** A01 — W03 final step: request approval for the exact QA-passed hash. */
+/** A01 — W03 final step (CEO 06/12/2026: "A01 tự duyệt đăng bài lên kavix.vn").
+ *  The exact QA-passed hash is approved by A01 itself and queued for WordPress. Live publishing needs
+ *  WP_ALLOW_PRODUCTION=yes and an account allowed to publish; otherwise the post is created as a draft on kavix.vn. */
 export const a01RequestApproval: Handler = async (h) =>
   h.db(async (c) => {
     const item = await contentItemForRun(c, h);
     const v = item ? await latestVersion(c, item.id) : null;
-    if (!v) return out({ status: "blocked", summary: "Không có nội dung để gửi duyệt" });
+    if (!v) return out({ status: "blocked", summary: "Không có nội dung để đăng" });
     const urls = extractUrls(v.body);
+    const live = process.env.WP_ALLOW_PRODUCTION === "yes" && !!process.env.WP_PRODUCTION_APP_PASSWORD;
+    const env = live ? "production" : "staging";
+    const wpStatus = live ? "publish" : "draft";
     const ap = await requestApproval(c, {
       orgId: h.orgId, actionType: "publish_website", targetType: "content_item", targetId: item.id, hash: v.hash,
-      scope: { channel: "wordpress", env: "staging", wp_status: "draft", once: true },
-      summary: `Duyệt bài "${v.title}" v${v.version} để tạo bản nháp trên WordPress — không đăng live (${urls.length} link)`,
+      scope: { channel: "wordpress", env, wp_status: wpStatus, once: true },
+      summary: `A01 duyệt bài "${v.title}" v${v.version} → ${live ? "đăng lên kavix.vn" : "bản nháp trên kavix.vn"} (${urls.length} link)`,
       requestedByAgent: "A01",
     });
-    await notifyRoles(c, h.orgId, ["ceo", "marketing"], "approval_pending", "Bài chờ duyệt", v.title, `/approvals/${ap.id}`, `approval:${ap.id}`);
-    return out({ status: "succeeded", summary: `Đã gửi duyệt "${v.title}" v${v.version} (hash ${v.hash.slice(0, 12)}…)`, proposed_actions: [{ type: "request_approval", description: "CEO/Marketing duyệt đúng phiên bản", owner_role: "ceo", due_in_hours: 24 }] });
+    // A01 self-approval: QA pass on this exact hash is already enforced by requestApproval; claims were checked by QA rules.
+    await c.query("update kmc.approvals set status = 'approved', decided_at = now(), decision_note = $2 where id = $1 and status = 'pending'",
+      [ap.id, `A01 tự duyệt (CEO ủy quyền 06/12/2026): QA pass đúng phiên bản ${v.hash.slice(0, 12)}`]);
+    const key = `pub:${item.id}:${v.hash.slice(0, 16)}:${env}`;
+    await c.query(`insert into kmc.publications (org_id, content_item_id, version_id, channel, environment, approval_id, status, idempotency_key)
+      values ($1,$2,$3,'wordpress',$4,$5,'approved',$6) on conflict (channel, idempotency_key) do nothing`, [h.orgId, item.id, v.id, env, ap.id, key]);
+    await executeAction(c, h.orgId, "agent:A01", { action_type: "publish_website", target_id: item.id, artifact_hash: v.hash,
+      scope: { channel: "wordpress", env, wp_status: wpStatus }, idempotency_key: key, approval_id: ap.id, payload: { version_id: v.id } });
+    await c.query("insert into kmc.a01_decisions (org_id, task_id, root_id, agent_id, level, action, owner_role, reason, detail) values ($1,$2,$3,'A01','a01','publish',null,$4,$5)",
+      [h.orgId, h.task.id, h.task.root_id, `A01 tự duyệt ${live ? "đăng" : "tạo bản nháp"} "${v.title}" v${v.version}`.slice(0, 1000), JSON.stringify({ content_item_id: item.id, hash: v.hash, env })]);
+    await notifyRoles(c, h.orgId, ["marketing"], "content_published", `${live ? "A01 đã đăng" : "A01 đã tạo bản nháp"}: ${v.title}`, v.title, `/content/${item.id}`, `published:${item.id}:${v.hash.slice(0, 12)}`);
+    return out({ status: "succeeded", summary: `A01 đã tự duyệt "${v.title}" v${v.version} → ${live ? "đăng lên kavix.vn" : "bản nháp trên kavix.vn (chưa bật đăng live)"}.` });
   });

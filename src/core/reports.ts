@@ -1,3 +1,4 @@
+import { costBenefit } from "./economics";
 import type { PoolClient } from "pg";
 import { ictDate } from "@/lib/util";
 
@@ -100,6 +101,14 @@ export async function buildKpiSnapshot(c: PoolClient, now = new Date()): Promise
   // A01 tự xử lý vướng mắc trong 24 giờ qua — CEO chỉ xem, không phải duyệt.
   const a01 = await q1(`select count(*)::int n, count(*) filter (where action = 'retry')::int retry, count(*) filter (where action = 'launch')::int launch,
       count(*) filter (where action in ('assign','accept','handoff'))::int handed from kmc.a01_decisions where created_at > now() - interval '24 hours' and level <> 'ceo'`);
+  // Hiệu quả chi phí 30 ngày theo kênh (AI + quảng cáo) — A01 dùng để dồn nguồn lực vào kênh ra kết quả.
+  const cb = await costBenefit(c, 30);
+  const fmt = (x: number | null) => (x === null ? "N/A" : `${Math.round(x).toLocaleString("vi-VN")} đ`);
+  for (const ch of cb.channels.filter((x) => x.cost_vnd > 0 || x.leads > 0).slice(0, 4)) {
+    suggestions.push({ text: `${ch.label}: chi ${fmt(ch.cost_vnd)} (AI ${fmt(ch.ai_vnd)}, quảng cáo ${fmt(ch.ads_vnd)}) → ${ch.leads} lead, ${ch.qualified} đủ điều kiện; ${fmt(ch.cost_per_qualified)}/lead đủ điều kiện`, owner: "A01", due: tomorrow, link: "/analytics/cost" });
+  }
+  const econ = (await c.query("select reason from kmc.a01_decisions where action in ('cost_cut','cost_restore') and created_at > now() - interval '24 hours' order by created_at desc limit 2")).rows;
+  for (const e of econ) suggestions.push({ text: e.reason, owner: "A01", due: today, link: "/analytics/cost" });
   const noOwner = await q1(`select count(distinct d.owner_role)::int n, string_agg(distinct d.owner_role, ', ') roles from kmc.a01_decisions d
       where d.created_at > now() - interval '7 days' and d.action in ('assign','handoff','accept') and d.owner_role is not null
         and not exists (select 1 from kmc.users u where u.status = 'active' and u.role = d.owner_role)`);

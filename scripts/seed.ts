@@ -16,8 +16,9 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
       `insert into kmc.organizations (slug, name) values ('kavix', 'KAVIX') on conflict (slug) do update set name = excluded.name returning id`,
     )).rows[0].id as string;
 
-    const hasAgents = (await c.query("select 1 from kmc.agent_configs where org_id = $1 limit 1", [org])).rowCount;
-    for (const a of hasAgents ? [] : AGENT_SEEDS) {
+    // Add agents the org does not have yet (e.g. A11 added 06/12/2026); existing agents keep their versions.
+    const have = new Set((await c.query("select distinct agent_id from kmc.agent_configs where org_id = $1", [org])).rows.map((r) => r.agent_id as string));
+    for (const a of AGENT_SEEDS.filter((x) => !have.has(x.agent_id))) {
       const l = limitsFor(a.agent_id);
       await c.query(
         `insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by,
@@ -35,6 +36,7 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
       { name: "Tìm đại lý 08:00 ngày làm việc", cron: "0 8 * * 1-5", wf: "W02", enabled: false, params: { provinces: [] } },
       { name: "SEO brief thứ Hai/Năm 09:00", cron: "0 9 * * 1,4", wf: "W03", enabled: false, params: {} },
       { name: "Nghiên cứu thị trường thứ Hai 06:00", cron: "0 6 * * 1", wf: "W01", enabled: false, params: {} },
+      { name: "A11 ghi chú vật liệu thứ Hai 08:30", cron: "30 8 * * 1", wf: "W12", enabled: true, params: {} },
     ];
     for (const s of schedules) {
       await c.query(

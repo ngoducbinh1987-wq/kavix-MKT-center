@@ -24,6 +24,7 @@ export const PERMISSIONS = {
   "approval.decide.price_commit": ["ceo", "sales"],
   "approval.decide.run_plan": ["ceo"],
   "approval.decide.escalation": ["ceo"],
+  "approval.decide.tech_proposal": ["ceo"],
   "content.read": ALL,
   "content.edit": ["ceo", "marketing"],
   "content.request_approval": ["ceo", "marketing"],

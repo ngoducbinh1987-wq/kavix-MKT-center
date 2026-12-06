@@ -4,6 +4,7 @@
    Tasks are only STARTED while enough time is left for the slowest step (model timeout 90–150 s), so a function is
    not killed mid-call. If it is anyway, the lease expires and the reaper re-queues the task (at-least-once, idempotent steps). */
 import { escalateStaleApprovals, a01SweepEscalations } from "@/core/escalation";
+import { syncMes } from "@/core/mes";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds } from "./runner";
 import { syncGoogle } from "@/core/sync";
 import { emailNotifications } from "@/core/mailer";
@@ -42,6 +43,7 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     for (const id of await defaultOrgIds()) n += (await syncGoogle(id)).filter((r) => r.ok).length;
     return n;
   }, 0);
+  await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);
   const tasks = await drainReady(t0, opts.windowMs ?? START_WINDOW_MS, opts.maxTasks ?? MAX_TASKS, errors);
   await step("escalation", async () => {
     let n = 0;
