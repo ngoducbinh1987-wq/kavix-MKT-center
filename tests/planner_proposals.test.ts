@@ -6,7 +6,7 @@ import { notificationBody } from "@/core/ai/schema";
 import { bodyHtml } from "@/core/mailer";
 import { classifyIntent } from "@/agents/content";
 import { planEscalation } from "@/core/escalation";
-import { buildRequestBody, parseProviderResponse, thinkingFor } from "@/core/ai/gateway";
+import { buildRequestBody, parseProviderResponse, thinkingFor, usageOf } from "@/core/ai/gateway";
 
 const BASE = "https://kavix-mkt-center.vercel.app";
 const sig = (p: Partial<SeoSignals & { targetProvinces: string[] }> = {}): SeoSignals & { targetProvinces: string[] } => ({
@@ -184,5 +184,11 @@ describe("Gọi Claude 5.5: không ép tool_choice, không tốn token thinking"
     expect(() => parseProviderResponse("anthropic", { id: "m2", content: [{ type: "text", text: "không có" }], usage: { input_tokens: 1, output_tokens: 1 } }, null)).toThrow();
     // bị cắt vì hết trần token → báo đúng nguyên nhân, không báo "sai schema"
     expect(() => parseProviderResponse("anthropic", { id: "m3", stop_reason: "max_tokens", content: [{ type: "tool_use", input: {} }], usage: { input_tokens: 1, output_tokens: 2500 } }, null)).toThrow(/trần 2500 token/);
+  });
+  it("lấy được số token của lần gọi đã trả tiền kể cả khi kết quả không dùng được (để quyết toán ngân sách đúng)", () => {
+    const truncated = { id: "m3", stop_reason: "max_tokens", content: [{ type: "tool_use", input: {} }], usage: { input_tokens: 1200, output_tokens: 2000, cache_read_input_tokens: 300 } };
+    expect(usageOf("anthropic", truncated)).toEqual({ input: 1200, output: 2000, cacheRead: 300, cacheWrite: 0 });
+    expect(usageOf("openai", { usage: { prompt_tokens: 100, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 40 } } })).toEqual({ input: 60, output: 50, cacheRead: 40, cacheWrite: 0 });
+    expect(usageOf("anthropic", { error: "x" })).toBeNull();
   });
 });

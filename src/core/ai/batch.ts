@@ -1,6 +1,6 @@
 import { withOrg, withSystem } from "@/lib/db";
 import { redactSecretsInText } from "@/lib/audit";
-import { costVnd, parseProviderResponse, providerHeaders, providerUrl, keyEnvFor } from "./gateway";
+import { costVnd, parseProviderResponse, providerHeaders, providerUrl, keyEnvFor, usageOf } from "./gateway";
 import { checkBudgetAlerts } from "./budget";
 
 /** Batch API processor (Anthropic Message Batches / OpenAI Batch). Non-urgent requests are collected, submitted together,
@@ -152,6 +152,9 @@ async function pollSubmitted(orgId: string): Promise<number> {
           await c.query("update kmc.llm_batch_items set status = 'succeeded', done_at = now() where id = $1", [it.id]);
           n++;
         } catch (e) {
+          // still billed (e.g. truncated output): count its real cost so the budget stays true
+          const u = usageOf(b.provider, line.body);
+          if (u && price) actual += costVnd(price, u, true);
           await c.query("update kmc.llm_batch_items set status = 'failed', error = $2, done_at = now() where id = $1", [it.id, String((e as Error).message).slice(0, 200)]);
         }
       }

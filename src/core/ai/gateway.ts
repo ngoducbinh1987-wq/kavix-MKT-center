@@ -284,6 +284,19 @@ export function parseProviderResponse(provider: string, j: unknown, requestId: s
   return { json, inputTokens: r.usage.prompt_tokens - cached, outputTokens: r.usage.completion_tokens, cacheReadTokens: cached, cacheWriteTokens: 0, requestId: requestId ?? r.id };
 }
 
+/** Token usage of a provider response, read before any parsing that may throw — a paid call must always be settled with its real cost. */
+export function usageOf(provider: string, j: unknown): { input: number; output: number; cacheRead: number; cacheWrite: number } | null {
+  const u = (j as { usage?: Record<string, number | { cached_tokens?: number } | undefined> } | null)?.usage;
+  if (!u) return null;
+  if (provider === "anthropic") {
+    if (typeof u.input_tokens !== "number" || typeof u.output_tokens !== "number") return null;
+    return { input: u.input_tokens, output: u.output_tokens, cacheRead: Number(u.cache_read_input_tokens ?? 0), cacheWrite: Number(u.cache_creation_input_tokens ?? 0) };
+  }
+  if (typeof u.prompt_tokens !== "number" || typeof u.completion_tokens !== "number") return null;
+  const cached = Number((u.prompt_tokens_details as { cached_tokens?: number } | undefined)?.cached_tokens ?? 0);
+  return { input: u.prompt_tokens - cached, output: u.completion_tokens, cacheRead: cached, cacheWrite: 0 };
+}
+
 export function providerUrl(provider: string, path: string) {
   const base = provider === "anthropic" ? (process.env.ANTHROPIC_API_BASE ?? "https://api.anthropic.com") : (process.env.OPENAI_API_BASE ?? "https://api.openai.com");
   return base.replace(/\/+$/, "") + path;
@@ -406,8 +419,10 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       });
       const started = Date.now();
       let settled = false;
+      let paid: ReturnType<typeof usageOf> = null;
       try {
         const res = await postJson(providerUrl(route.provider, route.provider === "anthropic" ? "/v1/messages" : "/v1/chat/completions"), providerHeaders(route.provider), body, input.timeoutMs ?? 90_000);
+        paid = usageOf(route.provider, res.json);
         const p = parseProviderResponse(route.provider, res.json, res.requestId);
         const cost = costVnd(price, { input: p.inputTokens, output: p.outputTokens, cacheRead: p.cacheReadTokens, cacheWrite: p.cacheWriteTokens });
         const fullPrice = costVnd({ ...price, cache_read_usd_per_mtok: null, cache_write_usd_per_mtok: null }, { input: p.inputTokens + p.cacheReadTokens, output: p.outputTokens, cacheRead: 0, cacheWrite: p.cacheWriteTokens });
@@ -436,7 +451,15 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       } catch (e) {
         if (!settled) {
           if (e instanceof ProviderRejected) await withOrg(ctx, (c) => c.query("select kmc.release_budget($1)", [reservationId]));
-          else await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, null)", [reservationId])); // cost unknown → blocks spend until reconciled
+          else if (paid) {
+            // the provider answered and billed us, but the answer was unusable (truncated / no tool output): settle the real cost
+            const cost = costVnd(price, paid);
+            spent += cost;
+            await withOrg(ctx, async (c) => {
+              await c.query("select kmc.settle_budget($1, $2)", [reservationId, Math.round(cost * 100) / 100]);
+              await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "real", escalated, request_hash: rh, input_tokens: paid!.input, output_tokens: paid!.output, cache_read_tokens: paid!.cacheRead, cache_write_tokens: paid!.cacheWrite, cost_vnd: cost, latency_ms: Date.now() - started, quality_ok: false, error_code: e instanceof AppError ? e.code : "PARSE_FAILED" });
+            });
+          } else await withOrg(ctx, (c) => c.query("select kmc.settle_budget($1, null)", [reservationId])); // cost unknown → blocks spend until reconciled
         }
         throw e;
       }
