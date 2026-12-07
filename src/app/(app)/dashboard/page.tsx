@@ -10,6 +10,7 @@ import { fmtVnd, fmtDateTime } from "@/lib/util";
 import { PageHead, Empty } from "@/components/ui";
 import { campaignFunnels, marketingTotals } from "@/core/crm/funnel";
 import { CHARTERS, agentPerformance } from "@/agents/charter";
+import { pilotStatus } from "@/core/engine/pilot";
 
 const pct = (x: number | null) => (x == null ? "—" : `${Math.round(x * 100)}%`);
 const num = (x: number | null, unit?: string) => (x == null ? "—" : unit === "vnd" ? fmtVnd(x) : Math.round(x).toLocaleString("vi-VN"));
@@ -59,7 +60,8 @@ export default async function Dashboard() {
     const risks = (await c.query(`select kind, payload, detected_at from kmc.events where ((kind = 'health_issue' and needs_ceo) or kind in ('campaign_underperforming','goal_behind','lead_sla_overdue'))
                                     and detected_at > now() - interval '7 days' order by needs_ceo desc, priority desc, detected_at desc limit 8`)).rows as { kind: string; payload: Record<string, unknown>; detected_at: Date }[];
     const perf = await agentPerformance(c);
-    return { goals, funnel, prospects, byProv, money, cb, ai, auto, a01, ceo, engine, idle, evals, bench, camps, mkt, plan, risks, perf };
+    const pilot = await pilotStatus(c);
+    return { goals, funnel, prospects, byProv, money, cb, ai, auto, a01, ceo, engine, idle, evals, bench, camps, mkt, plan, risks, perf, pilot };
   });
   const m = monthStart(ictDate());
   const monthGoals = d.goals.filter((g) => g.period === "month" && g.period_start === m);
@@ -74,6 +76,16 @@ export default async function Dashboard() {
       <section className="card" style={{ marginBottom: 12 }}>
         <h2>Việc cần CEO quyết ({d.ceo.length})</h2>
         {d.ceo.length ? <ul>{d.ceo.map((a) => <li key={a.id}><Link href={`/approvals/${a.id}`}>{a.summary}</Link> <span className="muted">({fmtDateTime(a.created_at)})</span></li>)}</ul> : <Empty>Không có việc nào cần CEO quyết.</Empty>}
+      </section>
+
+      <section className="card" style={{ marginBottom: 12 }}>
+        <h2>Vận hành thử 30 ngày ({d.pilot.start.split("-").reverse().join("/")} → {d.pilot.end.split("-").reverse().join("/")}, đã qua {Math.round(d.pilot.elapsed * 100)}%)</h2>
+        <table className="table"><thead><tr><th>Chỉ tiêu</th><th>Mục tiêu</th><th>Thực tế</th><th></th></tr></thead><tbody>
+          {d.pilot.rows.map((r) => <tr key={r.key}><td>{r.label}</td><td>{r.dir === "max" ? "≤ " : r.unit === "pct" ? "≥ " : ""}{r.target}{r.unit === "pct" ? "%" : ""}</td>
+            <td>{r.actual === null ? "N/A" : `${r.actual.toLocaleString("vi-VN")}${r.unit === "pct" ? "%" : ""}`}</td>
+            <td>{r.on_track === null ? "" : <span className={`chip ${r.on_track ? "ok" : "warn"}`}>{r.on_track ? "đúng nhịp" : "chưa đạt"}</span>}</td></tr>)}
+        </tbody></table>
+        <p className="muted">Mục tiêu: {d.pilot.source}. Thực tế đo từ dữ liệu thật; lead thử và bài benchmark không tính.</p>
       </section>
 
       <section className="card" style={{ marginBottom: 12 }}>

@@ -62,7 +62,7 @@ export async function promoteLessons(c: PoolClient, orgId: string): Promise<numb
   let n = 0;
   for (const l of cand) {
     if (worst < PASS_MARK) { await c.query("update kmc.lessons set test_score = $2, updated_at = now() where id = $1", [l.id, worst]); continue; }
-    await c.query("update kmc.lessons set status = 'active', test_score = $2, updated_at = now() where id = $1", [l.id, worst]);
+    await c.query("update kmc.lessons set status = 'active', test_score = $2, activated_at = now(), updated_at = now() where id = $1", [l.id, worst]);
     await c.query("insert into kmc.a01_decisions (org_id, agent_id, level, action, reason, detail) values ($1,'A01','a01','accept',$2,$3)",
       [orgId, `Áp dụng bài học (${l.support} trường hợp, kiểm tra năng lực thấp nhất ${worst}/100): ${l.lesson}`, JSON.stringify({ lesson_id: l.id, scope: l.scope })]);
     n++;
@@ -73,4 +73,40 @@ export async function promoteLessons(c: PoolClient, orgId: string): Promise<numb
 /** Bài học đang áp dụng cho một phạm vi (đưa vào nhiệm vụ tiếp theo). */
 export async function activeLessons(c: PoolClient, scope: string, limit = 6): Promise<string[]> {
   return (await c.query("select lesson from kmc.lessons where status = 'active' and scope = $1 order by support desc limit $2", [scope, limit])).rows.map((r) => r.lesson as string);
+}
+
+/** V2.1: đo hiệu quả bài học trên ĐẦU RA THẬT (không chỉ bộ test cố định).
+ *  Với bài học từ QA (phạm vi W03): tỉ lệ bản nháp đầu (version 1) bị chặn bởi đúng lỗi đó, trước và sau khi áp dụng.
+ *  Đủ mẫu (≥ MIN_AFTER bản sau áp dụng): giảm → hiệu quả; tăng rõ → không hiệu quả → A01 thu hồi, ghi quyết định. */
+export const MIN_AFTER = 5;
+export async function measureLessonEffects(c: PoolClient, orgId: string): Promise<{ measured: number; retired: number }> {
+  const rules = Object.entries(QA_LESSON);
+  const ls = (await c.query("select id, lesson, activated_at from kmc.lessons where status = 'active' and source = 'qa' and scope = 'workflow:W03' and activated_at is not null")).rows;
+  let measured = 0, retired = 0;
+  for (const l of ls) {
+    const codes = rules.filter(([, txt]) => txt === l.lesson).map(([code]) => code);
+    if (!codes.length) continue;
+    const r = (await c.query(`
+      with first_drafts as (
+        select q.id, q.reviewed_at, q.findings from kmc.qa_checks q join kmc.content_versions v on v.id = q.artifact_ref
+          join kmc.content_items ci on ci.id = v.content_item_id
+         where v.version = 1 and q.mode like 'rules%' and q.reviewed_at > $1::timestamptz - interval '30 days')
+      select (reviewed_at >= $1) after, count(*)::int n,
+             count(*) filter (where exists (select 1 from jsonb_array_elements(findings) f where f->>'rule' = any($2) and f->>'severity' = 'fail'))::int hit
+        from first_drafts group by 1`, [l.activated_at, codes])).rows as { after: boolean; n: number; hit: number }[];
+    const b = r.find((x) => !x.after) ?? { n: 0, hit: 0 }, a = r.find((x) => x.after) ?? { n: 0, hit: 0 };
+    const rb = b.n ? b.hit / b.n : null, ra = a.n ? a.hit / a.n : null;
+    let verdict = "measuring";
+    if (a.n >= MIN_AFTER && rb !== null && ra !== null) verdict = ra < rb ? "effective" : ra > rb + 0.1 ? "ineffective" : "no_change";
+    const effect = { rules: codes, before: { drafts: b.n, blocked: b.hit, rate: rb }, after: { drafts: a.n, blocked: a.hit, rate: ra }, verdict, measured_at: new Date().toISOString() };
+    await c.query("update kmc.lessons set effect = $2, updated_at = now() where id = $1", [l.id, JSON.stringify(effect)]);
+    measured++;
+    if (verdict === "ineffective") {
+      await c.query("update kmc.lessons set status = 'retired', updated_at = now() where id = $1", [l.id]);
+      await c.query("insert into kmc.a01_decisions (org_id, agent_id, level, action, reason, detail) values ($1,'A01','a01','retire',$2,$3)",
+        [orgId, `Thu hồi bài học không hiệu quả trên bài thật (lỗi ${codes.join(",")}: ${Math.round(rb! * 100)}% → ${Math.round(ra! * 100)}%): ${l.lesson}`, JSON.stringify({ lesson_id: l.id, effect })]);
+      retired++;
+    }
+  }
+  return { measured, retired };
 }

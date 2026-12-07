@@ -142,9 +142,9 @@ async function pollSubmitted(orgId: string): Promise<number> {
           let p: ReturnType<typeof parseProviderResponse>;
           try { p = parseProviderResponse(b.provider, line.body, null); } catch (e) {
             await c.query(
-              `insert into kmc.llm_calls (org_id, task_id, campaign_id, agent_id, purpose, provider, model, tier, mode, request_hash, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_vnd, quality_ok, error_code)
-               values ($1,$2,$3,$4,$5,$6,$7,$8,'batch',$9,$10,$11,$12,$13,$14,false,$15)`,
-              [orgId, it.task_id, it.campaign_id, it.agent_id, it.purpose, b.provider, b.model, it.tier, it.request_hash, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, Math.round(cost * 100) / 100, (e as { code?: string }).code ?? "ERROR"],
+              `insert into kmc.llm_calls (org_id, task_id, campaign_id, agent_id, purpose, provider, model, tier, mode, request_hash, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_vnd, quality_ok, error_code, web_searches)
+               values ($1,$2,$3,$4,$5,$6,$7,$8,'batch',$9,$10,$11,$12,$13,$14,false,$15,$16)`,
+              [orgId, it.task_id, it.campaign_id, it.agent_id, it.purpose, b.provider, b.model, it.tier, it.request_hash, usage.input, usage.output, usage.cacheRead, usage.cacheWrite, Math.round(cost * 100) / 100, (e as { code?: string }).code ?? "ERROR", usage.webSearches ?? 0],
             );
             throw e;
           }
@@ -154,9 +154,9 @@ async function pollSubmitted(orgId: string): Promise<number> {
             [orgId, it.request_hash, b.provider, b.model, JSON.stringify(p.json), p.inputTokens, p.outputTokens, cost, Math.max(24, it.cache_ttl_hours)],
           );
           await c.query(
-            `insert into kmc.llm_calls (org_id, task_id, campaign_id, agent_id, purpose, provider, model, tier, mode, request_hash, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_vnd, saved_vnd)
-             values ($1,$2,$3,$4,$5,$6,$7,$8,'batch',$9,$10,$11,$12,$13,$14,$15)`,
-            [orgId, it.task_id, it.campaign_id, it.agent_id, it.purpose, b.provider, b.model, it.tier, it.request_hash, p.inputTokens, p.outputTokens, p.cacheReadTokens, p.cacheWriteTokens, Math.round(cost * 100) / 100, Math.round((full - cost) * 100) / 100],
+            `insert into kmc.llm_calls (org_id, task_id, campaign_id, agent_id, purpose, provider, model, tier, mode, request_hash, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_vnd, saved_vnd, web_searches)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,'batch',$9,$10,$11,$12,$13,$14,$15,$16)`,
+            [orgId, it.task_id, it.campaign_id, it.agent_id, it.purpose, b.provider, b.model, it.tier, it.request_hash, p.inputTokens, p.outputTokens, p.cacheReadTokens, p.cacheWriteTokens, Math.round(cost * 100) / 100, Math.round((full - cost) * 100) / 100, usage.webSearches ?? 0],
           );
           await c.query("update kmc.llm_batch_items set status = 'succeeded', done_at = now() where id = $1", [it.id]);
           n++;

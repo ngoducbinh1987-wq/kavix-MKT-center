@@ -4,6 +4,7 @@ import { a03Brief, a04Draft, a04Revise, a10ContentQa, a01RequestApproval } from 
 import { a02ArticleResearch } from "./article_research";
 import { a11Answer, a11Materials } from "./technical";
 import { a01CampaignOptimize } from "./campaign";
+import { a07Discover } from "./prospecting";
 import { a01Answer } from "./ceo_answer";
 import { a02Research, a10ResearchQa, a01ResearchSummary, a10Kpi, a01CeoReport, a01Plan } from "./research_director";
 
@@ -27,6 +28,7 @@ const HANDLERS: Record<string, Handler> = {
   "W11:answer": a11Answer,
   "W12:materials": a11Materials,
   "W13:optimize": a01CampaignOptimize,
+  "W15:discover": a07Discover,
   "W14:answer": a01Answer,
 };
 

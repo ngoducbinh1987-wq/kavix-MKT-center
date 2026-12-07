@@ -1,0 +1,145 @@
+/* KMC V2.1 — W15:discover (A07): tự tìm 5–10 doanh nghiệp tiềm năng mới mỗi ngày bằng tìm kiếm web, không cần CEO đưa URL.
+   Code chọn mục tiêu (tỉnh × nhóm khách đang ít hồ sơ nhất), AI tìm và trích hồ sơ CÔNG TY (không lấy thông tin cá nhân),
+   code giữ lại chỉ doanh nghiệp có URL nguồn nằm trong kết quả tìm kiếm thật của lượt gọi đó, rồi nhập bằng đúng bộ
+   chuẩn hóa – gộp trùng – chấm điểm của A07, gắn sản phẩm KAVIX phù hợp + phương án tiếp cận, giao Sales phụ trách tỉnh.
+   KHÔNG liên hệ khách: cho phép liên hệ vẫn do CEO duyệt. */
+import { z } from "zod";
+import type { PoolClient } from "pg";
+import { out, saveArtifact, type Handler } from "./ctx";
+import { CATEGORIES, normalizeCompany, type RawCompany } from "@/core/dealer/normalize";
+import { importCompanies, getScoreTargets } from "@/core/dealer/import";
+import { productFit, companyNextAction } from "@/core/crm/score";
+import { pickSalesOwner } from "@/core/leads";
+import { hostOf, normUrl } from "@/core/expert";
+
+export const DISCOVER_RULE_VERSION = "discover-v1-2026-12-07";
+/** Nhóm khách mục tiêu V2.1: nhà phân phối, đại lý điện, nhà thầu PCCC, M&E, ELV/BMS. */
+export const DISCOVER_CATEGORIES = ["npp_tinh", "dai_ly_vat_tu_dien", "nha_thau_pccc", "nha_thau_me", "nha_thau_bms", "dai_ly_pccc"] as const;
+const QUERY_HINT: Record<string, string> = {
+  npp_tinh: "nhà phân phối dây cáp điện, thiết bị điện cấp tỉnh",
+  dai_ly_vat_tu_dien: "cửa hàng / đại lý vật tư thiết bị điện",
+  nha_thau_pccc: "công ty thi công lắp đặt phòng cháy chữa cháy (PCCC)",
+  nha_thau_me: "nhà thầu cơ điện M&E",
+  nha_thau_bms: "nhà thầu hệ thống điện nhẹ ELV / BMS / camera / âm thanh thông báo",
+  dai_ly_pccc: "đại lý thiết bị báo cháy, chữa cháy",
+};
+/** Trang không dùng làm nguồn hồ sơ: đối thủ, sàn, mạng xã hội, trang việc làm cá nhân. */
+const BAD_HOST = /(cadivi|cadisun|lioa|goldcup|tranphu|thinhphat|taya|kavix|heizka|shopee|lazada|tiki|facebook|youtube|tiktok|zalo\.me|linkedin)/i;
+
+const Company = z.object({
+  legal_name: z.string().min(3).max(200),
+  province: z.string().max(60),
+  category: z.enum(Object.keys(CATEGORIES) as [string, ...string[]]),
+  website: z.string().max(200).nullable().optional(),
+  business_phone: z.string().max(30).nullable().optional().describe("SĐT công ty / tổng đài đăng công khai; KHÔNG lấy số di động cá nhân"),
+  tax_code: z.string().max(20).nullable().optional(),
+  address: z.string().max(300).nullable().optional(),
+  evidence: z.string().max(400).describe("Điều doanh nghiệp làm/bán, chép ý từ nguồn (để chấm điểm)"),
+  source_url: z.string().max(500),
+  approach: z.string().max(300).describe("Phương án tiếp cận cụ thể: nói gì, sản phẩm nào, qua kênh công ty"),
+});
+const Out = z.object({
+  companies: z.array(Company).max(15),
+  search_results: z.array(z.object({ url: z.string(), title: z.string() })).optional().describe("Hệ thống tự điền, để trống"),
+});
+export type DiscoverOutput = z.infer<typeof Out>;
+
+/** Chọn (tỉnh, nhóm) đang có ít hồ sơ nhất trong 5 tỉnh mục tiêu; hòa thì luân phiên theo ngày. */
+export async function pickTarget(c: PoolClient, day: string): Promise<{ province: string; category: string; existing: string[] }> {
+  const t = await getScoreTargets(c);
+  const provinces = t.primary.length ? t.primary : ["Hà Nội"];
+  const counts = (await c.query(`select province, category, count(*)::int n from kmc.companies where status not in ('merged','rejected') group by 1,2`)).rows as { province: string; category: string; n: number }[];
+  const used = (await c.query(`select input_json->>'province' p, input_json->>'category' k from kmc.tasks where workflow_id = 'W15' and created_at > now() - interval '7 days'`)).rows as { p: string; k: string }[];
+  const seed = Number(day.replace(/-/g, "")) % 97;
+  let best: { province: string; category: string; score: number } | null = null;
+  provinces.forEach((p, i) => DISCOVER_CATEGORIES.forEach((k, j) => {
+    const have = counts.find((x) => x.province === p && x.category === k)?.n ?? 0;
+    const recent = used.filter((u) => u.p === p && u.k === k).length;
+    const score = have + recent * 5 + ((i * 7 + j * 3 + seed) % 11) / 100;   // ít hồ sơ + chưa tìm gần đây được ưu tiên
+    if (!best || score < best.score) best = { province: p, category: k, score };
+  }));
+  const b = best as unknown as { province: string; category: string };
+  const existing = (await c.query(`select legal_name from kmc.companies where province = $1 and status not in ('merged','rejected') order by created_at desc limit 40`, [b.province])).rows.map((r) => r.legal_name as string);
+  return { province: b.province, category: b.category, existing };
+}
+
+/** Chỉ giữ doanh nghiệp có URL nguồn nằm trong kết quả tìm kiếm thật, không phải trang bị loại, có đủ tên + tỉnh; bỏ trùng trong lô. */
+export function keepVerifiable(o: DiscoverOutput, province: string): { rows: (RawCompany & { approach: string })[]; dropped: { name: string; why: string }[] } {
+  const real = new Set((o.search_results ?? []).map((s) => normUrl(s.url)));
+  const rows: (RawCompany & { approach: string })[] = [];
+  const dropped: { name: string; why: string }[] = [];
+  const seen = new Set<string>();
+  for (const x of o.companies) {
+    const u = normUrl(x.source_url);
+    if (!real.has(u)) { dropped.push({ name: x.legal_name, why: "URL nguồn không có trong kết quả tìm kiếm" }); continue; }
+    if (BAD_HOST.test(hostOf(x.source_url))) { dropped.push({ name: x.legal_name, why: "Nguồn không dùng được (đối thủ/sàn/mạng xã hội)" }); continue; }
+    const key = normalizeCompany({ legal_name: x.legal_name, source_url: x.source_url }).normalized_name;
+    if (seen.has(key)) { dropped.push({ name: x.legal_name, why: "Trùng trong lô" }); continue; }
+    seen.add(key);
+    if (/^0?(3|5|7|8|9)\d{8}$/.test((x.business_phone ?? "").replace(/\D/g, "").replace(/^84/, "0"))) x.business_phone = null; // số di động: có thể là số cá nhân → không lưu
+    rows.push({ legal_name: x.legal_name, province: x.province || province, category: x.category, website: x.website ?? null, business_phone: x.business_phone ?? null,
+      tax_code: x.tax_code ?? null, address: x.address ?? null, description: x.evidence, source_url: x.source_url, source_name: hostOf(x.source_url), approach: x.approach });
+  }
+  return { rows, dropped };
+}
+
+/** Nhập doanh nghiệp đã kiểm chứng nguồn: gộp trùng + chấm điểm (A07), gắn sản phẩm phù hợp, phương án tiếp cận, Sales phụ trách tỉnh.
+ *  "Cơ hội đủ điều kiện chuyển Sales" = hạng A/B, đủ thông tin, đã có Sales phụ trách. Không liên hệ khách. */
+export async function ingestDiscovered(c: PoolClient, orgId: string, rows: (RawCompany & { approach: string })[]) {
+  const stats = await importCompanies(c, orgId, rows, "agent:A07");
+  let toSales = 0;
+  for (const id of stats.company_ids) {
+    const co = (await c.query("select * from kmc.companies where id = $1", [id])).rows[0];
+    if (!co) continue;
+    const row = rows.find((r) => normalizeCompany(r).normalized_name === co.normalized_name);
+    const fit = productFit(co.category, `${co.legal_name} ${co.description ?? ""}`);
+    const na = companyNextAction({ tier: co.tier, needs_verification: co.needs_verification, outreach_approved: co.outreach_approved, has_lead: false }, fit);
+    const owner = co.owner_user_id ? { userId: co.owner_user_id as string, reason: co.owner_reason as string } : await pickSalesOwner(c, co.province, co.category);
+    const approach = row?.approach ? `Đề xuất tiếp cận (A07): ${row.approach}` : null;
+    await c.query(`update kmc.companies set product_fit = $2, next_action = $3, next_action_at = now() + make_interval(hours => $4),
+                          owner_user_id = coalesce(owner_user_id, $5), owner_reason = coalesce(owner_reason, $6) where id = $1`,
+      [id, fit, [na?.action, approach].filter(Boolean).join(" — ") || null, na?.dueHours ?? 72, owner.userId, owner.reason]);
+    if (["A", "B"].includes(co.tier) && !co.needs_verification && owner.userId) toSales++;
+  }
+  return { stats, toSales };
+}
+
+export const a07Discover: Handler = async (h) => {
+  const day = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+  const tgt = await h.db(async (c) => {
+    const p = h.task.input_json as { province?: string; category?: string } | null;
+    if (p?.province && p?.category) return { province: p.province, category: p.category, existing: (await pickTarget(c, day)).existing };
+    return pickTarget(c, day);
+  });
+  await h.db((c) => c.query("update kmc.tasks set input_json = coalesce(input_json,'{}'::jsonb) || $2 where id = $1", [h.task.id, JSON.stringify({ province: tgt.province, category: tgt.category })]));
+  const gen = await h.llm<DiscoverOutput>({
+    webSearch: 4, tier: "cheap", timeoutMs: 120_000,
+    instructions: `Bạn là nhân viên phát triển thị trường của KAVIX (dây cáp điện, cáp tín hiệu chống cháy F120, cáp điều khiển chống nhiễu).
+Tìm 6–10 DOANH NGHIỆP thật thuộc nhóm "${CATEGORIES[tgt.category as keyof typeof CATEGORIES]}" (${QUERY_HINT[tgt.category] ?? ""}) tại ${tgt.province}.
+Tìm bằng tiếng Việt, tối đa 4 lượt, dùng danh bạ doanh nghiệp, trang vàng, trang web công ty, thông tin đấu thầu/dự án công khai.
+Quy tắc:
+- Chỉ ghi doanh nghiệp xuất hiện trong kết quả tìm kiếm; source_url chép đúng đường link đã thấy. Không bịa tên, mã số thuế, địa chỉ, số điện thoại.
+- Chỉ lấy thông tin CÔNG TY (tên, mã số thuế, địa chỉ, tổng đài, website). Không ghi tên hay số di động của cá nhân.
+- Bỏ qua doanh nghiệp đã có trong danh sách "đã có" (cùng tên).
+- evidence: doanh nghiệp làm/bán gì (để biết có dùng cáp không).
+- approach: phương án tiếp cận cụ thể cho doanh nghiệp đó (sản phẩm KAVIX phù hợp, lý do, nội dung giới thiệu) — chỉ là đề xuất, không liên hệ.
+Giữa các lượt tìm không viết bình luận.`,
+    data: { province: tgt.province, category: tgt.category, existing: tgt.existing },
+    schema: Out, toolName: "prospect_discover",
+    mock: () => ({ companies: [], search_results: [] }),
+  });
+  if (gen.mode === "unavailable") return out({ status: "succeeded", summary: `Chưa tìm được hôm nay (${gen.reason}).`, warnings: [gen.reason] });
+  if (gen.mode === "mock") return out({ status: "succeeded", summary: "Chế độ mô phỏng: không nhập doanh nghiệp nào (không dùng làm bằng chứng)." });
+  const { rows, dropped } = keepVerifiable(gen.output, tgt.province);
+  const res = await h.db((c) => ingestDiscovered(c, h.orgId, rows));
+  const s = res.stats;
+  const aid = await h.db((c) => saveArtifact(c, h, "prospect_discovery", `Tìm doanh nghiệp: ${CATEGORIES[tgt.category as keyof typeof CATEGORIES]} — ${tgt.province}`,
+    { rule_version: DISCOVER_RULE_VERSION, target: { province: tgt.province, category: tgt.category }, found: gen.output.companies.length, kept: rows.length, dropped, import: s, to_sales: res.toSales }));
+  const created = s.created;
+  return out({
+    status: "succeeded",
+    summary: `${CATEGORIES[tgt.category as keyof typeof CATEGORIES]} tại ${tgt.province}: tìm ${gen.output.companies.length}, có nguồn kiểm chứng ${rows.length}, mới ${created}, gộp trùng ${s.merged_exact}, chờ xét trùng ${s.sent_to_review}; ${res.toSales} cơ hội đủ điều kiện đã giao Sales (chưa liên hệ — chờ CEO duyệt).`,
+    warnings: dropped.slice(0, 5).map((d) => `${d.name}: ${d.why}`),
+    artifacts: [{ kind: "prospect_discovery", title: tgt.province, ref: aid }],
+  });
+};

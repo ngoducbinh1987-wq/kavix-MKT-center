@@ -77,6 +77,13 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
       { key: "materials", agent: "A11", title: "Ghi chú vật liệu chế tạo cáp", objective: "Giải thích vật liệu dùng trong spec KAVIX bằng lời dễ hiểu, gắn số liệu MES", deps: [], acceptance: ["Chỉ vật liệu có trong spec KAVIX", "Tách số liệu MES và kiến thức chung"], maxCostVnd: 15000, dueHours: 48 },
     ],
   },
+  W15: {
+    id: "W15", name: "A07 tự tìm doanh nghiệp tiềm năng", phase: "P0",
+    steps: [
+      { key: "discover", agent: "A07", title: "Tìm doanh nghiệp tiềm năng mới (web)", objective: "Tìm 6–10 doanh nghiệp thật ở tỉnh × nhóm đang ít hồ sơ nhất; có URL nguồn kiểm chứng; chấm điểm, sản phẩm phù hợp, phương án tiếp cận; giao Sales — không liên hệ khách", deps: [],
+        acceptance: ["Mỗi doanh nghiệp có URL nguồn nằm trong kết quả tìm kiếm thật", "Không lưu thông tin cá nhân", "Gộp trùng theo MST/tên miền/SĐT công ty", "Có sản phẩm phù hợp + phương án tiếp cận", "Không liên hệ khách"], maxCostVnd: 8000, dueHours: 4 },
+    ],
+  },
   W13: {
     id: "W13", name: "Tối ưu chiến dịch không đạt KPI", phase: "P0",
     steps: [

@@ -1,0 +1,137 @@
+/* KMC V2.1 — A07 tự tìm doanh nghiệp, thử nghiệm 30 ngày, bài học đo trên đầu ra thật, tiêu chí việc, chính sách cache. DB Postgres thật. */
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { withOrg, closePool } from "@/lib/db";
+import { resetDb, makeUser, q, ctxOf } from "./helpers";
+import { keepVerifiable, ingestDiscovered, pickTarget } from "@/agents/prospecting";
+import { pilotStatus } from "@/core/engine/pilot";
+import { measureLessonEffects } from "@/core/engine/learning";
+import { cacheLikelyReused } from "@/core/ai/gateway";
+import { createWorkflowRun } from "@/core/workflows";
+
+let orgId: string;
+let sales: string;
+const set = (key: string, value: unknown) => withOrg(ctxOf(orgId), (c) => c.query(
+  `insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,$2,$3,'approved','test') on conflict (org_id, key) do update set value = excluded.value`, [orgId, key, JSON.stringify(value)]));
+
+beforeAll(async () => {
+  orgId = await resetDb();
+  await makeUser(orgId, "ceo@kavix.test", "ceo");
+  sales = await makeUser(orgId, "sales@kavix.test", "sales", { salesLead: true });
+  await set("dealer_targets", { primary: ["Ninh Bình", "Phú Thọ", "Hà Nội", "Bắc Ninh", "Thái Nguyên"], secondary: [] });
+});
+afterAll(async () => { await closePool(); });
+
+const found = {
+  search_results: [{ url: "https://trangvangvietnam.com/listings/1-cty-pccc-an-khang.html", title: "PCCC An Khang" }, { url: "https://dienbacninh.vn/gioi-thieu", title: "Điện Bắc Ninh" }, { url: "https://cadivi.vn/x", title: "Cadivi" }],
+  companies: [
+    { legal_name: "Công ty TNHH PCCC An Khang", province: "Bắc Ninh", category: "nha_thau_pccc", business_phone: "02223 888 999", tax_code: "2301234567", address: "Từ Sơn, Bắc Ninh",
+      evidence: "Thi công lắp đặt hệ thống báo cháy, chữa cháy cho nhà xưởng KCN", source_url: "https://trangvangvietnam.com/listings/1-cty-pccc-an-khang.html", approach: "Giới thiệu cáp F120 cho hệ báo cháy nhà xưởng" },
+    { legal_name: "Công ty CP Điện Bắc Ninh", province: "Bắc Ninh", category: "dai_ly_vat_tu_dien", business_phone: "0912345678", evidence: "Phân phối dây cáp điện, thiết bị điện",
+      source_url: "https://dienbacninh.vn/gioi-thieu", approach: "Đề xuất làm đại lý dây HOMESAFE" },
+    { legal_name: "Công ty Bịa Đặt", province: "Bắc Ninh", category: "nha_thau_me", evidence: "?", source_url: "https://khong-co-trong-ket-qua.vn/x", approach: "?" },
+    { legal_name: "Cadivi Bắc Ninh", province: "Bắc Ninh", category: "dai_ly_vat_tu_dien", evidence: "đối thủ", source_url: "https://cadivi.vn/x", approach: "?" },
+    { legal_name: "Công ty TNHH PCCC An Khang", province: "Bắc Ninh", category: "nha_thau_pccc", evidence: "trùng", source_url: "https://trangvangvietnam.com/listings/1-cty-pccc-an-khang.html", approach: "?" },
+  ],
+};
+
+describe("A07 tự tìm doanh nghiệp (W15)", () => {
+  it("chỉ giữ doanh nghiệp có URL nằm trong kết quả tìm kiếm thật; loại nguồn đối thủ, trùng trong lô; không lưu số di động", () => {
+    const k = keepVerifiable(found as never, "Bắc Ninh");
+    expect(k.rows.map((r) => r.legal_name)).toEqual(["Công ty TNHH PCCC An Khang", "Công ty CP Điện Bắc Ninh"]);
+    expect(k.rows[1].business_phone).toBeNull();                 // 0912… = di động → có thể là số cá nhân
+    expect(k.rows[0].business_phone).toBe("02223 888 999");
+    expect(k.dropped.map((d) => d.why)).toEqual(["URL nguồn không có trong kết quả tìm kiếm", "Nguồn không dùng được (đối thủ/sàn/mạng xã hội)", "Trùng trong lô"]);
+  });
+
+  it("nhập: gộp trùng, chấm điểm, sản phẩm phù hợp, phương án tiếp cận, Sales phụ trách; chạy lại không tạo trùng; không có lead/liên hệ", async () => {
+    const k = keepVerifiable(found as never, "Bắc Ninh");
+    const r1 = await withOrg(ctxOf(orgId), (c) => ingestDiscovered(c, orgId, k.rows));
+    expect(r1.stats.created).toBe(2);
+    const co = await q<{ legal_name: string; tier: string; product_fit: string[]; next_action: string; owner_user_id: string; outreach_approved: boolean }>(orgId, "select legal_name, tier, product_fit, next_action, owner_user_id, outreach_approved from kmc.companies order by legal_name");
+    const pccc = co.find((x) => /PCCC/.test(x.legal_name))!;
+    expect(pccc.product_fit).toContain("F120");
+    expect(pccc.next_action).toMatch(/Đề xuất tiếp cận \(A07\): Giới thiệu cáp F120/);
+    expect(pccc.owner_user_id).toBe(sales);
+    expect(co.every((x) => x.outreach_approved === false)).toBe(true);
+    const r2 = await withOrg(ctxOf(orgId), (c) => ingestDiscovered(c, orgId, k.rows));
+    expect(r2.stats.created).toBe(0);
+    expect((await q<{ n: string }>(orgId, "select count(*) n from kmc.companies"))[0].n).toBe("2");
+    expect((await q<{ n: string }>(orgId, "select count(*) n from kmc.leads"))[0].n).toBe("0");
+  });
+
+  it("chọn mục tiêu: tỉnh × nhóm ít hồ sơ nhất, không lặp cặp vừa tìm trong 7 ngày", async () => {
+    const t = await withOrg(ctxOf(orgId), (c) => pickTarget(c, "2026-12-07"));
+    expect(["Ninh Bình", "Phú Thọ", "Hà Nội", "Thái Nguyên", "Bắc Ninh"]).toContain(t.province);
+    expect(!(t.province === "Bắc Ninh" && t.category === "nha_thau_pccc")).toBe(true);
+  });
+});
+
+describe("Mọi việc có người chịu trách nhiệm, hạn, tiêu chí", () => {
+  it("việc tạo thêm không kèm tiêu chí (vòng QA/sửa) được điền tiêu chí theo bước", async () => {
+    const run = await withOrg(ctxOf(orgId), (c) => createWorkflowRun(c, { orgId, workflowId: "W09", params: {}, createdBy: "test", runKey: "acc-1" }));
+    await q(orgId, `insert into kmc.tasks (org_id, root_id, parent_id, workflow_id, step_key, agent_id, title, objective, created_by, due_at, idempotency_key)
+                    values ($1,$2,$2,'W03','revise','A04','Sửa','Sửa','test', now() + interval '1 hour','acc-rev')`, [orgId, run.rootId]);
+    const a = (await q<{ acceptance_criteria: string[] }>(orgId, "select acceptance_criteria from kmc.tasks where idempotency_key = 'acc-rev'"))[0].acceptance_criteria;
+    expect(a[0]).toMatch(/Sửa hết lỗi chặn/);
+  });
+});
+
+describe("Thử nghiệm 30 ngày: mục tiêu vs thực tế", () => {
+  it("8 chỉ tiêu theo đặc tả, đo từ DB; lead thử không tính", async () => {
+    await q(orgId, `insert into kmc.leads (org_id, contact_name, need, stage, source, dedupe_key, lead_type) values ($1,'TEST KMC - thử','thử kết nối','new','website_form','t1','contact')`, [orgId]);
+    const p = await withOrg(ctxOf(orgId), (c) => pilotStatus(c, new Date("2026-12-08T03:00:00Z")));
+    expect(p.rows.map((r) => r.key)).toEqual(["companies_verified", "opportunities_to_sales", "leads_real", "articles_published", "campaigns_tracked", "tasks_accountable_pct", "ai_error_pct", "qa_first_pass_pct"]);
+    const v = Object.fromEntries(p.rows.map((r) => [r.key, r.actual]));
+    expect(v.leads_real).toBe(0);
+    expect(v.ai_error_pct).toBeNull();          // chưa gọi AI → N/A, không phải 0%
+    expect(v.tasks_accountable_pct).toBe(100);
+    expect(p.rows.find((r) => r.key === "companies_verified")!.target).toBe(100);
+  });
+});
+
+describe("Bài học đo trên đầu ra thật", () => {
+  it("lỗi giảm sau khi áp dụng → hiệu quả; tăng rõ → A01 thu hồi và ghi quyết định", async () => {
+    const lessonText = "Không dùng từ tuyệt đối: tốt nhất, hàng đầu, số 1, tuyệt đối an toàn";
+    const act = new Date(Date.now() - 2 * 86_400_000);
+    await q(orgId, `insert into kmc.lessons (org_id, scope, lesson, source, support, status, test_score, created_by, activated_at) values ($1,'workflow:W03',$2,'qa',5,'active',100,'test',$3)`, [orgId, lessonText, act]);
+    const item = (await q<{ id: string }>(orgId, `insert into kmc.content_items (org_id, title, content_type, keyword, channel, created_by) values ($1,'x','seo_article','k','website','test') returning id`, [orgId]))[0].id;
+    const addDraft = async (when: Date, hit: boolean, i: number) => {
+      const ci = i === 0 ? item : (await q<{ id: string }>(orgId, `insert into kmc.content_items (org_id, title, content_type, keyword, channel, created_by) values ($1,'x${i}','seo_article','k${i}','website','test') returning id`, [orgId]))[0].id;
+      const v = (await q<{ id: string }>(orgId, `insert into kmc.content_versions (org_id, content_item_id, version, title, body, created_by) values ($1,$2,1,'t','b','test') returning id`, [orgId, ci]))[0].id;
+      await q(orgId, `insert into kmc.qa_checks (org_id, artifact_type, artifact_ref, hash, rule_version, verdict, mode, findings, reviewed_at, created_by) values ($1,'content_version',$2,'h','r1',$3,'rules',$4,$5,'agent:A10')`,
+        [orgId, v, hit ? "fail" : "pass", JSON.stringify(hit ? [{ rule: "R3_ABSOLUTE", severity: "fail", message: "tốt nhất" }] : []), when]);
+    };
+    let i = 0;
+    for (const hit of [true, true, true, false]) await addDraft(new Date(act.getTime() - 86_400_000), hit, i++);      // trước: 75% bị chặn
+    for (const hit of [false, false, false, false, true]) await addDraft(new Date(act.getTime() + 3600_000), hit, i++); // sau: 20%
+    const r = await withOrg(ctxOf(orgId), (c) => measureLessonEffects(c, orgId));
+    expect(r.measured).toBe(1);
+    const e = (await q<{ effect: { verdict: string; before: { rate: number }; after: { rate: number } }; status: string }>(orgId, "select effect, status from kmc.lessons where lesson = $1", [lessonText]))[0];
+    expect(e.effect.verdict).toBe("effective");
+    expect(e.status).toBe("active");
+
+    // Bài học thứ hai: sau khi áp dụng, lỗi tương ứng lại tăng → thu hồi
+    const l2 = "Không hứa hẹn bảo hành, giao hàng, giá khi chưa có chính sách đã duyệt";
+    await q(orgId, `insert into kmc.lessons (org_id, scope, lesson, source, support, status, test_score, created_by, activated_at) values ($1,'workflow:W03',$2,'qa',5,'active',100,'test',$3)`, [orgId, l2, act]);
+    for (let j = 0; j < 5; j++) {
+      const ci = (await q<{ id: string }>(orgId, `insert into kmc.content_items (org_id, title, content_type, keyword, channel, created_by) values ($1,'y${j}','seo_article','y${j}','website','test') returning id`, [orgId]))[0].id;
+      const v = (await q<{ id: string }>(orgId, `insert into kmc.content_versions (org_id, content_item_id, version, title, body, created_by) values ($1,$2,1,'t','b','test') returning id`, [orgId, ci]))[0].id;
+      await q(orgId, `insert into kmc.qa_checks (org_id, artifact_type, artifact_ref, hash, rule_version, verdict, mode, findings, reviewed_at, created_by) values ($1,'content_version',$2,'h','r1',$3,'rules',$4,$5,'agent:A10')`,
+        [orgId, v, j < 3 ? "fail" : "pass", JSON.stringify(j < 3 ? [{ rule: "R4_COMMITMENT", severity: "fail", message: "hứa giao hàng" }] : []), new Date(act.getTime() + 7200_000)]);
+    }
+    const r2 = await withOrg(ctxOf(orgId), (c) => measureLessonEffects(c, orgId));
+    expect(r2.retired).toBe(1);
+    expect((await q<{ status: string }>(orgId, "select status from kmc.lessons where lesson = $1", [l2]))[0].status).toBe("retired");
+    expect((await q<{ n: string }>(orgId, "select count(*) n from kmc.a01_decisions where action = 'retire'"))[0].n).toBe("1");
+  });
+});
+
+describe("Prompt caching chỉ khi có khả năng đọc lại", () => {
+  it("lần gọi đầu không ghi cache; cùng việc/mục đích vừa gọi → bật", async () => {
+    const yes = await withOrg(ctxOf(orgId), (c) => cacheLikelyReused(c, null, "qa_review", "claude-haiku-5-5"));
+    expect(yes).toBe(false);
+    await q(orgId, `insert into kmc.llm_calls (org_id, agent_id, purpose, provider, model, tier, mode, request_hash) values ($1,'A10','qa_review','anthropic','claude-haiku-5-5','cheap','real','h')`, [orgId]);
+    expect(await withOrg(ctxOf(orgId), (c) => cacheLikelyReused(c, null, "qa_review", "claude-haiku-5-5"))).toBe(true);
+    expect(await withOrg(ctxOf(orgId), (c) => cacheLikelyReused(c, null, "content_draft", "claude-haiku-5-5"))).toBe(false);
+  });
+});

@@ -13,7 +13,7 @@ import type { RawCompany } from "@/core/dealer/normalize";
 import { scoreLead, productFit, nextActionFor, companyNextAction, LEAD_RULE_VERSION, type ProductLine } from "@/core/crm/score";
 import { ensureGoals, goalStatus, METRICS, type GoalStatus } from "./goals";
 import { runAllEvals, failingAgents, SUITE_VERSION } from "@/core/evals/suites";
-import { collectLessons, promoteLessons } from "./learning";
+import { collectLessons, promoteLessons, measureLessonEffects } from "./learning";
 import { checkHealth } from "./health";
 import { ensureWeeklyPlan } from "./plan";
 import { campaignFunnels, diagnoseCampaign } from "@/core/crm/funnel";
@@ -78,7 +78,8 @@ export async function enrichCompanies(c: PoolClient): Promise<number> {
   const rows = (await c.query(`
     select co.*, exists (select 1 from kmc.leads l where l.company_id = co.id) has_lead,
            (select string_agg(e.fact, ' ') from kmc.company_evidence e where e.company_id = co.id) facts
-      from kmc.companies co where co.status not in ('rejected','merged') and (co.product_fit = '{}' or co.next_action is null) limit 500`)).rows;
+      from kmc.companies co where co.status not in ('rejected','merged') and co.next_action is null
+       and not exists (select 1 from kmc.leads l where l.company_id = co.id) limit 500`)).rows;   // trước đây chọn cả hồ sơ không có sản phẩm phù hợp → xử lý lại mãi (10 dòng/lượt)
   let n = 0;
   for (const co of rows) {
     const fit = productFit(co.category, `${co.legal_name} ${co.description ?? ""} ${co.facts ?? ""}`);
@@ -288,6 +289,8 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     const promoted = await promoteLessons(c, orgId);
     if (promoted) res.notes.push(`Áp dụng ${promoted} bài học mới`);
     res.actions_code += promoted;
+    const eff = await measureLessonEffects(c, orgId);
+    if (eff.retired) res.notes.push(`Thu hồi ${eff.retired} bài học không hiệu quả trên bài thật`);
 
     const goals = await Promise.all((await ensureGoals(c, orgId, now)).map((g) => goalStatus(c, g, now)));
     const today = new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10);

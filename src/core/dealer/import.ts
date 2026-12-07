@@ -45,11 +45,15 @@ export async function importCompanies(c: PoolClient, orgId: string, rows: RawCom
     const exact = await c.query(
       `select id, case when $1::text is not null and tax_code = $1 then 'tax_code'
                        when $2::text is not null and domain = $2 then 'domain'
-                       else 'business_phone' end as key
+                       when $3::text is not null and business_phone = $3 then 'business_phone'
+                       else 'name_province' end as key
          from kmc.companies
-        where status <> 'merged' and (($1::text is not null and tax_code = $1) or ($2::text is not null and domain = $2) or ($3::text is not null and business_phone = $3))
+        where status <> 'merged' and (($1::text is not null and tax_code = $1) or ($2::text is not null and domain = $2) or ($3::text is not null and business_phone = $3)
+              -- V2.1: cùng nguyên tên (cả loại hình TNHH/CP) + cùng tỉnh = cùng doanh nghiệp (A07 tìm lại hằng ngày không tạo bản ghi trùng).
+              -- Khác loại hình (TNHH vs CP) vẫn đưa vào xét trùng như cũ.
+              or ($5::text is not null and normalized_name = $4 and province = $5 and lower(regexp_replace(legal_name, '\s+', ' ', 'g')) = lower(regexp_replace($6, '\s+', ' ', 'g'))))
         order by created_at limit 1`,
-      [n.tax_code, n.domain, n.business_phone],
+      [n.tax_code, n.domain, n.business_phone, n.normalized_name, n.province, n.legal_name],
     );
     let companyId: string;
     if (exact.rowCount) {

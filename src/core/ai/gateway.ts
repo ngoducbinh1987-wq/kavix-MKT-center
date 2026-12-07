@@ -239,6 +239,15 @@ export function thinkingFor(model: string, deep = false): Record<string, unknown
   return {};
 }
 
+/** Có gọi cùng việc trong 10 phút, hoặc cùng mục đích + model trong 5 phút → tiền tố prompt nhiều khả năng được đọc lại. */
+export async function cacheLikelyReused(c: { query: (q: string, p: unknown[]) => Promise<{ rowCount: number | null }> }, taskId: string | null, purpose: string, model: string): Promise<boolean> {
+  const r = await c.query(
+    `select 1 from kmc.llm_calls where mode not in ('cache_hit','blocked') and model = $3
+        and ((task_id = $1 and created_at > now() - interval '10 minutes') or (purpose = $2 and created_at > now() - interval '5 minutes')) limit 1`,
+    [taskId, purpose, model]);
+  return (r.rowCount ?? 0) > 0;
+}
+
 /** Provider request body (also what goes into a Batch API line). Prompt caching markers only when cache prices are known. */
 export function buildRequestBody(provider: string, model: string, system: string, staticContext: string, prompt: string, maxTokens: number, toolName: string, schema: object, useCache: boolean, webSearch = 0, deep = false) {
   if (provider === "anthropic") {
@@ -379,14 +388,14 @@ async function postJson(url: string, headers: Record<string, string>, body: unkn
   }
 }
 
-async function ledger(c: PoolClient, i: GenerateInput<unknown>, row: Partial<{ provider: string; model: string; tier: string; mode: string; escalated: boolean; request_hash: string; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost_vnd: number; saved_vnd: number; latency_ms: number; quality_ok: boolean | null; error_code: string }>) {
+async function ledger(c: PoolClient, i: GenerateInput<unknown>, row: Partial<{ provider: string; model: string; tier: string; mode: string; escalated: boolean; request_hash: string; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost_vnd: number; saved_vnd: number; latency_ms: number; quality_ok: boolean | null; error_code: string; web_searches: number }>) {
   await c.query(
     `insert into kmc.llm_calls (org_id, task_id, campaign_id, agent_id, purpose, provider, model, tier, mode, escalated, request_hash, input_tokens, output_tokens,
-       cache_read_tokens, cache_write_tokens, cost_vnd, saved_vnd, latency_ms, quality_ok, error_code)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+       cache_read_tokens, cache_write_tokens, cost_vnd, saved_vnd, latency_ms, quality_ok, error_code, web_searches)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
     [i.orgId, i.taskId, i.campaignId ?? null, i.config.agent_id, i.toolName, row.provider ?? null, row.model ?? null, row.tier ?? null, row.mode, row.escalated ?? false,
       row.request_hash ?? "-", row.input_tokens ?? 0, row.output_tokens ?? 0, row.cache_read_tokens ?? 0, row.cache_write_tokens ?? 0,
-      Math.round((row.cost_vnd ?? 0) * 100) / 100, Math.round((row.saved_vnd ?? 0) * 100) / 100, row.latency_ms ?? null, row.quality_ok ?? null, row.error_code ?? null],
+      Math.round((row.cost_vnd ?? 0) * 100) / 100, Math.round((row.saved_vnd ?? 0) * 100) / 100, row.latency_ms ?? null, row.quality_ok ?? null, row.error_code ?? null, row.web_searches ?? 0],
   );
 }
 
@@ -433,7 +442,11 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
     const escalated = step > 0;
     const price: Price | undefined = await withOrg(ctx, async (c) => (await c.query("select * from kmc.model_prices where provider = $1 and model = $2", [route.provider, route.model])).rows[0]);
     if (!price) throw new AppError("PRICE_UNKNOWN", `Chưa có giá đã xác minh cho ${route.provider}/${route.model} — chặn gọi (fail closed)`);
-    const useCache = price.cache_read_usd_per_mtok !== null && price.cache_write_usd_per_mtok !== null;
+    // Prompt caching chỉ khi có khả năng đọc lại trong 5 phút (ghi cache đắt hơn 25% so với gửi thường; đọc lại chỉ 10%).
+    // Đo 07/12: ghi 214.503 token cache nhưng chỉ đọc lại 78.766 → bật mặc định làm tăng chi phí. Đọc lại khi: cùng việc đã gọi
+    // (vòng sửa/QA lại), hoặc cùng mục đích vừa gọi (loạt QA, loạt nháp), hoặc chạy theo lô.
+    const useCache = price.cache_read_usd_per_mtok !== null && price.cache_write_usd_per_mtok !== null
+      && await withOrg(ctx, async (c) => cacheLikelyReused(c, input.taskId, input.toolName, route.model));
     const rh = requestHash(route.provider, route.model, maxOutTokens, system, staticCtx, prompt, schemaJson, input.config.prompt_version);
 
     // 1) result cache. A cached result that no longer fits the schema (e.g. from a batch) is expired, not a dead end.
@@ -540,7 +553,7 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
           }
           const fullPrice = costVnd({ ...price!, cache_read_usd_per_mtok: null, cache_write_usd_per_mtok: null }, { input: u.input + u.cacheRead, output: u.output, cacheRead: 0, cacheWrite: u.cacheWrite });
           await withOrg(ctx, async (c) => {
-            await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "real", escalated, request_hash: rh, input_tokens: u.input, output_tokens: u.output, cache_read_tokens: u.cacheRead, cache_write_tokens: u.cacheWrite, cost_vnd: cost, saved_vnd: Math.max(0, fullPrice - cost), latency_ms: info.latencyMs, quality_ok: error ? false : null, error_code: error ? error.code + detail : undefined });
+            await ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "real", escalated, request_hash: rh, input_tokens: u.input, output_tokens: u.output, cache_read_tokens: u.cacheRead, cache_write_tokens: u.cacheWrite, cost_vnd: cost, saved_vnd: Math.max(0, fullPrice - cost), latency_ms: info.latencyMs, quality_ok: error ? false : null, error_code: error ? error.code + detail : undefined, web_searches: u.webSearches ?? 0 });
             await checkBudgetAlerts(c, input.orgId);
             if (!error && !input.noCache && (input.config.cache_ttl_hours ?? 336) > 0) {
               await c.query(
