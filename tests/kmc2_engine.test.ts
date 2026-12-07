@@ -254,3 +254,15 @@ describe("QA hội tụ, không chặn nhầm claim đã duyệt", () => {
     expect(matchesApprovedClaim("Chọn cáp phù hợp công trình", claim)).toBe(false);
   });
 });
+
+describe("QA delta sau khi sửa", () => {
+  it("chỉ gửi đoạn đã đổi + lỗi vòng trước; viết lại >50% → chấm cả bài", async () => {
+    const { qaDelta } = await import("@/agents/content");
+    const prev = "Mở bài dài dòng giới thiệu chủ đề cáp chống cháy.\n\nĐoạn A về tiêu chuẩn.\n\nĐoạn B có lỗi 120 phút.\n\nKết luận và liên hệ KAVIX.";
+    const cur = prev.replace("Đoạn B có lỗi 120 phút.", "Đoạn B đã sửa.");
+    const d = qaDelta(prev, cur, [{ rule: "AI_REVIEW", severity: "fail", message: "Số 120 phút không có trong claim", excerpt: "120 phút" }, { rule: "AI_REVIEW", severity: "warn", message: "góp ý" }] as never);
+    expect(d?.changed).toEqual(["Đoạn B đã sửa."]);
+    expect(d?.previous_fails).toHaveLength(1);
+    expect(qaDelta(prev, "Bài mới hoàn toàn khác.\n\nNội dung mới.", [])).toBeNull();
+  });
+});

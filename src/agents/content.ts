@@ -378,6 +378,18 @@ export const a04Revise: Handler = async (h) => {
 };
 
 const AiReview = z.object({ findings: z.array(z.object({ message: z.string(), severity: z.string(), excerpt: z.string().nullish() })) });
+/** QA delta: các đoạn mới/đổi so với bản trước + lỗi "fail" của AI vòng trước. Đổi > 50% bài (viết lại toàn bộ) → null = chấm lại cả bài. */
+export function qaDelta(prevBody: string, body: string, prevFindings: Finding[]): { changed: string[]; previous_fails: { message: string; excerpt?: string }[] } | null {
+  const paras = (t: string) => t.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+  const old = new Set(paras(prevBody));
+  const cur = paras(body);
+  const changed = cur.filter((p) => !old.has(p));
+  const curLen = cur.reduce((n, p) => n + p.length, 0) || 1;
+  if (changed.reduce((n, p) => n + p.length, 0) / curLen > 0.5) return null;
+  const previous_fails = (prevFindings ?? []).filter((f) => f.rule === "AI_REVIEW" && f.severity === "fail").map((f) => ({ message: f.message, excerpt: f.excerpt }));
+  return { changed: changed.slice(0, 12), previous_fails };
+}
+
 /** Đoạn bị AI nêu chỉ chứa số có trong claim đã duyệt của bài (và có ít nhất 1 số) → đó là nội dung claim, không phải thông số lạ. */
 export function matchesApprovedClaim(excerpt: string, claimText: string): boolean {
   // Bỏ số nằm trong mã sản phẩm (F120-KV15S2LZ): "120" của mã không phải "120 phút".
@@ -414,15 +426,31 @@ export const a10ContentQa: Handler = async (h) => {
   if (qa.verdict === "pass" && features.qa_ai_review) {
     const ref = await h.db(async (c) => {
       const inv = await inventory(c);
-      return { verified_urls: extractUrls(prep.v.body).filter((u) => inv.urls.includes(u) || inv.urls.includes(u + "/")), docs: await retrieveKnowledge(c, prep.item.keyword ?? prep.v.title, prep.v.meta?.sku ?? null, 3, 1500, "qa") };
+      // Vòng QA lại sau khi A04 sửa: chỉ chấm phần đã đổi + lỗi vòng trước (delta) → ít token, và không "bới" lỗi mới ở đoạn đã duyệt.
+      const prev = h.task.qa_rounds > 0
+        ? (await c.query(
+            `select v.body, q.findings from kmc.content_versions v join kmc.qa_checks q on q.artifact_ref = v.id
+              where v.content_item_id = $1 and v.version < $2 and q.mode in ('rules+ai','rules+mock') order by v.version desc, q.reviewed_at desc limit 1`,
+            [prep.item!.id, prep.v!.version])).rows[0] as { body: string; findings: Finding[] } | undefined
+        : undefined;
+      return { prev, verified_urls: extractUrls(prep.v.body).filter((u) => inv.urls.includes(u) || inv.urls.includes(u + "/")), docs: await retrieveKnowledge(c, prep.item.keyword ?? prep.v.title, prep.v.meta?.sku ?? null, 3, 1500, "qa") };
     });
-    const ai = await h.llm({
+    const delta = ref.prev ? qaDelta(ref.prev.body, prep.v.body, ref.prev.findings) : null;
+    const claimsData = prep.claims.filter((x) => prep.v.claim_ids.includes(x.id)).map((x) => ({ id: x.id, statement: x.statement }));
+    const ai = delta ? await h.llm({
+      instructions: `Rà soát LẠI bài sau khi tác giả sửa. CHỈ xét: (a) previous_fails đã được sửa chưa (còn → nêu lại, severity "fail"); (b) changed_paragraphs có lỗi mới không. Không xét phần khác của bài (đã duyệt vòng trước).
+Claims là đúng (đã đối chiếu phiếu gốc). approved_documents: thông số có trong đó được phép dùng. Kiến thức ngành phổ thông không cần nguồn.
+severity "fail" CHỈ khi: trái claim/tài liệu; thông số/kết quả thử/chứng nhận KAVIX không có trong claims/approved_documents; suy rộng kết quả thử sang mã khác; sai kỹ thuật điện rõ ràng; câu chữ nội bộ lọt vào bài. Còn lại "warn".
+Tối đa 4 vấn đề; message ≤40 từ, excerpt ≤20 từ (chép đúng từ changed_paragraphs). Không có thì findings rỗng.`,
+      data: { previous_fails: delta.previous_fails, changed_paragraphs: delta.changed, approved_documents: ref.docs.map((k) => ({ title: k.title, text: k.text.slice(0, 900) })), claims: claimsData },
+      schema: AiReview, toolName: "qa_review", mock: () => ({ findings: [] }),
+    }) : await h.llm({
       instructions: `Rà soát bài sẽ đăng công khai trên kavix.vn. Chỉ liệt kê vấn đề, không viết lại bài, không liệt kê điểm đã đạt.
 Đã được kiểm tra, KHÔNG nêu lại: claims (Kỹ thuật/CEO đã đối chiếu phiếu gốc — coi là đúng, kể cả ngày, số phiếu); verified_urls (link có thật); có CTA; claim_id (không hiện trong bài).
 approved_documents là tài liệu KAVIX đã duyệt: thông số có trong đó được phép dùng.
 severity "fail" CHỈ khi: (1) câu trái với claim hoặc tài liệu; (2) nêu thông số, kết quả thử nghiệm, chứng nhận của KAVIX không có trong claims/approved_documents; (3) suy rộng kết quả thử nghiệm sang mã/dòng khác; (4) sai kiến thức kỹ thuật điện rõ ràng; (5) câu chữ nội bộ lọt vào bài (claim, SKU đã duyệt, suy luận, thiếu dữ liệu, cần xác minh). Kiến thức ngành phổ thông không cần nguồn. Mọi góp ý khác là "warn".
 Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, excerpt tối đa 20 từ. Không có vấn đề thì trả findings rỗng.`,
-      data: { title: prep.v.title, body: prep.v.body, verified_urls: ref.verified_urls, approved_documents: ref.docs.map((k) => ({ title: k.title, text: k.text })), claims: prep.claims.filter((x) => prep.v.claim_ids.includes(x.id)).map((x) => ({ id: x.id, statement: x.statement })) },
+      data: { title: prep.v.title, body: prep.v.body, verified_urls: ref.verified_urls, approved_documents: ref.docs.map((k) => ({ title: k.title, text: k.text })), claims: claimsData },
       schema: AiReview, toolName: "qa_review", mock: () => ({ findings: [] }),
     });
     if (ai.mode !== "unavailable") {
