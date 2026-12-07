@@ -134,7 +134,7 @@ export async function testConnection(cfg: WpConfig) {
 
 /** Public, read-only snapshot of the site for A01's expert answers (no auth, nothing written).
  *  Pages, latest posts, categories with post counts, WooCommerce/CPT products if exposed. Each part is optional. */
-export interface SiteSnapshot { url: string; pages: string[]; posts: { title: string; date: string; categories: string[] }[]; categories: { name: string; count: number }[]; products: string[] | null; post_total: number | null }
+export interface SiteSnapshot { url: string; note: string; pages: string[]; posts: { title: string; date: string; categories: string[] }[]; categories: { name: string; count: number }[]; products: string[] | null; post_total: number | null }
 export async function siteSnapshot(baseUrl: string): Promise<SiteSnapshot> {
   const base = baseUrl.replace(/\/+$/, "");
   const get = async <T>(path: string): Promise<{ body: T; total: number | null } | null> => {
@@ -151,12 +151,15 @@ export async function siteSnapshot(baseUrl: string): Promise<SiteSnapshot> {
     get<{ title: { rendered: string } }[]>("product?per_page=100&_fields=title"),
   ]);
   const catName = new Map((cats?.body ?? []).map((c) => [c.id, strip(c.name)]));
+  const hasProducts = !!products?.body.length;
   return {
     url: base,
+    note: hasProducts ? "Sản phẩm có kiểu nội dung riêng (products)." : "Website không dùng kiểu nội dung 'sản phẩm' riêng: trang sản phẩm là các Trang (pages) — xem danh sách pages. Không kết luận 'không có sản phẩm'.",
     pages: (pages?.body ?? []).map((p) => strip(p.title.rendered)).filter(Boolean).slice(0, 60),
     posts: (posts?.body ?? []).map((p) => ({ title: strip(p.title.rendered), date: p.date.slice(0, 10), categories: p.categories.map((id) => catName.get(id) ?? String(id)) })),
     categories: (cats?.body ?? []).filter((c) => c.count > 0).map((c) => ({ name: strip(c.name), count: c.count })),
-    products: products ? products.body.map((p) => strip(p.title.rendered)).slice(0, 60) : null,
+    // No WooCommerce-style product type (or empty) → products live as Pages; say so instead of reporting "0 products".
+    products: products && products.body.length ? products.body.map((p) => strip(p.title.rendered)).slice(0, 60) : null,
     post_total: posts?.total ?? null,
   };
 }

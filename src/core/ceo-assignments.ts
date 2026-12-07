@@ -119,15 +119,18 @@ export async function channelNumbers(c: PoolClient, now: Date): Promise<string[]
       group by 1,2`, [from])).rows as { channel: string; metric_name: string; v: string; last: Date }[];
   const val = (ch: string, m: string) => rows.find((r) => r.channel === ch && r.metric_name === m);
   const cnt = (ch: string, m: string, label: string) => { const r = val(ch, m); return r ? `${Math.round(Number(r.v)).toLocaleString("vi-VN")} ${label}` : null; };
-  const line = (name: string, parts: (string | null)[]) => `- ${name}: ${parts.every((x) => x === null) ? "chưa có số liệu" : parts.map((x) => x ?? "N/A").join(", ")}`;
+  const integ = (await c.query("select provider, health, last_sync_at from kmc.integrations where provider in ('ga4','gsc')")).rows as { provider: string; health: string; last_sync_at: Date | null }[];
+  // No rows but the source is connected → say "connected, no data yet (last read …)", never imply it is not connected.
+  const none = (p: string) => { const i = integ.find((x) => x.provider === p); return i?.health === "ok" ? `đã kết nối, chưa có số liệu về (lần đọc gần nhất ${fmtDateTime(i.last_sync_at)}; đọc lại mỗi 20 giờ)` : "chưa có số liệu (chưa kết nối)"; };
+  const line = (name: string, parts: (string | null)[], p: string) => `- ${name}: ${parts.every((x) => x === null) ? none(p) : parts.map((x) => x ?? "N/A").join(", ")}`;
   // Ads integrations that are connected but had no delivery report 0 đ (true), not "no data".
   const adsOn = (await c.query("select provider from kmc.integrations where provider in ('google_ads','meta_ads') and health = 'ok'")).rows.map((r) => r.provider as string);
   const spend = (ch: string) => { const r = val(ch, "ad_spend_vnd"); return r ? fmtVnd(r.v) : adsOn.includes(ch) ? "0 đ" : "chưa kết nối"; };
   const leads = (await c.query("select count(*)::int n from kmc.leads where created_at >= now() - interval '7 days'")).rows[0].n as number;
   const last = rows.reduce<Date | null>((m, r) => (!m || r.last > m ? r.last : m), null);
   return [
-    line("Website (GA4)", [cnt("ga4", "sessions", "phiên truy cập"), cnt("ga4", "newUsers", "người dùng mới")]),
-    line("Google tìm kiếm", [cnt("gsc", "clicks", "lượt bấm vào kavix.vn"), cnt("gsc", "impressions", "lượt hiển thị")]),
+    line("Website (GA4)", [cnt("ga4", "sessions", "phiên truy cập"), cnt("ga4", "newUsers", "người dùng mới")], "ga4"),
+    line("Google tìm kiếm", [cnt("gsc", "clicks", "lượt bấm vào kavix.vn"), cnt("gsc", "impressions", "lượt hiển thị")], "gsc"),
     `- Lead mới vào CRM: ${leads}`,
     `- Chi quảng cáo: Google ${spend("google_ads")}, Facebook/Meta ${spend("meta_ads")}`,
     `  (7 ngày từ ${from}${last ? `; số liệu mới nhất ngày ${ictDate(new Date(last))}` : ""})`,
