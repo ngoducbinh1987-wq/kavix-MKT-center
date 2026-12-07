@@ -5,7 +5,7 @@ Mỗi mục: cách kiểm (mã nguồn / SQL chỉ đọc trên Supabase `efjtci
 ## A. Kiến trúc & bảo mật
 - [ ] RLS ép buộc mọi bảng: `select count(*) filter (where relforcerowsecurity), count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where nspname = 'kmc' and relkind = 'r'` → hai số bằng nhau (07/12: 63/63).
 - [ ] Migration có rollback và đã chạy staging: `db/migrations/0028*`, `0029*`, `db/rollback/0028_down.sql`, `0029_down.sql`; `kmc_meta.migrations` có sha khớp tệp.
-- [ ] Không khóa bí mật trong Git: `npm run secret-scan` (scripts/secret-scan.ts).
+- [ ] Không khóa bí mật trong Git: `npm run secrets:scan` (scripts/secret-scan.ts).
 
 ## B. A01 tự điều hành
 - [ ] `select period, period_start, jsonb_array_length(items), narrative is not null from kmc.plans` có đủ quarter, month, week, day.
