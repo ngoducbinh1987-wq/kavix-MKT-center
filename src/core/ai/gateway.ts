@@ -1,4 +1,4 @@
-import { PROFESSIONAL_STANDARD, ROLE_AUTONOMY } from "@/agents/configs";
+import { PROFESSIONAL_STANDARD, ROLE_AUTONOMY, ROLE_EXPERTISE, INDUSTRY_BASICS, INDUSTRY_ROLES } from "@/agents/configs";
 import { z } from "zod";
 import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
@@ -410,7 +410,7 @@ async function batchEnabled(c: PoolClient): Promise<boolean> {
 }
 
 export async function generateStructured<T>(input: GenerateInput<T>): Promise<GenerateResult<T>> {
-  const system = [PROFESSIONAL_STANDARD, ROLE_AUTONOMY[input.config.agent_id] ?? "", input.config.system_prompt, INJECTION_GUARD].filter(Boolean).join("\n");
+  const system = [PROFESSIONAL_STANDARD, INDUSTRY_ROLES.has(input.config.agent_id) ? INDUSTRY_BASICS : "", ROLE_AUTONOMY[input.config.agent_id] ?? "", input.config.system_prompt, ROLE_EXPERTISE[input.config.agent_id] ?? "", INJECTION_GUARD].filter(Boolean).join("\n");
   const staticCtx = input.staticContext ?? "";
   const maxIn = Math.max(input.config.max_input_tokens ?? 6000, Math.min(30_000, input.maxInputTokens ?? 0));
   const { prompt } = fitContext(input, system, maxIn);
