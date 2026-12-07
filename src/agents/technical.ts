@@ -149,13 +149,16 @@ export const a11Answer: Handler = async (h) => {
   const asksTest = TEST_TOPICS.test(strip(question));
   const claimCodes = await h.db((c) => ensureSpecClaims(c, h.orgId, products));
 
+  // Bảng vật liệu cũng là dữ liệu MES: số trong đó (tỉ trọng, mã vật liệu) hợp lệ. Trước V2.2 kiểm tra chỉ so với dữ kiện sản phẩm
+  // → model rẻ bị đánh trượt khi dẫn số vật liệu → nâng lên model mạnh 3/4 lần (≈ 850 đ/lần, 07/12).
+  const matText = materials.map((m) => `${m.code} ${m.name}${m.purchase_spec ? ` — ${m.purchase_spec}` : ""}${m.density ? ` (${m.density})` : ""}`).join("\n");
   const gen = await h.llm({
     instructions: `Trả lời câu hỏi kỹ thuật cho đội marketing/sales KAVIX. Chỉ dùng số trong "Dữ liệu MES" (kể cả số nguyên như nhiệt độ, thời gian, mã tiêu chuẩn — không có trong MES thì không viết số đó); ghi mã sản phẩm và phiên bản spec. Giá trị tính toán phải nói là tính toán. Phần nào MES không có (đặc biệt kết quả thử nghiệm chống cháy, chứng nhận) liệt kê ở not_in_mes và lập proposal: cần làm gì để có dữ liệu (thử nghiệm nào, ở đâu), vì sao. Không có thì proposal = null.`,
     staticContext: `Vật liệu trong MES:\n${materials.map((m) => `${m.code} ${m.name}${m.purchase_spec ? ` — ${m.purchase_spec}` : ""}`).join("\n")}`,
     data: { question, mes_facts: facts || "(không tìm thấy sản phẩm khớp câu hỏi trong MES)" },
     schema: Answer, toolName: "tech_answer",
     // Số trong câu hỏi (vd "IEC 60331") được nhắc lại; mọi số khác phải có trong MES.
-    quality: (o) => numbersNotInFacts(o.answer, `${facts}\n${question}`).map((n) => `Số ${n} không có trong dữ liệu MES`),
+    quality: (o) => numbersNotInFacts(o.answer, `${facts}\n${matText}\n${question}`).map((n) => `Số ${n} không có trong dữ liệu MES`),
     mock: () => ({ answer: `Dữ liệu MES:\n${facts}`, mes_codes_used: products.map((p) => p.code), not_in_mes: asksTest ? ["Kết quả thử nghiệm/chứng nhận"] : [], proposal: null }),
   });
   const ruled = {
@@ -165,7 +168,7 @@ export const a11Answer: Handler = async (h) => {
     proposal: asksTest ? { title: "Bổ sung bằng chứng thử nghiệm", steps: ["Xác định tiêu chuẩn cần chứng minh cho từng mã", "Gửi mẫu thử nghiệm tại đơn vị độc lập (ví dụ QUATEST 1)", "Nhập biên bản vào Kho kiến thức để Kỹ thuật duyệt claim"], why: "MES chỉ có spec thiết kế; marketing không được nêu kết quả chống cháy khi chưa có biên bản", cost_note: "Chưa có báo giá thử nghiệm" } : null,
   };
   const ans = gen.mode === "unavailable" ? ruled : { ...gen.output, not_in_mes: [...new Set([...gen.output.not_in_mes, ...(asksTest && !gen.output.not_in_mes.length ? ruled.not_in_mes : [])])] };
-  const bad = numbersNotInFacts(ans.answer, `${facts}\n${question}`);
+  const bad = numbersNotInFacts(ans.answer, `${facts}\n${matText}\n${question}`);
   if (bad.length) { ans.answer = ruled.answer; } // never publish a number that is not in MES
 
   return h.db(async (c) => {
