@@ -94,7 +94,12 @@ export default async function KnowledgePage({ searchParams }: { searchParams: SP
         {can(u.role, "knowledge.upload") && (
           <details style={{ marginTop: 8 }}><summary>+ Tải tài liệu</summary>
             <form action={uploadDocAction} encType="multipart/form-data" className="stack">
-              <select name="doc_type" aria-label="Loại"><option value="catalogue">Catalogue</option><option value="datasheet">Datasheet</option><option value="guideline">Guideline thương hiệu</option><option value="policy">Chính sách đại lý</option><option value="price_list">Bảng giá</option><option value="faq">FAQ</option></select>
+              <select name="doc_type" aria-label="Loại">
+                <optgroup label="Sản phẩm / kỹ thuật"><option value="catalogue">Catalogue</option><option value="datasheet">Datasheet</option><option value="faq">FAQ</option></optgroup>
+                <optgroup label="Thương hiệu / chính sách"><option value="brand_guideline">Brand guideline KAVIX</option><option value="sales_policy">Chính sách bán hàng</option><option value="dealer_policy">Chính sách đại lý</option><option value="price_list">Bảng giá</option></optgroup>
+                <optgroup label="Thị trường / khách hàng"><option value="market_note">Ghi chú thị trường</option><option value="competitor_note">Dữ liệu đối thủ (ghi nguồn)</option><option value="customer_profile">Hồ sơ khách hàng</option><option value="sales_note">Phản hồi bán hàng</option></optgroup>
+                <optgroup label="Chiến dịch / quyết định"><option value="campaign_report">Lịch sử chiến dịch</option><option value="experiment">Kết quả thử nghiệm marketing</option><option value="decision">Quyết định đã duyệt</option></optgroup>
+              </select>
               <input type="text" name="title" placeholder="Tên tài liệu" required />
               <input type="text" name="sku" placeholder="SKU (nếu tài liệu theo SKU)" />
               <input type="text" name="source_ref" placeholder="Nguồn / số hiệu / phiên bản" required />

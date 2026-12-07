@@ -146,7 +146,7 @@ export async function uploadDocAction(f: FormData) {
     if (!body) throw new AppError("EMPTY", "Cần nội dung tài liệu");
     await db(u, (c) => c.query(
       "insert into kmc.knowledge_docs (org_id, doc_type, title, sku, body_text, source_ref, hash, uploaded_by, effective_from, effective_to) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-      [u.orgId, str(f, "doc_type", 20) || "guideline", str(f, "title", 200), str(f, "sku", 80) || null, body, str(f, "source_ref", 300) || "upload", sha256(body), `user:${u.userId}`, str(f, "effective_from", 10) || null, str(f, "effective_to", 10) || null],
+      [u.orgId, KNOWLEDGE_TYPES.includes(str(f, "doc_type", 20)) ? str(f, "doc_type", 20) : "guideline", str(f, "title", 200), str(f, "sku", 80) || null, body, str(f, "source_ref", 300) || "upload", sha256(body), `user:${u.userId}`, str(f, "effective_from", 10) || null, str(f, "effective_to", 10) || null],
     ));
     return "Đã tải tài liệu (chờ duyệt — chưa dùng cho Agent)";
   }, u);
@@ -297,6 +297,7 @@ export async function confirmOrderAction(f: FormData) {
   }, u);
 }
 
+const KNOWLEDGE_TYPES = ["catalogue", "datasheet", "guideline", "policy", "price_list", "faq", "market_note", "competitor_note", "sales_note", "brand_guideline", "sales_policy", "dealer_policy", "customer_profile", "campaign_report", "experiment", "decision"];
 const SPEND_COLUMNS = ["spend", "cost", "spend_vnd", "chi_phi", "chi phí"];
 
 /** KMC V2: tạo chiến dịch (khóa UTM + KPI mục tiêu). Ngân sách trả phí > 0 chỉ CEO đặt được (budget_approved_by). */

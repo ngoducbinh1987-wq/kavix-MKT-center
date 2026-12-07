@@ -1,4 +1,5 @@
-/* Dashboard CEO (KMC 2.0): chỉ số kinh doanh, phễu khách, doanh thu, chi phí, tỷ lệ tự xử lý, việc cần CEO duyệt. Không AI. */
+/* Dashboard CEO (KMC V2, mobile-first): việc cần CEO, rủi ro, doanh thu từ marketing theo chiến dịch, kế hoạch tuần,
+   hiệu quả từng Agent, mục tiêu, phễu, chi phí. Chỉ đọc DB, không gọi AI. Chưa đo → N/A. */
 import Link from "next/link";
 import { requirePage, db } from "@/lib/session";
 import { ensureGoals, goalStatus, METRICS, ictDate, monthStart } from "@/core/engine/goals";
@@ -7,9 +8,29 @@ import { realBenchmark } from "@/core/ai/benchmark-real";
 import { STAGE_LABEL } from "@/core/leads";
 import { fmtVnd, fmtDateTime } from "@/lib/util";
 import { PageHead, Empty } from "@/components/ui";
+import { campaignFunnels, marketingTotals } from "@/core/crm/funnel";
+import { CHARTERS, agentPerformance } from "@/agents/charter";
 
 const pct = (x: number | null) => (x == null ? "—" : `${Math.round(x * 100)}%`);
 const num = (x: number | null, unit?: string) => (x == null ? "—" : unit === "vnd" ? fmtVnd(x) : Math.round(x).toLocaleString("vi-VN"));
+
+function kpiText(key: string, v: number | null | undefined): string {
+  if (v === null || v === undefined) return "N/A";
+  if (["self_handled", "qa_first_pass", "qa_fail_rate"].includes(key)) return pct(v);
+  if (key.endsWith("_30d") && key.startsWith("spend")) return fmtVnd(v);
+  return Math.round(v).toLocaleString("vi-VN");
+}
+
+function riskText(r: { kind: string; payload: Record<string, unknown> }): string {
+  const p = r.payload;
+  switch (r.kind) {
+    case "health_issue": return `Vận hành: ${p.text}`;
+    case "campaign_underperforming": return `Chiến dịch "${p.name}": ${p.text} → A01 đã giao việc tối ưu (W13)`;
+    case "goal_behind": return `Chậm nhịp ${METRICS[p.metric as keyof typeof METRICS] ?? p.metric}: ${Math.round(Number(p.actual))}/${Math.round(Number(p.target))}`;
+    case "lead_sla_overdue": return `Lead quá hạn liên hệ: ${p.label}`;
+    default: return r.kind;
+  }
+}
 
 export default async function Dashboard() {
   const u = await requirePage();
@@ -32,7 +53,13 @@ export default async function Dashboard() {
     const idle = (await c.query("select count(*)::int runs, count(*) filter (where new_events = 0)::int idle, coalesce(sum(llm_calls) filter (where new_events = 0),0)::int idle_llm from kmc.engine_runs where started_at > now() - interval '7 days'")).rows[0];
     const evals = (await c.query("select distinct on (agent_id) agent_id, score, passed from kmc.agent_evals order by agent_id, run_at desc")).rows as { agent_id: string; score: number; passed: boolean }[];
     const bench = await realBenchmark(c);
-    return { goals, funnel, prospects, byProv, money, cb, ai, auto, a01, ceo, engine, idle, evals, bench };
+    const camps = await campaignFunnels(c);
+    const mkt = await marketingTotals(c);
+    const plan = (await c.query("select period_start::text week, items from kmc.plans order by period_start desc limit 1")).rows[0] as { week: string; items: { role: string; agent: string; task: string; due: string; auto: boolean }[] } | undefined;
+    const risks = (await c.query(`select kind, payload, detected_at from kmc.events where ((kind = 'health_issue' and needs_ceo) or kind in ('campaign_underperforming','goal_behind','lead_sla_overdue'))
+                                    and detected_at > now() - interval '7 days' order by needs_ceo desc, priority desc, detected_at desc limit 8`)).rows as { kind: string; payload: Record<string, unknown>; detected_at: Date }[];
+    const perf = await agentPerformance(c);
+    return { goals, funnel, prospects, byProv, money, cb, ai, auto, a01, ceo, engine, idle, evals, bench, camps, mkt, plan, risks, perf };
   });
   const m = monthStart(ictDate());
   const monthGoals = d.goals.filter((g) => g.period === "month" && g.period_start === m);
@@ -43,6 +70,50 @@ export default async function Dashboard() {
   return (
     <>
       <PageHead title="Dashboard kinh doanh" sub={<>Engine chạy lần cuối {d.engine ? fmtDateTime(d.engine.started_at) : "chưa chạy"} · dữ liệu thật từ CRM, đơn hàng, nhật ký AI</>} />
+
+      <section className="card" style={{ marginBottom: 12 }}>
+        <h2>Việc cần CEO quyết ({d.ceo.length})</h2>
+        {d.ceo.length ? <ul>{d.ceo.map((a) => <li key={a.id}><Link href={`/approvals/${a.id}`}>{a.summary}</Link> <span className="muted">({fmtDateTime(a.created_at)})</span></li>)}</ul> : <Empty>Không có việc nào cần CEO quyết.</Empty>}
+      </section>
+
+      <section className="card" style={{ marginBottom: 12 }}>
+        <h2>Rủi ro và đề xuất xử lý (7 ngày)</h2>
+        {d.risks.length ? <ul>{d.risks.map((r, i) => <li key={i}>{riskText(r)} <span className="muted">({fmtDateTime(r.detected_at)})</span></li>)}</ul> : <Empty>Không có rủi ro mới.</Empty>}
+      </section>
+
+      <section className="card" style={{ marginBottom: 12 }}>
+        <h2>Doanh thu từ marketing</h2>
+        <table className="table"><tbody>
+          <tr><td>Lead → đủ điều kiện → RFQ → cơ hội → đơn</td><td>{d.mkt.leads} → {d.mkt.qualified} → {d.mkt.rfq} → {d.mkt.opportunities} → {d.mkt.orders}</td></tr>
+          <tr><td>Doanh thu đơn xác nhận</td><td>{d.mkt.revenue_vnd === null ? "N/A" : fmtVnd(d.mkt.revenue_vnd)}</td></tr>
+          <tr><td>Chi tiêu marketing có nguồn</td><td>{d.mkt.spend_vnd === null ? "N/A (chưa nhập)" : fmtVnd(d.mkt.spend_vnd)}</td></tr>
+          <tr><td>Đại lý phát sinh đơn</td><td>{d.mkt.dealers_with_orders}</td></tr>
+          <tr><td>Lead chưa gắn chiến dịch</td><td>{d.mkt.unattributed_leads}</td></tr>
+        </tbody></table>
+        {d.camps.length === 0 ? <Empty>Chưa có chiến dịch. Tạo ở Phân tích → Chiến dịch để đo CPL, CAC, ROAS.</Empty> : (
+          <div className="table-wrap"><table className="table"><thead><tr><th>Chiến dịch</th><th>Lead</th><th>Đơn</th><th>Doanh thu</th><th>CPL</th><th>ROAS</th></tr></thead><tbody>
+            {d.camps.filter((f) => f.status === "active" || f.orders > 0).slice(0, 6).map((f) => <tr key={f.campaign_id}><td>{f.name}</td><td>{f.leads}{f.target_leads ? `/${f.target_leads}` : ""}</td><td>{f.orders}</td>
+              <td>{f.revenue_vnd === null ? "N/A" : fmtVnd(f.revenue_vnd)}</td><td>{f.cpl_vnd === null ? "N/A" : fmtVnd(f.cpl_vnd)}</td><td>{f.roas === null ? "N/A" : `${f.roas}×`}</td></tr>)}
+          </tbody></table></div>
+        )}
+        <Link className="btn small" href="/analytics#campaigns">Chiến dịch</Link>
+      </section>
+
+      <section className="card" id="plan" style={{ marginBottom: 12 }}>
+        <h2>Kế hoạch tuần {d.plan ? `${d.plan.week.slice(8, 10)}/${d.plan.week.slice(5, 7)}` : ""}</h2>
+        {d.plan ? <ol>{d.plan.items.map((x, i) => <li key={i}>{x.task} <span className="muted">— {x.agent}, hạn {x.due.slice(8, 10)}/{x.due.slice(5, 7)}{x.auto ? ", AI tự làm" : ""}</span></li>)}</ol> : <Empty>Kế hoạch tuần được A01 lập ở lượt chạy đầu tuần.</Empty>}
+      </section>
+
+      <section className="card" style={{ marginBottom: 12 }}>
+        <h2>Hiệu quả từng Agent (30 ngày)</h2>
+        <div className="table-wrap"><table className="table"><thead><tr><th>Agent</th><th>Năng lực</th><th>Việc xong / lỗi</th><th>Chi AI</th><th>KPI</th><th>Kiểm tra</th></tr></thead><tbody>
+          {CHARTERS.map((a) => { const p = d.perf[a.id]; return (
+            <tr key={a.id}><td>{a.id} {a.role}{p && !p.enabled ? <span className="chip">tắt</span> : null}</td><td className="muted">{a.capability}</td>
+              <td>{p ? `${p.tasks_ok} / ${p.tasks_failed}` : "—"}</td><td>{p ? fmtVnd(p.ai_vnd) : "—"}</td>
+              <td>{a.kpi.length ? a.kpi.map((k) => `${k.label}: ${kpiText(k.key, p?.kpi[k.key])}`).join(" · ") : <span className="muted">{a.status_note}</span>}</td>
+              <td>{p?.eval == null ? "—" : p.eval}</td></tr>); })}
+        </tbody></table></div>
+      </section>
 
       <section className="card" style={{ marginBottom: 12 }}>
         <h2>Mục tiêu tháng và tuần</h2>
@@ -105,10 +176,6 @@ export default async function Dashboard() {
         </section>
       </div>
 
-      <section className="card">
-        <h2>Việc cần CEO quyết</h2>
-        {d.ceo.length ? <ul>{d.ceo.map((a) => <li key={a.id}><Link href={`/approvals/${a.id}`}>{a.summary}</Link> <span className="muted">({fmtDateTime(a.created_at)})</span></li>)}</ul> : <Empty>Không có việc nào cần CEO quyết.</Empty>}
-      </section>
     </>
   );
 }

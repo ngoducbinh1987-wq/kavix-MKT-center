@@ -76,7 +76,7 @@ describe("E2E-2 Chuỗi doanh thu: chiến dịch → lead → RFQ → cơ hội
     await q(orgId, "update kmc.leads set stage = 'quoted' where id = $1", [lead.leadId]);
     const co = (await q<{ id: string }>(orgId, `insert into kmc.companies (org_id, legal_name, normalized_name, province, category, created_by) values ($1,'Cty PCCC An Phát','pccc an phat','Ninh Bình','dai_ly_pccc','test') returning id`, [orgId]))[0].id;
     await q(orgId, `insert into kmc.orders (org_id, order_ref, lead_id, company_id, actual_revenue, status, is_first_order, confirmed_at, confirmed_by) values ($1,'DH-E2E-1',$2,$3, 96000000,'confirmed', true, now(), $4)`, [orgId, lead.leadId, co, ceo]);
-    await q(orgId, `insert into kmc.metrics_daily (org_id, date, channel, campaign_id, metric_name, value, source_ref, synced_at) values ($1,'2026-12-05','google_ads',$2,'ad_spend_vnd', 400000,'Báo cáo Google Ads 05/12 (test)', now())`, [orgId, campId]);
+    await q(orgId, `insert into kmc.metrics_daily (org_id, date, channel, campaign_id, metric_name, value, source_ref, synced_at) values ($1,current_date - 2,'google_ads',$2,'ad_spend_vnd', 400000,'Báo cáo Google Ads 05/12 (test)', now())`, [orgId, campId]);
 
     const f = (await withOrg(ctxOf(orgId), (c) => campaignFunnels(c))).find((x) => x.campaign_id === campId)!;
     expect([f.leads, f.qualified, f.rfq, f.opportunities, f.orders, f.customers, f.dealers_with_orders]).toEqual([1, 1, 1, 1, 1, 1, 1]);
@@ -101,7 +101,7 @@ describe("E2E-3 Phát hiện chiến dịch kém hiệu quả → nhiệm vụ t
   it("chi ≥ 50% ngân sách mà 0 lead → W13 chẩn đoán bằng code, giao việc, tạo approval ads_change cho CEO; không trùng, 0 lần gọi AI", async () => {
     const id = (await q<{ id: string }>(orgId, `insert into kmc.campaigns (org_id, name, objective, channel, utm_campaign, start_date, end_date, target_leads, budget_vnd, budget_approved_by, status, created_by)
        values ($1,'Meta F120 Hà Nội','lead nhà thầu','meta_ads','meta-f120-hn','2026-11-25','2026-12-15', 40, 2000000,'user:ceo','active','test') returning id`, [orgId]))[0].id;
-    await q(orgId, `insert into kmc.metrics_daily (org_id, date, channel, campaign_id, metric_name, value, source_ref, synced_at) values ($1,'2026-12-06','meta_ads',$2,'ad_spend_vnd',1200000,'CSV Meta Ads tuần 49 (test)', now())`, [orgId, id]);
+    await q(orgId, `insert into kmc.metrics_daily (org_id, date, channel, campaign_id, metric_name, value, source_ref, synced_at) values ($1,current_date - 1,'meta_ads',$2,'ad_spend_vnd',1200000,'CSV Meta Ads tuần 49 (test)', now())`, [orgId, id]);
     const f = (await withOrg(ctxOf(orgId), (c) => campaignFunnels(c))).find((x) => x.campaign_id === id)!;
     expect(diagnoseCampaign(f, MONDAY).map((i) => i.reason).sort()).toEqual(["leads_behind", "spend_no_leads"]);
 
@@ -174,5 +174,23 @@ describe("E2E-5 Báo cáo CEO từ dữ liệu thật", () => {
     expect(v("confirmed_revenue")).toBe(rev);
     expect(v("new_dealers_with_order")).toBe(1);
     expect(typeof v("total_cost")).toBe("number");   // đã có chi phí quảng cáo có nguồn → không còn N/A
+  });
+});
+
+describe("E2E-6 Hồ sơ năng lực + hiệu quả từng Agent (dữ liệu Dashboard CEO)", () => {
+  it("11 chức danh đủ nhiệm vụ, công cụ, quyền, KPI/tiêu chí; KPI đo từ DB, chưa có dữ liệu → null", async () => {
+    const { CHARTERS, agentPerformance } = await import("@/agents/charter");
+    expect(CHARTERS.map((a) => a.id)).toEqual(["A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10", "A11"]);
+    for (const a of CHARTERS) {
+      expect(a.mission.length).toBeGreaterThan(10);
+      expect(a.acceptance.length).toBeGreaterThan(0);
+      expect(a.authority.length).toBeGreaterThan(0);
+      if (!a.tools.length || a.ai === "none") expect(a.status_note ?? a.tools.join("")).toBeTruthy();
+    }
+    const p = await withOrg(ctxOf(orgId), (c) => agentPerformance(c));
+    expect(p.A01.kpi.plans).toBe(1);
+    expect(p.A08.kpi.campaigns_active).toBeGreaterThanOrEqual(2);
+    expect(p.A08.kpi.spend_30d).toBe(1_600_000);           // 400.000 (Google Ads) + 1.200.000 (Meta) đã nhập có nguồn
+    expect(p.A04.kpi.qa_first_pass).toBeNull();             // chưa có bài trong DB test → N/A, không phải 0
   });
 });

@@ -50,11 +50,12 @@ export interface KnowledgeChunk {
 /** RAG over APPROVED, in-force knowledge only. Postgres full-text first; falls back to term overlap. */
 /** Mảng tri thức theo loại việc (KMC 2.0 Shared Intelligence): mỗi việc chỉ nhận đúng phần cần, tài liệu đã xác minh xếp trước. */
 export const TASK_DOMAINS: Record<string, string[]> = {
-  content: ["product", "technical", "market", "policy", "customer"],
+  content: ["product", "technical", "market", "policy", "customer", "brand"],
   qa: ["product", "technical", "policy"],
   technical: ["technical", "product"],
   sales: ["sales", "customer", "product", "competitor"],
-  market: ["market", "competitor", "customer"],
+  market: ["market", "competitor", "customer", "campaign"],
+  strategy: ["market", "competitor", "campaign", "decision", "sales", "lesson"],
 };
 
 export async function retrieveKnowledge(c: PoolClient, query: string, sku: string | null, k = 3, maxCharsEach = 900, task: keyof typeof TASK_DOMAINS | null = null): Promise<KnowledgeChunk[]> {
