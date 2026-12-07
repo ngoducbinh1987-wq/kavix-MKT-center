@@ -91,5 +91,7 @@ Luồng bài viết: CEO **Duyệt** → tự tạo bản nháp WordPress. **T�
 - **Nhập doanh nghiệp có nguồn:** thêm lô vào `org_settings.prospect_import_queue` (`{"batches":[{"id","source","rows":[{legal_name, province, category, source_url, …}]}]}`) hoặc CSV ở CRM. Dòng không có URL nguồn bị loại.
 - **Kiểm tra năng lực:** `src/core/evals/suites.ts`, chạy 1 lần/tuần (0 đồng), kết quả ở `kmc.agent_evals`; chức danh dưới 85 không được engine giao việc.
 - **Benchmark thật:** Dashboard → "Token và chất lượng viết bài"; chạy lại chủ đề cũ không đăng bằng W03 `params.benchmark = true`.
+  - Kết quả 07/12/2026 (6 chủ đề gốc, model thật, không cache): token/bài 42.559 → 21.873 (−48,6%); chi phí/bài 2.269 → 1.977 đ (−12,9%); lần gọi hỏng 24/48 → 0/17; QA đạt ngay lần đầu 3/6 → 6/6; hoàn tất 4/6 → 6/6.
+  - Lịch benchmark là cron theo ngày/tháng (`10 8 7 12 *`) → **tắt ngay sau khi chạy**, nếu không sẽ chạy lại cùng ngày năm sau. Đã tắt cả 9 lịch BENCHMARK.
 - **Rollback code:** `git revert <commit>` các commit KMC 2.0 (2c40fc5, 792b15f, 829d9ea, 949d58e, 89a3ba3) rồi đẩy `dev`.
 - **Rollback database:** tắt engine trước, export bảng mới nếu cần, rồi chạy `db/rollback/0018_down.sql` (đã thử: migrate → rollback → migrate lại trên staging local).

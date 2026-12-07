@@ -1,9 +1,12 @@
 /* Benchmark THẬT trước/sau KMC 2.0 cho quy trình viết bài (W03), tính từ log kmc.llm_calls + kmc.qa_checks.
    Không dùng mô phỏng. "Trước" = bài tạo trước mốc nâng cấp; "Sau" = bài benchmark (content_type = 'benchmark', chạy lại
-   chủ đề cũ bằng model thật, không đăng) và bài tạo sau mốc. */
+   chủ đề cũ bằng model thật, không đăng) và bài tạo sau mốc. Vòng benchmark thử (giữa hai mốc) dùng để tìm lỗi, không tính. */
 import type { PoolClient } from "pg";
 
-export const KMC2_CUTOFF = "2026-12-07T00:20:00Z";
+/** Hết số liệu gốc (trước khi nâng cấp). */
+export const BASELINE_END = "2026-12-07T00:20:00Z";
+/** Bản code KMC 2.0 hoàn chỉnh (sau vòng benchmark thử 07:50–07:54 ICT phát hiện lỗi QA không hội tụ). */
+export const KMC2_CUTOFF = "2026-12-07T01:09:00Z";
 
 export interface BenchGroup { label: string; articles: number; tokens_per_article: number | null; cost_per_article: number | null; failed_call_share: number | null; output_tokens_per_article: number | null; qa_first_pass: number | null; revisions_per_article: number | null; final_pass: number | null }
 
@@ -23,10 +26,10 @@ export async function realBenchmark(c: PoolClient): Promise<{ before: BenchGroup
              bool_or(t.step_key = 'qa' and t.qa_rounds = 0 and t.status = 'succeeded' and t.output_json->>'summary' like 'QA PASS%') first_pass,
              bool_or(t.step_key = 'approval' and t.status = 'succeeded') done
         from kmc.tasks t where t.workflow_id = 'W03' group by t.root_id)
-    select r.root_id, (r.bench or r.started >= $1::timestamptz) as after, coalesce(c.tok,0)::float tok, coalesce(c.outp,0)::float outp, coalesce(c.vnd,0)::float vnd,
+    select r.root_id, (r.started >= $1::timestamptz) as after, coalesce(c.tok,0)::float tok, coalesce(c.outp,0)::float outp, coalesce(c.vnd,0)::float vnd,
            coalesce(c.n,0)::int n, coalesce(c.bad,0)::int bad, q.revs::int revs, coalesce(q.first_pass,false) first_pass, coalesce(q.done,false) done
       from roots r left join calls c using (root_id) left join qa q using (root_id)
-     where coalesce(c.n,0) > 0`, [KMC2_CUTOFF])).rows as { after: boolean; tok: number; outp: number; vnd: number; n: number; bad: number; revs: number; first_pass: boolean; done: boolean }[];
+     where coalesce(c.n,0) > 0 and (r.started >= $1::timestamptz or (r.started < $2::timestamptz and not coalesce(r.bench,false)))`, [KMC2_CUTOFF, BASELINE_END])).rows as { after: boolean; tok: number; outp: number; vnd: number; n: number; bad: number; revs: number; first_pass: boolean; done: boolean }[];
   const agg = (label: string, xs: typeof rows): BenchGroup => {
     const k = xs.length;
     const sum = (f: (x: (typeof rows)[number]) => number) => xs.reduce((s, x) => s + f(x), 0);
