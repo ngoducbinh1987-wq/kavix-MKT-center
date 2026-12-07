@@ -66,9 +66,9 @@ export async function actual(c: PoolClient, metric: Metric, startIso: string, en
 
 /** Mục tiêu tháng mặc định theo Kế hoạch marketing 90 ngày (bản CEO đã xem 06/12/2026). null = đo nền. CEO sửa ở trang Mục tiêu. */
 export const PLAN_DEFAULTS: { metric: Metric; target: number | null; direction?: "max"; note: string }[] = [
-  { metric: "articles_published", target: 4, note: "Kế hoạch: 4 bài trong 30 ngày đầu" },
+  { metric: "articles_published", target: 8, note: "CEO — đặc tả V2.1: 8 bài SEO chuyên sâu / 30 ngày" },
   { metric: "companies_verified", target: 100, note: "Kế hoạch: danh sách đại lý đầy đủ 5 tỉnh (≈20/tỉnh)" },
-  { metric: "leads_new", target: null, note: "Kế hoạch: đo nền tháng đầu" },
+  { metric: "leads_new", target: 10, note: "CEO — đặc tả V2.1: tối thiểu 10 lead có nhu cầu thực tế / 30 ngày" },
   { metric: "leads_qualified", target: null, note: "Kế hoạch: đo nền tháng đầu" },
   { metric: "quotes_sent", target: null, note: "Đo nền" },
   { metric: "samples_sent", target: null, note: "Đo nền" },
