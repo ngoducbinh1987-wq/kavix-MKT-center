@@ -8,7 +8,7 @@ import { QuickTask } from "../tasks/QuickTask";
 import { listAssignments, type AssignmentRow as Row } from "@/core/ceo-assignments";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
-type State = "doing" | "waiting" | "overdue" | "done" | "partial" | "closed";
+type State = "doing" | "waiting" | "overdue" | "done" | "partial" | "closed" | "cancelled";
 const STATE: Record<State, { label: string; cls: string }> = {
   doing: { label: "Đang làm", cls: "info" },
   waiting: { label: "Chờ anh", cls: "warn" },
@@ -16,9 +16,10 @@ const STATE: Record<State, { label: string; cls: string }> = {
   done: { label: "Đã xong", cls: "ok" },
   partial: { label: "Xong một phần", cls: "warn" },
   closed: { label: "Đã đóng, không có việc chạy", cls: "" },
+  cancelled: { label: "Đã hủy", cls: "" },
 };
 function stateOf(r: Row, now: number): State {
-  if (r.status === "done") return r.total === 0 ? "closed" : r.failed > 0 ? "partial" : "done";
+  if (r.status === "done") return r.total === 0 ? "closed" : r.done === r.total ? "done" : r.done === 0 && r.cancelled > 0 ? "cancelled" : "partial";
   if (r.waiting > 0 || r.blocked > 0 || r.review > 0) return "waiting";
   if (r.eta && new Date(r.eta).getTime() < now) return "overdue";
   return "doing";
@@ -52,7 +53,7 @@ export default async function CeoTasksPage({ searchParams }: { searchParams: SP 
         <div><span className="muted">Đang làm</span><b>{count(["doing"])}</b></div>
         <div><span className="muted">Chờ anh duyệt / xử lý</span><b>{count(["waiting"])}</b></div>
         <div><span className="muted">Quá hẹn</span><b>{count(["overdue"])}</b></div>
-        <div><span className="muted">Đã xong</span><b>{count(["done", "partial", "closed"])}</b></div>
+        <div><span className="muted">Đã xong</span><b>{count(["done", "partial", "closed", "cancelled"])}</b></div>
       </div>
 
       {can(u.role, "task.create") && <QuickTask />}
@@ -73,7 +74,7 @@ export default async function CeoTasksPage({ searchParams }: { searchParams: SP 
         {tab("open", "Đang mở", withState.filter((r) => r.status === "open").length)}
         {tab("waiting", "Chờ anh", count(["waiting"]))}
         {tab("overdue", "Quá hẹn", count(["overdue"]))}
-        {tab("done", "Đã xong", count(["done", "partial", "closed"]))}
+        {tab("done", "Đã xong", count(["done", "partial", "closed", "cancelled"]))}
       </div>
 
       <section className="card">
@@ -91,7 +92,7 @@ export default async function CeoTasksPage({ searchParams }: { searchParams: SP 
                   <div className="muted" style={{ marginTop: 2 }}>
                     Giao <When d={r.created_at} />
                     {r.status === "done" ? <> · xong <When d={r.closed_at} /></> : r.eta ? <> · dự kiến xong <When d={r.eta} /></> : null}
-                    {r.total > 0 && <> · {r.done}/{r.total} bước xong{r.failed ? `, ${r.failed} lỗi` : ""}{r.blocked ? `, ${r.blocked} bị chặn` : ""}</>}
+                    {r.total > 0 && <> · {r.done}/{r.total} bước xong{r.failed ? `, ${r.failed} lỗi` : ""}{r.cancelled ? `, ${r.cancelled} bị hủy` : ""}{r.blocked ? `, ${r.blocked} bị chặn` : ""}</>}
                     {r.waiting > 0 && <> · {r.waiting} việc chờ anh duyệt</>}
                     {r.review > 0 && <> · {r.review} kết quả chờ anh xem</>}
                     {r.status === "open" && <> · báo cáo tiếp <When d={r.next_report_at} /></>}

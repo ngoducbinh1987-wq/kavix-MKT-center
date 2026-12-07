@@ -178,7 +178,13 @@ export async function assignmentSweep(orgId: string, now = new Date()): Promise<
               (a.reports -> -1 ->> 'at') last_at
          from kmc.ceo_assignments a
         where a.status = 'open'
-          and (a.next_report_at <= $1 or (select count(*) from kmc.tasks r where r.parent_id = a.task_id and r.id = r.root_id) > a.known_runs)
+          and (a.next_report_at <= $1
+               or (select count(*) from kmc.tasks r where r.parent_id = a.task_id and r.id = r.root_id) > a.known_runs
+               -- xong sớm hơn hẹn → báo kết quả ngay, không chờ tới giờ hẹn
+               or (a.known_runs > 0
+                   and not exists (select 1 from kmc.tasks t join kmc.tasks r on r.id = t.root_id
+                                    where r.parent_id = a.task_id and r.id = r.root_id and t.status in ('queued','running','blocked'))
+                   and not exists (select 1 from kmc.approvals ap where ap.target_id = a.task_id and ap.action_type = 'run_plan' and ap.status = 'pending' and ap.expires_at > now())))
         order by a.next_report_at limit 10 for update of a skip locked`, [now])).rows as Row[];
     let sent = await adoptOrphans(c, orgId, now);
     for (const a of due) {
@@ -252,7 +258,7 @@ async function reportOne(c: PoolClient, a: Row, now: Date, notify = true): Promi
   const perRun = g.roots.map((r, i) => {
     const ts = g.tasks.filter((t) => t.root_id === r.id);
     const doneN = ts.filter((t) => t.status === "succeeded").length;
-    const st = ts.every((t) => TERMINAL.has(t.status)) ? (ts.some((t) => t.status === "failed") ? "có bước lỗi" : ts.some((t) => t.status === "needs_review") ? "xong, chờ anh xem" : "xong") : ts.some((t) => t.status === "blocked") ? "bị chặn" : "đang làm";
+    const st = ts.every((t) => TERMINAL.has(t.status)) ? (ts.some((t) => t.status === "failed") ? "có bước lỗi" : ts.some((t) => t.status === "cancelled") ? (doneN ? "xong một phần, có bước bị hủy" : "đã hủy") : ts.some((t) => t.status === "needs_review") ? "xong, chờ anh xem" : "xong") : ts.some((t) => t.status === "blocked") ? "bị chặn" : "đang làm";
     const sum = lastSummary(ts);
     return `${i + 1}. ${runName(r.workflow_id, r.input_json ?? {})} — ${st} (${doneN}/${ts.length} bước). ${sum ? q(sum.replace(/\s+/g, " "), 500) : ""}\n   Xem: ${base}/tasks/${r.id}`;
   });
@@ -266,16 +272,18 @@ async function reportOne(c: PoolClient, a: Row, now: Date, notify = true): Promi
     const failed = g.tasks.filter((t) => t.status === "failed").length;
     const review = g.tasks.filter((t) => t.status === "needs_review").length;
     const okN = g.tasks.filter((t) => t.status === "succeeded").length;
+    const cancelled = g.tasks.filter((t) => t.status === "cancelled").length;
     const state = nothing ? "Đóng việc — không có việc nào được chạy (đề xuất chưa được duyệt hoặc đã hết hạn)"
       : giveUp && !finished ? `Chưa xong hẳn sau ${a.report_count} lần báo — A01 tổng hợp những gì đã làm, phần còn dở nêu ở mục "Cần anh"`
-      : failed ? "Hoàn thành một phần" : review ? "Hoàn thành, chờ anh xem kết quả" : "Hoàn thành";
+      : okN === 0 && cancelled ? "Đã hủy — các bước bị hủy trước khi làm"
+      : failed || cancelled ? "Hoàn thành một phần" : review ? "Hoàn thành, chờ anh xem kết quả" : "Hoàn thành";
     const lastFinish = g.tasks.reduce<Date | null>((m, t) => (t.finished_at && (!m || new Date(t.finished_at) > m) ? new Date(t.finished_at) : m), null);
     const onTime = a.eta && lastFinish ? (lastFinish <= new Date(a.eta) ? "đúng hẹn" : `trễ ${Math.ceil((lastFinish.getTime() - new Date(a.eta).getTime()) / H)} giờ so với hẹn`) : "";
     const L = [`BÁO CÁO KẾT QUẢ CỦA GIÁM ĐỐC AI (A01)`, ...header, "", `TÌNH TRẠNG: ${state}`];
     if (lastFinish) L.push(`Xong lúc ${fmtDateTime(lastFinish)}${onTime ? ` (${onTime})` : ""}`);
     if (perRun.length) L.push("", "KẾT QUẢ TỪNG VIỆC", ...perRun);
     L.push("", "SỐ LIỆU",
-      `- Bước việc: ${okN}/${g.tasks.length} xong${failed ? `, ${failed} lỗi` : ""}${review ? `, ${review} chờ anh xem` : ""}${open.length ? `, ${open.length} còn dở` : ""}`);
+      `- Bước việc: ${okN}/${g.tasks.length} xong${failed ? `, ${failed} lỗi` : ""}${cancelled ? `, ${cancelled} bị hủy` : ""}${review ? `, ${review} chờ anh xem` : ""}${open.length ? `, ${open.length} còn dở` : ""}`);
     if (g.content.length) {
       const pub = g.content.filter((x) => x.url);
       L.push(`- Nội dung: ${g.content.length} bài (${pub.length} đã đăng, ${g.content.length - pub.length} bản nháp/chờ duyệt)`, ...g.content.map((x) => `  • ${q(x.title, 100)} — ${x.url ?? `${base}/content/${x.id}`}`));
@@ -313,7 +321,7 @@ async function reportOne(c: PoolClient, a: Row, now: Date, notify = true): Promi
 export type AssignmentRow = {
   task_id: string; request: string; status: "open" | "done"; eta: Date | null; next_report_at: Date; report_count: number; created_at: Date; closed_at: Date | null;
   reports: { kind: string; at: string; title: string; text: string }[];
-  total: number; done: number; failed: number; review: number; blocked: number; running: number; waiting: number;
+  total: number; done: number; failed: number; cancelled: number; review: number; blocked: number; running: number; waiting: number;
 };
 /** Danh sách cho trang "Việc CEO giao": việc + tiến độ thật của cây việc + số việc chờ CEO duyệt. */
 export async function listAssignments(c: PoolClient): Promise<AssignmentRow[]> {
@@ -327,6 +335,7 @@ export async function listAssignments(c: PoolClient): Promise<AssignmentRow[]> {
       count(tree.id)::int total,
       count(tree.id) filter (where tree.status = 'succeeded')::int done,
       count(tree.id) filter (where tree.status = 'failed')::int failed,
+      count(tree.id) filter (where tree.status = 'cancelled')::int cancelled,
       count(tree.id) filter (where tree.status = 'needs_review')::int review,
       count(tree.id) filter (where tree.status = 'blocked')::int blocked,
       count(tree.id) filter (where tree.status in ('queued','running'))::int running,

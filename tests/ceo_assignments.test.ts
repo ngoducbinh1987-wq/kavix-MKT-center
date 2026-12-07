@@ -120,4 +120,17 @@ describe("A01 báo cáo việc CEO giao", () => {
     const pending = list.find((r) => r.request === "xin chào hỏi linh tinh")!;
     expect(pending.waiting).toBeGreaterThan(0);
   });
+
+  it("xong sớm hơn hẹn → báo kết quả ngay, không chờ tới giờ hẹn", async () => {
+    const run = await withOrg(ctxOf(org, `user:${ceo}`), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10",
+      params: { request: "Báo cáo kết quả cho tôi và kế hoạch tuần này" }, createdBy: `user:${ceo}`, ownerUserId: ceo, runKey: "assign-fast" }));
+    await drain();
+    const a = await assignment(run.rootId);
+    expect(new Date(a.eta!).getTime()).toBeGreaterThan(Date.now()); // hẹn còn ở phía trước
+    await assignmentSweep(org);
+    const r = await reports(run.rootId);
+    expect(r.map((x) => x.title.split(":")[0])).toEqual(["A01 nhận việc", "Kết quả việc anh giao"]);
+    expect(r[1].body).toContain("ĐỊNH HƯỚNG TUẦN NÀY");
+    expect((await assignment(run.rootId)).status).toBe("done");
+  });
 });
