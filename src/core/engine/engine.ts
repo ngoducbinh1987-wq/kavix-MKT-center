@@ -13,6 +13,7 @@ import type { RawCompany } from "@/core/dealer/normalize";
 import { scoreLead, productFit, nextActionFor, companyNextAction, LEAD_RULE_VERSION, type ProductLine } from "@/core/crm/score";
 import { ensureGoals, goalStatus, METRICS, type GoalStatus } from "./goals";
 import { runAllEvals, failingAgents, SUITE_VERSION } from "@/core/evals/suites";
+import { collectLessons, promoteLessons } from "./learning";
 
 export interface EngineConfig { enabled: boolean; interval_min: number; max_llm_workflows_per_day: number; max_articles_per_week: number; max_prospect_urls_per_run: number }
 export const ENGINE_DEFAULTS: EngineConfig = { enabled: true, interval_min: 15, max_llm_workflows_per_day: 2, max_articles_per_week: 2, max_prospect_urls_per_run: 10 };
@@ -261,6 +262,10 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     res.actions_code += await processImportQueue(c, orgId);
     res.actions_code += await rescoreLeads(c);
     res.actions_code += await enrichCompanies(c);
+    res.actions_code += await collectLessons(c, orgId);
+    const promoted = await promoteLessons(c, orgId);
+    if (promoted) res.notes.push(`Áp dụng ${promoted} bài học mới`);
+    res.actions_code += promoted;
 
     const goals = await Promise.all((await ensureGoals(c, orgId, now)).map((g) => goalStatus(c, g, now)));
     const today = new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10);

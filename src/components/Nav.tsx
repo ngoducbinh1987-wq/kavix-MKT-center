@@ -19,6 +19,7 @@ function Icon({ d }: { d: string }) {
 
 export const NAV = [
   { href: "/", label: "Tổng quan", icon: I.home },
+  { href: "/dashboard", label: "Dashboard kinh doanh", short: "KPI", icon: I.chart },
   { href: "/tasks", label: "AI Team & Việc", short: "Việc", icon: I.tasks },
   { href: "/crm", label: "Đại lý & Lead", short: "CRM", icon: I.crm },
   { href: "/content", label: "Nội dung", icon: I.content },
@@ -47,7 +48,8 @@ export function SideNav({ pending }: { pending: number }) {
 
 export function BottomNav({ pending }: { pending: number }) {
   const p = usePathname();
-  const items = [NAV[0], NAV[1], NAV[2], NAV[4], { href: "/more", label: "Thêm", short: "Thêm", icon: I.more }];
+  const pick = (h: string) => NAV.find((n) => n.href === h)!;
+  const items = [pick("/"), pick("/dashboard"), pick("/crm"), pick("/approvals"), { href: "/more", label: "Thêm", short: "Thêm", icon: I.more }];
   return (
     <nav className="bottomnav" aria-label="Điều hướng">
       {items.map((n) => {

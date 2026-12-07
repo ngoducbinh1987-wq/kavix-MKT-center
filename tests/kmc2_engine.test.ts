@@ -180,3 +180,38 @@ describe("Tối ưu token: sửa bài theo đoạn", () => {
     expect(applyEdits(body, []).ok).toBe(false);
   });
 });
+
+describe("Benchmark thật (SQL chạy được trên dữ liệu thật)", () => {
+  it("trả về nhóm trước/sau, không lỗi khi chưa có bài", async () => {
+    const { realBenchmark } = await import("@/core/ai/benchmark-real");
+    const r = await withOrg(ctxOf(orgId), (c) => realBenchmark(c));
+    expect(r.before.label).toBe("Trước KMC 2.0");
+    expect(typeof r.after.articles).toBe("number");
+  });
+});
+
+describe("Tự cải tiến: bài học từ kết quả thật", () => {
+  it("lỗi QA lặp lại >= 3 lần → bài học ứng viên → qua kiểm tra năng lực → áp dụng cho A04", async () => {
+    const { collectLessons, promoteLessons, activeLessons } = await import("@/core/engine/learning");
+    await withOrg(ctxOf(orgId), async (c) => {
+      for (let i = 0; i < 3; i++)
+        await c.query(`insert into kmc.qa_checks (org_id, artifact_type, artifact_ref, hash, rule_version, verdict, findings, mode, created_by)
+                       values ($1,'content_version',gen_random_uuid(),'h${i}','v','fail',$2,'rules','test')`, [orgId, JSON.stringify([{ rule: "R3_ABSOLUTE", severity: "fail", message: "Từ tuyệt đối" }])]);
+      await collectLessons(c, orgId);
+      await collectLessons(c, orgId);   // chạy lại không đếm trùng
+      const l = (await c.query("select support, status from kmc.lessons where scope = 'workflow:W03'")).rows[0];
+      expect(l.support).toBe(3);
+      expect(l.status).toBe("candidate");
+      expect(await promoteLessons(c, orgId)).toBe(1);
+      expect((await activeLessons(c, "workflow:W03"))[0]).toMatch(/từ tuyệt đối/);
+    });
+  });
+  it("lead thua có lý do → bài học theo nhóm khách (chưa áp dụng khi mới 1 trường hợp)", async () => {
+    const { collectLessons } = await import("@/core/engine/learning");
+    await q(orgId, "insert into kmc.leads (org_id, lead_type, stage, source, lost_reason) values ($1,'rfq','lost','test','Giá cao hơn đối thủ')", [orgId]);
+    await withOrg(ctxOf(orgId), (c) => collectLessons(c, orgId));
+    const l = (await q<{ status: string; lesson: string }>(orgId, "select status, lesson from kmc.lessons where scope = 'segment:rfq'"))[0];
+    expect(l.lesson).toBe("Thua vì: giá cao hơn đối thủ");
+    expect(l.status).toBe("candidate");
+  });
+});
