@@ -378,6 +378,14 @@ export const a04Revise: Handler = async (h) => {
 };
 
 const AiReview = z.object({ findings: z.array(z.object({ message: z.string(), severity: z.string(), excerpt: z.string().nullish() })) });
+/** Đoạn bị AI nêu chỉ chứa số có trong claim đã duyệt của bài (và có ít nhất 1 số) → đó là nội dung claim, không phải thông số lạ. */
+export function matchesApprovedClaim(excerpt: string, claimText: string): boolean {
+  // Bỏ số nằm trong mã sản phẩm (F120-KV15S2LZ): "120" của mã không phải "120 phút".
+  const nums = (t: string) => (t.match(/(?<![\p{L}\d.,-])\d+(?:[.,]\d+)?(?![\p{L}\d])/gu) ?? []).map((x) => Number(x.replace(",", ".")));
+  const ex = nums(excerpt), cl = new Set(nums(claimText));
+  return ex.length > 0 && ex.every((n) => cl.has(n));
+}
+
 /** Tolerant severity: anything that clearly means "must fix" is a fail, the rest is a warning. */
 const sev = (s: string): "fail" | "warn" => (/^(fail|error|critical|high|blocker|lỗi|nghiêm trọng)/i.test(s.trim()) ? "fail" : "warn");
 
@@ -392,6 +400,17 @@ export const a10ContentQa: Handler = async (h) => {
   let qa = await h.db((c) => runContentQa(c, h.orgId, prep.v.id, h.actor));
   let mode = "rules";
   const features = await h.db((c) => aiFeatures(c));
+  // Sau vòng "chỉnh theo góp ý" của một bài ĐÃ ĐẠT: chỉ kiểm tra lại bằng rule (AI đã duyệt nội dung). Rule trượt → khôi phục bản đã đạt.
+  // Tránh vòng lặp không hội tụ (AI chấm lại từ đầu, mỗi lần một ý) và tiết kiệm 1 lần gọi AI.
+  const afterPolish = (h.task.input_json as { after_polish_of?: string } | null)?.after_polish_of ?? null;
+  if (afterPolish) {
+    if (qa.verdict === "pass") return out({ status: "succeeded", summary: `QA PASS v${prep.v.version} (rules, sau khi chỉnh theo góp ý)` });
+    const nv = await h.db(async (c) => {
+      const old = (await c.query("select title, body, meta, claim_ids from kmc.content_versions where id = $1", [afterPolish])).rows[0];
+      return addVersion(c, h.orgId, prep.item!.id, { title: old.title, body: old.body, meta: { ...old.meta, restored_from: afterPolish }, claim_ids: old.claim_ids }, h.actor);
+    });
+    return out({ status: "succeeded", summary: `Bản chỉnh theo góp ý trượt rule → giữ bản đã đạt QA (v${nv.version})`, warnings: (qa.findings as Finding[]).map((f) => f.message) });
+  }
   if (qa.verdict === "pass" && features.qa_ai_review) {
     const ref = await h.db(async (c) => {
       const inv = await inventory(c);
@@ -408,7 +427,14 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
     });
     if (ai.mode !== "unavailable") {
       mode = ai.mode === "mock" ? "rules+mock" : "rules+ai";
-      const extra: Finding[] = ai.output.findings.slice(0, 10).map((f) => ({ rule: "AI_REVIEW", severity: sev(f.severity), message: f.message, excerpt: f.excerpt ?? undefined }));
+      const claimText = prep.claims.filter((x) => prep.v!.claim_ids.includes(x.id)).map((x) => x.statement).join("\n");
+      const extra: Finding[] = ai.output.findings.slice(0, 10).map((f) => {
+        const severity = sev(f.severity);
+        // Quy định: claim đã duyệt là đúng. AI kiểm tra (model rẻ) đôi khi đánh trượt chính câu chép từ claim → hạ thành góp ý.
+        if (severity === "fail" && f.excerpt && claimText && matchesApprovedClaim(f.excerpt, claimText))
+          return { rule: "AI_REVIEW", severity: "warn" as const, message: `${f.message} (đã khớp claim đã duyệt — không chặn)`, excerpt: f.excerpt };
+        return { rule: "AI_REVIEW", severity, message: f.message, excerpt: f.excerpt ?? undefined };
+      });
       qa = await h.db((c) => runContentQa(c, h.orgId, prep.v.id, h.actor, extra, mode as "rules+ai" | "rules+mock"));
     }
   }
@@ -427,9 +453,10 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
         [h.orgId, h.task.root_id, h.task.id, h.task.workflow_id, `Sửa bài theo QA (vòng ${round})`, JSON.stringify({ qa_findings: polish ? advice.map((f) => ({ ...f, severity: "fail" })) : qa.findings }), h.actor, `${h.task.idempotency_key}:rev${round}`, round, h.task.campaign_id],
       );
       const nq = await c.query(
-        `insert into kmc.tasks (org_id, root_id, parent_id, workflow_id, step_key, agent_id, title, objective, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds, campaign_id)
-         values ($1,$2,$3,$4,'qa','A10',$5,'QA lại sau khi sửa',$6, now() + interval '7 hours', 10000, $7, $8, $9) returning id`,
-        [h.orgId, h.task.root_id, h.task.id, h.task.workflow_id, `QA lại (vòng ${round})`, h.actor, `${h.task.idempotency_key}:qa${round}`, round, h.task.campaign_id],
+        `insert into kmc.tasks (org_id, root_id, parent_id, workflow_id, step_key, agent_id, title, objective, input_json, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds, campaign_id)
+         values ($1,$2,$3,$4,'qa','A10',$5,'QA lại sau khi sửa',$10,$6, now() + interval '7 hours', 10000, $7, $8, $9) returning id`,
+        [h.orgId, h.task.root_id, h.task.id, h.task.workflow_id, `QA lại (vòng ${round})`, h.actor, `${h.task.idempotency_key}:qa${round}`, round, h.task.campaign_id,
+          JSON.stringify(polish ? { after_polish_of: prep.v.id } : {})],
       );
       await c.query("insert into kmc.task_dependencies (org_id, task_id, depends_on_id) values ($1,$2,$3)", [h.orgId, nq.rows[0].id, rev.rows[0].id]);
       // downstream steps now wait for the new QA task

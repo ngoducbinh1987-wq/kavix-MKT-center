@@ -243,3 +243,14 @@ describe("Shared Intelligence: đúng mảng, ưu tiên đã xác minh", () => {
     expect(sales.map((x) => x.title)).toContain("Đối thủ X");
   });
 });
+
+describe("QA hội tụ, không chặn nhầm claim đã duyệt", () => {
+  it("đoạn chỉ chép số từ claim → không chặn; '120 phút' mượn số trong mã F120 → vẫn chặn", async () => {
+    const { matchesApprovedClaim } = await import("@/agents/content");
+    const claim = "Cấu tạo F120-KV15S2LZ (MES spec v1): 2 lõi, ruột đồng trần 30 sợi × Ø0,24 mm; cách điện silicone dày danh định 0,6 mm; vỏ LSZH 0,75 mm.";
+    expect(matchesApprovedClaim("F120-KV15S2LZ: 2 lõi, ruột đồng trần 30 sợi × Ø0,24 mm; cách điện cao su silicone dày danh định 0,6 mm", claim)).toBe(true);
+    expect(matchesApprovedClaim("Cáp F120 chịu lửa 120 phút", claim)).toBe(false);
+    expect(matchesApprovedClaim("Cáp chịu nhiệt 950 °C", claim)).toBe(false);
+    expect(matchesApprovedClaim("Chọn cáp phù hợp công trình", claim)).toBe(false);
+  });
+});
