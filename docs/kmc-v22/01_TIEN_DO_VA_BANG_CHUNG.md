@@ -36,3 +36,12 @@ Còn tồn tại (chỉ CEO làm được): đổi mật khẩu `admin` kavix.vn
 2. QA lần đầu ≥ 90%, lỗi AI < 5%: cần đo lại sau các sửa đổi trên (ít nhất 7 ngày dữ liệu).
 3. Bài đã đăng trước 07/12 chưa có utm trong link CTA (chỉ bài mới có).
 4. Mạng xã hội chưa kết nối; MES PR #4 chờ CEO.
+
+## 6. Cập nhật Kho kiến thức theo Catalogue 2026 v3 (07/12/2026)
+
+- File CEO gửi 07/12 (`KAVIX_Catalog_San_Pham_2026_v3.pdf`, 5,3 MB) có nội dung chữ trùng khớp bản đã nạp 06/12 (bản nén 1,5 MB trong `kavix-tai-lieu/tai-lieu-in/`). So sánh toàn bộ mã sản phẩm, số liệu và từ ngữ: không có khác biệt.
+- Thêm 4 tài liệu `datasheet` đã duyệt, tách theo dòng (F120, HOMESAFE, CTRL, phần chung: chọn cáp – thử nghiệm – lắp đặt – đặt hàng – liên hệ). Mọi số liệu đối chiếu tự động với catalogue: 0 số không có nguồn; hash trên DB khớp bản soạn.
+  - 84000fae-6de9-469b-91b5-9531516aa62b · c8c0fb40-db47-4342-a6d0-cca176233510 · ab9fc79e-5ac1-486a-9d80-8dab018fef0e · 38451b30-b0e9-42c9-89ff-8f8998546cc0
+- Ngừng dùng (status `expired`, effective_to 06/12/2026; không xóa) 3 bảng catalog cũ dạng xlsx mà v3 thay thế: 447da5af (cáp tín hiệu), 36d625a6 (dân dụng MASTER, ghi điện áp thử 2.000 VAC, mâu thuẫn v3 1.500 V AC / 5 phút), 31ad83e8 (cáp điều khiển AWG).
+- Ghi chú cho agent trong tài liệu: chỉ cỡ 2 × 1,5 mm² F120 có phiếu QUATEST 1; HOMESAFE là "yêu cầu thiết kế", chưa có phiếu thử riêng; giá trị † là mục tiêu vật liệu.
+- Sai lệch còn lại chờ CEO: bảng `kmc.products` (lấy từ MES spec v1) chưa có 11 mã của catalogue và thông số HOME-KV075X2LZ khác catalogue; "Bảng mã sản phẩm" ghi F120-KV20S2LZ là 2 × 2 mm, catalogue ghi 2 × 2,5 mm².
