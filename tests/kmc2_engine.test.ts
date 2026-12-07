@@ -149,3 +149,24 @@ describe("Autonomous Engine", () => {
     await set("autonomy_engine", { enabled: true });
   });
 });
+
+describe("Hàng đợi nhập doanh nghiệp có nguồn", () => {
+  it("nhập 1 lần, gộp trùng, từ chối dòng thiếu URL nguồn, xóa bản sao dữ liệu sau khi nhập", async () => {
+    await set("prospect_import_queue", { batches: [{ id: "b1", source: "test", rows: [
+      { legal_name: "Công ty TNHH Điện Ninh Phát", province: "Ninh Bình", category: "dai_ly_vat_tu_dien", business_phone: "02293888999", description: "Phân phối dây cáp điện", source_url: "https://example.vn/ninh-phat", source_name: "example", captured_at: "2026-12-07" },
+      { legal_name: "Công ty TNHH Điện Ninh Phát", province: "Ninh Bình", category: "dai_ly_vat_tu_dien", business_phone: "02293888999", description: "Phân phối dây cáp điện", source_url: "https://example.vn/ninh-phat-2", source_name: "example", captured_at: "2026-12-07" },
+      { legal_name: "Công ty không nguồn", province: "Hà Nội", category: "dai_ly_pccc", source_url: null },
+    ] }] });
+    await runEngine(orgId, { force: true });
+    await runEngine(orgId, { force: true });
+    expect(await count("select count(*) n from kmc.companies where legal_name = 'Công ty TNHH Điện Ninh Phát'")).toBe(1);
+    expect(await count("select count(*) n from kmc.companies where legal_name = 'Công ty không nguồn'")).toBe(0);
+    const v = (await q<{ value: { batches: { done_at: string; rows: unknown[]; stats: { created: number; rejected: number } }[] } }>(orgId, "select value from kmc.org_settings where key = 'prospect_import_queue'"))[0].value;
+    expect(v.batches[0].done_at).toBeTruthy();
+    expect(v.batches[0].rows).toHaveLength(0);
+    expect(v.batches[0].stats.rejected).toBe(1);
+    const co = (await q<{ product_fit: string[]; next_action: string; tier: string }>(orgId, "select product_fit, next_action, tier from kmc.companies where legal_name = 'Công ty TNHH Điện Ninh Phát'"))[0];
+    expect(co.product_fit.length).toBeGreaterThan(0);
+    expect(co.next_action).toBeTruthy();
+  });
+});

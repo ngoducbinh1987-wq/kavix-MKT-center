@@ -3,7 +3,7 @@ import type { Category, NormalizedCompany } from "./normalize";
 
 /** Prospect fit v1 (spec "Chấm điểm đại lý và lead"): 0–100 = category 0–30 + region 0–25 + business evidence 0–25 + verifiability 0–20.
  *  Fit score, not purchase probability. Missing data => 0 for that part + needs_verification (never guessed). */
-export const SCORING_RULE_VERSION = "fit-v1-2026-12-06";
+export const SCORING_RULE_VERSION = "fit-v1.1-2026-12-07";
 
 const CATEGORY_POINTS: Record<Category, number> = {
   dai_ly_pccc: 30, npp_tinh: 30, dai_ly_vat_tu_dien: 27, nha_thau_pccc: 24, nha_thau_me: 20, nha_thau_bms: 22, nha_thau_dien: 18, tu_van_thiet_ke: 12, doi_thi_cong: 12, khac: 0,
@@ -12,7 +12,8 @@ const CATEGORY_POINTS: Record<Category, number> = {
 const EVIDENCE_GROUPS: [string, RegExp][] = [
   ["PCCC / báo cháy", /pccc|phong chay|chua chay|bao chay|chong chay/],
   ["Dây cáp điện", /day cap|cap dien|day dien|cap tin hieu|cap dieu khien/],
-  ["Vật tư / thiết bị điện", /vat tu dien|thiet bi dien|dien cong nghiep|dien dan dung|tu dien/],
+  ["Vật tư / thiết bị điện", /vat tu dien|thiet bi dien|dien cong nghiep|dien dan dung|tu dien|chong set/],
+  ["BMS / cáp điều khiển / tự động hóa", /\bbms\b|quan ly toa nha|dieu khien|tu dong hoa|dien nhe|\belv\b/],
   ["M&E / cơ điện", /\bm&e\b|co dien|\bmep\b|he thong dien/],
   ["Phân phối / bán sỉ", /phan phoi|dai ly|ban si|kho hang/],
 ];

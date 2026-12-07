@@ -8,7 +8,8 @@ import { withOrg } from "@/lib/db";
 import { createWorkflowRun } from "@/core/workflows";
 import { aiPace } from "@/core/economics";
 import { proposeSeoKeywords, loadSeoSignals } from "@/agents/research_director";
-import { getScoreTargets } from "@/core/dealer/import";
+import { getScoreTargets, importCompanies } from "@/core/dealer/import";
+import type { RawCompany } from "@/core/dealer/normalize";
 import { scoreLead, productFit, nextActionFor, companyNextAction, LEAD_RULE_VERSION, type ProductLine } from "@/core/crm/score";
 import { ensureGoals, goalStatus, METRICS, type GoalStatus } from "./goals";
 
@@ -82,6 +83,25 @@ export async function enrichCompanies(c: PoolClient): Promise<number> {
       [co.id, fit, na?.action ?? null, na?.dueHours ?? 0]);
     n++;
   }
+  return n;
+}
+
+/** Hàng đợi nhập doanh nghiệp tiềm năng (org_settings.prospect_import_queue): lô hồ sơ có URL nguồn do người/AI nghiên cứu
+ *  nạp vào; engine nhập bằng đúng bộ chuẩn hóa – gộp trùng – chấm điểm của A07, mỗi lô 1 lần (theo id). */
+export async function processImportQueue(c: PoolClient, orgId: string): Promise<number> {
+  const q = (await c.query("select value from kmc.org_settings where key = 'prospect_import_queue' for update")).rows[0]?.value as
+    { batches?: { id: string; source: string; rows: RawCompany[]; done_at?: string; stats?: unknown }[] } | undefined;
+  const pending = (q?.batches ?? []).filter((b) => !b.done_at && Array.isArray(b.rows));
+  if (!pending.length) return 0;
+  let n = 0;
+  for (const b of pending) {
+    const st = await importCompanies(c, orgId, b.rows, `agent:A07 (${b.source})`);
+    b.done_at = new Date().toISOString();
+    b.stats = { received: st.received, created: st.created, merged_exact: st.merged_exact, sent_to_review: st.sent_to_review, rejected: st.rejected.length };
+    b.rows = [];   // không giữ bản sao dữ liệu trong cài đặt sau khi đã nhập
+    n += st.created + st.merged_exact;
+  }
+  await c.query("update kmc.org_settings set value = $1, updated_by = 'agent:A07', updated_at = now() where key = 'prospect_import_queue'", [JSON.stringify(q)]);
   return n;
 }
 
@@ -231,6 +251,7 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     const runId = (await c.query("insert into kmc.engine_runs (org_id, started_at) values ($1, $2) returning id", [orgId, now])).rows[0].id as string;
     const res: EngineResult = { ...empty, ran: true, run_id: runId };
 
+    res.actions_code += await processImportQueue(c, orgId);
     res.actions_code += await rescoreLeads(c);
     res.actions_code += await enrichCompanies(c);
 
