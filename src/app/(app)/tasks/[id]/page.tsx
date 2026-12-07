@@ -29,8 +29,8 @@ export default async function TaskDetail({ params, searchParams }: { params: P; 
     const children = (await c.query("select distinct on (t.root_id) t.root_id, r.workflow_id, r.title from kmc.tasks t join kmc.tasks r on r.id = t.root_id where t.parent_id = any($1) and t.root_id <> $2", [ids, rootId])).rows;
     const parent = root.parent_id ? (await c.query("select root_id, title from kmc.tasks where id = $1", [root.parent_id])).rows[0] : null;
     const content = (await c.query("select id, title, status from kmc.content_items where task_id = any($1)", [ids])).rows;
-    const assign = (await c.query("select status, eta, next_report_at, reports from kmc.ceo_assignments where task_id = $1", [rootId])).rows[0] as
-      { status: string; eta: Date | null; next_report_at: Date; reports: { kind: string; at: string; title: string; text: string }[] } | undefined;
+    const assign = (await c.query("select status, eta, next_report_at, reports, thread_id from kmc.ceo_assignments where task_id = $1", [rootId])).rows[0] as
+      { status: string; eta: Date | null; next_report_at: Date; thread_id: string | null; reports: { kind: string; at: string; title: string; text: string }[] } | undefined;
     return { root: tasks[0], tasks, runs, arts, children, parent, content, assign };
   });
   if (!d) notFound();
@@ -56,7 +56,8 @@ export default async function TaskDetail({ params, searchParams }: { params: P; 
         <section className="card">
           <div className="row between">
             <h2>Báo cáo của Giám đốc AI cho CEO</h2>
-            <span className="muted">{d.assign.status === "done" ? "Đã báo cáo kết quả" : <>Dự kiến xong <When d={d.assign.eta} /> · báo cáo tiếp <When d={d.assign.next_report_at} /></>}</span>
+            <span className="muted">{d.assign.status === "done" ? "Đã báo cáo kết quả" : <>Dự kiến xong <When d={d.assign.eta} /> · báo cáo tiếp <When d={d.assign.next_report_at} /></>}
+              {d.assign.thread_id && <> · <Link href={`/chat?t=${d.assign.thread_id}`}>Trao đổi với A01 →</Link></>}</span>
           </div>
           {[...d.assign.reports].reverse().map((r, i) => (
             <details key={r.at + i} open={i === 0} className="step">

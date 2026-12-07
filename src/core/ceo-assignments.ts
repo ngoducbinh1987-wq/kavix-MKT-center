@@ -9,6 +9,7 @@ import { WORKFLOWS, createWorkflowRun } from "./workflows";
 import { appUrl } from "./mailer";
 import { fmtDateTime, fmtVnd, ictDate } from "@/lib/util";
 import { CHARTERS } from "@/agents/charter";
+import { postMessage, threadForAssignment } from "./threads";
 
 export const REPORT_KIND = "ceo_task_report";
 const H = 3600_000;
@@ -44,6 +45,13 @@ async function send(c: PoolClient, orgId: string, taskId: string, n: number, kin
   );
   await c.query("update kmc.ceo_assignments set reports = reports || $2::jsonb, report_count = report_count + 1 where task_id = $1",
     [taskId, JSON.stringify([{ kind, at: new Date().toISOString(), title, text }])]);
+  // Same report in the assignment's conversation, so the CEO can answer right below it.
+  const a = (await c.query("select request, thread_id from kmc.ceo_assignments where task_id = $1", [taskId])).rows[0] as { request: string; thread_id: string | null } | undefined;
+  if (a) {
+    const threadId = a.thread_id ?? await threadForAssignment(c, orgId, taskId, a.request, "agent:A01");
+    if (!a.thread_id) await c.query("update kmc.ceo_assignments set thread_id = $2 where task_id = $1", [taskId, threadId]);
+    await postMessage(c, { orgId, threadId, author: "agent:A01", kind: "report", body: `${title}\n\n${text}`, refTaskId: taskId, meta: { report_kind: kind }, unread: notify });
+  }
 }
 
 /** Báo cáo nhận việc — gọi ngay khi A01 lập xong kế hoạch W10 (cùng transaction). Trả về nội dung báo cáo. */
@@ -85,6 +93,15 @@ export async function openAssignment(c: PoolClient, orgId: string, taskId: strin
      on conflict (task_id) do nothing`,
     [taskId, orgId, inp.request.slice(0, 2000), eta, next, rootIds.length],
   );
+  // Conversation for this assignment: started from the chat (thread exists) or from "Giao việc" (create it with the CEO's request).
+  const tk = (await c.query("select created_by, input_json->>'thread_id' thread_id from kmc.tasks where id = $1", [taskId])).rows[0] as { created_by?: string; thread_id?: string | null } | undefined;
+  const owner = tk?.created_by;
+  // Started from the chat (thread created with it) or asked for inside a conversation (params.thread_id) → report there.
+  const existing = ((await c.query("select id from kmc.threads where task_id = $1", [taskId])).rows[0]?.id as string | undefined)
+    ?? ((tk?.thread_id && (await c.query("select id from kmc.threads where id = $1", [tk.thread_id])).rows[0]?.id) as string | undefined);
+  const threadId = existing ?? await threadForAssignment(c, orgId, taskId, inp.request, owner?.startsWith("user:") ? owner : "agent:A01");
+  if (!existing) await postMessage(c, { orgId, threadId, author: owner?.startsWith("user:") ? owner : "agent:A01", body: inp.request.slice(0, 4000) });
+  await c.query("update kmc.ceo_assignments set thread_id = $2 where task_id = $1", [taskId, threadId]);
   await send(c, orgId, taskId, 0, "receipt", `A01 nhận việc: ${q(inp.request, 70)}`, text);
   return text;
 }
@@ -197,6 +214,7 @@ export async function assignmentSweep(orgId: string, now = new Date()): Promise<
                                     where r.parent_id = a.task_id and r.id = r.root_id and t.status in ('queued','running','blocked'))
                    and not exists (select 1 from kmc.approvals ap where ap.target_id = a.task_id and ap.action_type = 'run_plan' and ap.status = 'pending' and ap.expires_at > now())))
         order by a.next_report_at limit 10 for update of a skip locked`, [now])).rows as Row[];
+    await adoptThreads(c, orgId);
     let sent = await adoptOrphans(c, orgId, now);
     for (const a of due) {
       try { if (await reportOne(c, a, now)) sent++; } catch (e) {
@@ -206,6 +224,25 @@ export async function assignmentSweep(orgId: string, now = new Date()): Promise<
     }
     return sent;
   });
+}
+
+/** Việc CEO giao trước khi có mục Trao đổi: tạo cuộc trao đổi, chép yêu cầu + các báo cáo cũ theo đúng thời gian (không tính là tin chưa đọc). */
+async function adoptThreads(c: PoolClient, orgId: string) {
+  const rows = (await c.query(
+    `select a.task_id, a.request, a.created_at, a.reports, t.created_by from kmc.ceo_assignments a join kmc.tasks t on t.id = a.task_id
+      where a.thread_id is null order by a.created_at limit 20`)).rows as { task_id: string; request: string; created_at: Date; reports: { kind: string; at: string; title: string; text: string }[]; created_by: string }[];
+  for (const a of rows) {
+    const author = a.created_by?.startsWith("user:") ? a.created_by : "agent:A01";
+    const th = await threadForAssignment(c, orgId, a.task_id, a.request, author);
+    await c.query("update kmc.ceo_assignments set thread_id = $2 where task_id = $1", [a.task_id, th]);
+    const msgs = [{ author, kind: "text", body: a.request, at: new Date(a.created_at).toISOString() },
+      ...a.reports.map((r) => ({ author: "agent:A01", kind: "report", body: `${r.title}\n\n${r.text}`, at: r.at }))];
+    for (const m of msgs) {
+      await c.query("insert into kmc.thread_messages (org_id, thread_id, author, kind, body, ref_task_id, created_at) values ($1,$2,$3,$4,$5,$6,$7)",
+        [orgId, th, m.author, m.kind, m.body.slice(0, 12000), a.task_id, m.at]);
+    }
+    await c.query("update kmc.threads set last_message_at = $2, created_at = $3 where id = $1", [th, msgs[msgs.length - 1].at, a.created_at]);
+  }
 }
 
 /** Việc CEO giao trước khi có báo cáo (trước LAUNCH): đưa vào danh sách theo dõi, lập báo cáo nhưng KHÔNG gửi email
@@ -388,7 +425,7 @@ export async function assignmentFacts(c: PoolClient, taskId: string, now = new D
 }
 
 export type AssignmentRow = {
-  task_id: string; request: string; status: "open" | "done"; eta: Date | null; next_report_at: Date; report_count: number; created_at: Date; closed_at: Date | null;
+  task_id: string; thread_id: string | null; request: string; status: "open" | "done"; eta: Date | null; next_report_at: Date; report_count: number; created_at: Date; closed_at: Date | null;
   reports: { kind: string; at: string; title: string; text: string }[];
   total: number; done: number; failed: number; cancelled: number; review: number; blocked: number; running: number; waiting: number;
 };
@@ -400,7 +437,7 @@ export async function listAssignments(c: PoolClient): Promise<AssignmentRow[]> {
       select a.task_id, t.id, t.status from a
         join kmc.tasks r on r.parent_id = a.task_id and r.id = r.root_id
         join kmc.tasks t on t.root_id = r.id)
-    select a.task_id, a.request, a.status, a.eta, a.next_report_at, a.report_count, a.created_at, a.closed_at, a.reports,
+    select a.task_id, a.thread_id, a.request, a.status, a.eta, a.next_report_at, a.report_count, a.created_at, a.closed_at, a.reports,
       count(tree.id)::int total,
       count(tree.id) filter (where tree.status = 'succeeded')::int done,
       count(tree.id) filter (where tree.status = 'failed')::int failed,
@@ -413,6 +450,6 @@ export async function listAssignments(c: PoolClient): Promise<AssignmentRow[]> {
           and (ap.target_id = a.task_id
                or ap.target_id in (select ci.id from kmc.content_items ci join tree t2 on t2.id = ci.task_id where t2.task_id = a.task_id))) waiting
     from a left join tree on tree.task_id = a.task_id
-    group by a.task_id, a.request, a.status, a.eta, a.next_report_at, a.report_count, a.created_at, a.closed_at, a.reports
+    group by a.task_id, a.thread_id, a.request, a.status, a.eta, a.next_report_at, a.report_count, a.created_at, a.closed_at, a.reports
     order by a.created_at desc`)).rows as AssignmentRow[];
 }

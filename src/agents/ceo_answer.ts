@@ -13,7 +13,7 @@ import { appUrl } from "@/core/mailer";
 import { ictDate } from "@/lib/util";
 
 /** What A01 can make happen by itself vs. what needs the CEO — so proposals stay realistic. */
-const CAPABILITIES = `Năng lực tự động của đội AI: viết + đăng bài SEO lên kavix.vn (A03 chọn từ khóa, A02 nghiên cứu, A04 viết, A10 kiểm tra; ~2.500 đ/bài);
+export const CAPABILITIES = `Năng lực tự động của đội AI: viết + đăng bài SEO lên kavix.vn (A03 chọn từ khóa, A02 nghiên cứu, A04 viết, A10 kiểm tra; ~2.500 đ/bài);
 tìm và chấm điểm doanh nghiệp/đại lý có nguồn ở 5 tỉnh mục tiêu (A07) rồi giao Sales; nghiên cứu thị trường từ nguồn công khai (A02);
 trả lời kỹ thuật từ dữ liệu MES (A11); báo cáo KPI (A10); theo dõi lead/CRM và nhắc Sales; đọc Search Console, GA4, Google Ads, Meta Ads.
 Cần CEO/bộ phận: chi ngân sách quảng cáo, giá/chiết khấu, liên hệ khách, duyệt thông số kỹ thuật (claim) mới, sửa giao diện/menu website (người quản trị web), quay video/chụp ảnh nhà máy.`;
@@ -65,11 +65,13 @@ export function renderReceipt(r: ReceiptT): string[] {
 const WEB = /(web|trang|seo|google|tin tức|truy cập|kavix\.vn|bài viết|nội dung)/i;
 
 /** Shared business context for both receipt and answer (all from the system's own data). */
-async function businessContext(c: PoolClient, orgId: string, request: string, since: Date) {
+export async function businessContext(c: PoolClient, orgId: string, request: string, since: Date) {
   const goals = await Promise.all((await ensureGoals(c, orgId)).map((g) => goalStatus(c, g)));
   const gsc = (await c.query("select value from kmc.org_settings where key = 'gsc_top_queries'")).rows[0]?.value as { rows?: { query: string; clicks: number; impressions: number; position: number }[]; to?: string } | undefined;
+  const guidance = (await c.query("select value from kmc.org_settings where key = 'ceo_guidance'")).rows[0]?.value as { items?: { at: string; text: string }[] } | undefined;
   return {
     hom_nay: ictDate(),
+    chi_dao_lau_dai_cua_ceo: guidance?.items?.slice(-15).map((x) => x.text) ?? [],
     muc_tieu: goals.filter((g) => g.target !== null).map((g) => ({ ky: g.period, chi_tieu: METRICS[g.metric as keyof typeof METRICS] ?? g.metric, muc_tieu: Number(g.target), thuc_te: Math.round(g.actual), cham_nhip: g.behind })),
     muc_tieu_chua_dat_so: goals.filter((g) => g.target === null && g.period === "month").map((g) => METRICS[g.metric as keyof typeof METRICS] ?? g.metric),
     so_lieu_kenh_7_ngay: await channelNumbers(c, new Date()),
@@ -81,7 +83,7 @@ async function businessContext(c: PoolClient, orgId: string, request: string, si
   };
 }
 
-async function site(request: string) {
+export async function site(request: string) {
   if (!WEB.test(request)) return null;
   return siteSnapshot(process.env.WP_PRODUCTION_URL || "https://kavix.vn").catch(() => null);
 }

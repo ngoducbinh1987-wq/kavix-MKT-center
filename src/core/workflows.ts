@@ -65,6 +65,12 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
       { key: "answer", agent: "A01", title: "Trả lời CEO", objective: "Trả lời thẳng câu CEO hỏi bằng kiến thức chuyên gia marketing ngành cáp và số liệu thật: kết luận, nhận định, việc đã làm, đề xuất có người/hạn/chỉ số", deps: [], acceptance: ["Câu đầu trả lời đúng câu hỏi", "Chỉ dùng số liệu có trong hệ thống", "Đề xuất có người làm, hạn, chỉ số đo"], maxCostVnd: 6000, dueHours: 1 },
     ],
   },
+  W20: {
+    id: "W20", name: "A01 trao đổi với CEO", phase: "P0",
+    steps: [
+      { key: "chat", agent: "A01", title: "Trả lời CEO trong trao đổi", objective: "Trả lời tin nhắn của CEO đúng trọng tâm và làm luôn việc CEO chỉ đạo (giao việc, chạy lại việc vướng kèm chỉ đạo, dừng việc, ghi nhớ chỉ đạo)", deps: [], acceptance: ["Trả lời đúng ý CEO vừa nhắn", "Chỉ hành động khi CEO nói rõ", "Không chi tiền, không liên hệ khách"], maxCostVnd: 5000, dueHours: 1 },
+    ],
+  },
   W11: {
     id: "W11", name: "Hỏi Kỹ thuật KAVIX", phase: "P0",
     steps: [

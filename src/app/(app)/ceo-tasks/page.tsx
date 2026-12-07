@@ -96,6 +96,7 @@ export default async function CeoTasksPage({ searchParams }: { searchParams: SP 
                     {r.waiting > 0 && <> · {r.waiting} việc chờ anh duyệt</>}
                     {r.review > 0 && <> · {r.review} kết quả chờ anh xem</>}
                     {r.status === "open" && <> · báo cáo tiếp <When d={r.next_report_at} /></>}
+                    {r.thread_id && <> · <Link href={`/chat?t=${r.thread_id}`}>Trao đổi với A01 →</Link></>}
                   </div>
                   {last && (
                     <details style={{ marginTop: 6 }}>

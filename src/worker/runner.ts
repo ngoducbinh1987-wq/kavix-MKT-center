@@ -94,6 +94,9 @@ export async function runTask(task: TaskRow) {
         // per-task cap on LLM calls (escalations count inside the gateway); logic work never needs a model
         if (usage.calls >= (config.max_llm_calls ?? 3)) throw new AppError("LLM_CALL_LIMIT", `Vượt giới hạn ${config.max_llm_calls ?? 3} lượt gọi AI cho một nhiệm vụ`);
         usage.calls++;
+        // CEO guidance given in the conversation for this task (A01 attaches it when re-running) reaches every agent's prompt.
+        const notes = (task.input_json as { ceo_notes?: string[] } | null)?.ceo_notes;
+        if (notes?.length) a = { ...a, instructions: `${a.instructions}\n\nCHỈ ĐẠO / THÔNG TIN BỔ SUNG CỦA CEO CHO VIỆC NÀY (làm theo; nếu trái quy tắc an toàn/claim thì nêu rõ):\n- ${notes.slice(-5).join("\n- ")}` };
         const res = await generateStructured({ ...a, orgId: task.org_id, taskId: task.id, campaignId: task.campaign_id, maxCostVnd: Number(task.max_cost_vnd) - usage.costVnd, config }).catch((e) => {
           for (const x of (e as { aiCalls?: CallInfo[] }).aiCalls ?? []) {
             usage.real++; usage.provider = x.provider; usage.model = x.model; usage.inputTokens += x.inputTokens; usage.outputTokens += x.outputTokens; usage.costVnd += x.costVnd;

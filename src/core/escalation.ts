@@ -2,6 +2,7 @@
  *  A01 may not decide (budget, price) becomes an approval item ("Vướng mắc") for the CEO.
  *  Human approvals left undecided for too long are also escalated to the CEO. Nothing is ever left as text only. */
 import type { PoolClient } from "pg";
+import { postMessage, threadForTask } from "./threads";
 import { withOrg } from "@/lib/db";
 import { sha256 } from "@/lib/util";
 import { notificationBody, type AgentOutput } from "./ai/schema";
@@ -51,7 +52,20 @@ export async function escalateStuckTask(c: PoolClient, task: StuckTask, status: 
   if (!plan.escalate) return null;
   // Phân cấp (CEO 06/12/2026): A01 tự chốt vướng mắc vận hành; chỉ việc ngân sách/giá mới lên CEO.
   const a01 = await a01Resolve(c, task, status, out);
-  if (a01.handled) return null;
+  if (a01.handled) {
+    // CEO 07/12/2026: blockers on work the CEO assigned are visible in that conversation, even when A01 settles them (FYI, no action needed).
+    if (a01.action !== "retry" && a01.action !== "wait") {
+      const inAssignment = (await c.query(
+        `select a.thread_id from kmc.tasks t join kmc.tasks r on r.id = t.root_id join kmc.ceo_assignments a on a.task_id = r.parent_id where t.id = $1`, [task.id])).rows[0];
+      if (inAssignment) {
+        const threadId = await threadForTask(c, task.org_id, task.id, task.agent_id);
+        const dup = (await c.query("select 1 from kmc.thread_messages where thread_id = $1 and ref_task_id = $2 and meta->>'fyi' = $3", [threadId, task.id, status])).rowCount;
+        if (!dup) await postMessage(c, { orgId: task.org_id, threadId, author: `agent:${task.agent_id ?? "A01"}`, refTaskId: task.id, meta: { fyi: status },
+          body: `Em vướng ở việc "${task.title}": ${(explainError(out.summary) ?? out.summary).slice(0, 500)}\nA01 đã xử lý: ${a01.reason}. Anh không cần làm gì; muốn chỉ đạo khác thì anh trả lời tại đây.` });
+      }
+    }
+    return null;
+  }
   const scope = { task_id: task.id, root_id: task.root_id, agent_id: task.agent_id, status, summary: out.summary.slice(0, 1500),
     missing: out.missing_inputs.slice(0, 8), runnable: plan.runnable.slice(0, 6), assign: plan.assign.slice(0, 6), waiting: plan.waiting.slice(0, 6), retry: plan.retry };
   const ap = await requestApproval(c, {
@@ -68,6 +82,13 @@ export async function escalateStuckTask(c: PoolClient, task: StuckTask, status: 
        on conflict do nothing`,
       [task.org_id, `Cần CEO quyết (ngân sách/giá): ${task.title}`.slice(0, 200), body.slice(0, 3000), `/approvals/${ap.id}`, `escalation:${ap.id}`],
     );
+    // The agent also asks the CEO in the conversation (CEO answers there; A01 acts on the answer).
+    const agent = task.agent_id ?? "A01";
+    const threadId = await threadForTask(c, task.org_id, task.id, agent);
+    const need = [...out.missing_inputs.map((m) => `- Cần: ${m}`), ...out.proposed_actions.slice(0, 4).map((p) => `- Đề xuất: ${p.description}`)];
+    await postMessage(c, { orgId: task.org_id, threadId, author: `agent:${agent}`, kind: "question", refTaskId: task.id, meta: { approval_id: ap.id, status },
+      body: [`Anh ơi, em đang vướng ở việc "${task.title}".`, plain ?? out.summary.slice(0, 800), ...(need.length ? ["", ...need] : []),
+        "", `Anh trả lời ngay tại đây (vd: "chạy lại, dùng …", "bỏ việc này", hoặc thông tin còn thiếu) — A01 sẽ xử lý. Hoặc quyết ở: ${appUrl()}/approvals/${ap.id}`].join("\n") });
   }
   return ap.id;
 }

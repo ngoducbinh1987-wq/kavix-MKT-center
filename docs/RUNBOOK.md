@@ -95,6 +95,12 @@ Luồng bài viết: CEO **Duyệt** → tự tạo bản nháp WordPress. **T�
 - **A01 chuyên gia (07/12 16:00):** báo cáo nhận việc có phần "Em hiểu yêu cầu / Nhận định / Phương án" và báo cáo kết quả do A01 viết (việc W14, model mạnh) theo kiến thức chuyên gia marketing ngành cáp (`src/agents/knowledge/marketing_expert.ts`): trả lời thẳng câu hỏi → nhận định → đã làm → chưa đạt → kế hoạch (việc — ai — hạn — chỉ số) → cần anh quyết. Hỏi về website → A01 đọc hiện trạng kavix.vn (trang, bài, chuyên mục) qua REST công khai. Bản số liệu đầy đủ lưu trên trang việc. AI không khả dụng → gửi bản số liệu, ghi lý do. Chi phí ~1–3 nghìn đ/việc, trong trần A01 30.000 đ/ngày.
 - Gửi: thông báo trong ứng dụng + email CEO (loại `ceo_task_report`), và hiện ở đầu trang việc `/tasks/<id>`. Không gọi AI (0 đ). Bảng `kmc.ceo_assignments`; quét trong `/api/cron/tick` (bước escalation).
 
+## Trao đổi với A01 (07/12/2026)
+- Menu **Trao đổi với A01** (`/chat`, thanh dưới điện thoại: "Trao đổi"). Mỗi việc CEO giao = một cuộc trao đổi: yêu cầu, mọi báo cáo của A01, tin CEO trả lời.
+- CEO nhắn trong cuộc trao đổi → việc W20 (A01, model mạnh + kiến thức chuyên gia): trả lời và làm luôn việc CEO chỉ đạo rõ: giao việc mới (báo cáo về chính cuộc trao đổi), cho chạy lại việc bị chặn/lỗi kèm chỉ đạo (`input_json.ceo_notes` → tự chèn vào prompt của mọi Agent), dừng việc, ghi nhớ chỉ đạo lâu dài (`org_settings.ceo_guidance`, A01 dùng cho các quyết định sau). Không chi tiền, không liên hệ khách.
+- Agent vướng mắc cần CEO quyết (ngân sách/giá) → nhắn câu hỏi vào cuộc trao đổi của việc đó (hoặc cuộc trao đổi riêng của Agent nếu không thuộc việc CEO giao); CEO trả lời ngay đó. Vướng mắc A01 tự xử lý trên việc CEO giao → tin báo "anh không cần làm gì".
+- Bảng `kmc.threads`, `kmc.thread_messages` (không sửa/xóa tin). Việc giao trước đó được chép vào cuộc trao đổi theo đúng thời gian (không tính là chưa đọc).
+
 ## KMC 2.0 (07/12/2026) — vận hành, tắt khẩn cấp, rollback
 - **Engine tự chủ** chạy trong `/api/cron/tick`, tối đa 1 lần/15 phút (`org_settings.autonomy_engine.interval_min`). Phát hiện sự kiện và lập việc bằng SQL/rule, không gọi AI. Việc dùng AI (W02/W03) chỉ mở khi: có dữ liệu mới, chi AI trong nhịp tháng, chưa quá `max_llm_workflows_per_day` (mặc định 2), chức danh đạt kiểm tra năng lực.
 - **Tắt engine (không cần deploy):** `update kmc.org_settings set value = jsonb_set(value,'{enabled}','false') where key = 'autonomy_engine';`

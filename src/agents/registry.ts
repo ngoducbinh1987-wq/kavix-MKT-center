@@ -8,6 +8,7 @@ import { a07Discover } from "./prospecting";
 import { a10BenchmarkDirect } from "./benchmark_direct";
 import { a09ConsultPlan, a06Repurpose } from "./sales_support";
 import { a01Answer } from "./ceo_answer";
+import { a01Chat } from "./chat";
 import { a02Research, a10ResearchQa, a01ResearchSummary, a10Kpi, a01CeoReport, a01Plan } from "./research_director";
 
 /** (workflow, step) → handler. A step without a handler is blocked, never faked. */
@@ -35,6 +36,7 @@ const HANDLERS: Record<string, Handler> = {
   "W17:plan": a09ConsultPlan,
   "W18:repurpose": a06Repurpose,
   "W14:answer": a01Answer,
+  "W20:chat": a01Chat,
 };
 
 export function handlerFor(workflowId: string | null, stepKey: string | null): Handler | null {
