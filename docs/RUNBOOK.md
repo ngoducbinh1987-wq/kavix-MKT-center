@@ -91,6 +91,7 @@ Luồng bài viết: CEO **Duyệt** → tự tạo bản nháp WordPress. **T�
 - Mỗi yêu cầu CEO giao ở ô "Giao việc cho đội AI" (W10) → A01 gửi ngay **báo cáo nhận việc**: phương án, hành động đã làm (chuỗi việc + đề xuất chờ duyệt), tình trạng, dự kiến xong, giờ hẹn báo cáo.
 - Tới hẹn mà chưa xong → **báo tiến độ** (lý do, việc cần CEO, giờ xong mới); không dày hơn 4 giờ/lần. Việc CEO duyệt bắt đầu chạy → báo ngay. Chờ CEO duyệt/bổ sung → nhắc sau 24 giờ.
 - Xong → **báo cáo kết quả**: kết quả từng chuỗi việc, số bước xong/lỗi, nội dung tạo ra/đã đăng, chi phí AI, việc đội AI đã làm trong ngày (với yêu cầu kiểu "báo cáo/làm được gì"), chỉ tiêu kinh doanh, số liệu kênh 7 ngày. Sau 8 lần báo mà chưa xong → đóng bằng báo cáo tổng hợp, nêu phần còn dở.
+- Theo dõi: menu **Việc CEO giao** (`/ceo-tasks`) — mọi việc CEO giao, trạng thái thật (Đang làm / Chờ anh / Quá hẹn / Đã xong), dự kiến xong, báo cáo mới nhất. Việc giao trước 07/12 15:00 được đưa vào danh sách kèm báo cáo nhưng không gửi email. Kế hoạch W10 lỗi trước khi kịp báo → A01 báo CEO ngay kèm lý do.
 - Gửi: thông báo trong ứng dụng + email CEO (loại `ceo_task_report`), và hiện ở đầu trang việc `/tasks/<id>`. Không gọi AI (0 đ). Bảng `kmc.ceo_assignments`; quét trong `/api/cron/tick` (bước escalation).
 
 ## KMC 2.0 (07/12/2026) — vận hành, tắt khẩn cấp, rollback

@@ -7,13 +7,10 @@ import { Flash, PageHead, Chip, TASK_STATUS, When, ModeChip, BackLink, Hidden } 
 import { fmtVnd } from "@/lib/util";
 import type { AgentOutput } from "@/core/ai/schema";
 import { AutoRefresh } from "@/components/AutoRefresh";
+import { Linkify } from "@/components/Linkify";
 
 type P = Promise<{ id: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
-/** Links inside A01's report text → clickable (same-app links open in place). */
-function linkify(text: string) {
-  return text.split(/(https?:\/\/[^\s]+)/g).map((part, i) => (/^https?:\/\//.test(part) ? <a key={i} href={part} target={part.includes("kavix-mkt-center") ? undefined : "_blank"} rel="noopener">{part.replace(/^https?:\/\/kavix-mkt-center\.vercel\.app/, "")}</a> : part));
-}
 const stepCls = (s: string) => (s === "succeeded" ? "ok" : s === "failed" || s === "blocked" ? "bad" : s === "needs_review" ? "warn" : s === "running" || s === "queued" ? "run" : "");
 
 export default async function TaskDetail({ params, searchParams }: { params: P; searchParams: SP }) {
@@ -64,7 +61,7 @@ export default async function TaskDetail({ params, searchParams }: { params: P; 
           {[...d.assign.reports].reverse().map((r, i) => (
             <details key={r.at + i} open={i === 0} className="step">
               <summary><b>{r.title}</b> <span className="muted"><When d={r.at} /></span></summary>
-              <p style={{ whiteSpace: "pre-line", marginTop: 6 }}>{linkify(r.text)}</p>
+              <p style={{ whiteSpace: "pre-line", marginTop: 6 }}><Linkify text={r.text} /></p>
             </details>
           ))}
         </section>

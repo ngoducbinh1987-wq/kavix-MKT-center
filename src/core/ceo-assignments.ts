@@ -32,8 +32,8 @@ const steps = (wf: string) => (WORKFLOWS[wf]?.steps ?? []).map((s) => `${s.title
 const ROLE = Object.fromEntries(CHARTERS.map((x) => [x.id, x.role]));
 const runName = (wf: string, p: Record<string, unknown>) => `${WORKFLOWS[wf]?.name ?? wf}${p.keyword ? ` "${p.keyword}"` : ""}${Array.isArray(p.provinces) && p.provinces.length ? ` (${(p.provinces as string[]).join(", ")})` : ""}`;
 
-async function send(c: PoolClient, orgId: string, taskId: string, n: number, kind: "receipt" | "progress" | "update" | "final", title: string, text: string) {
-  await c.query(
+async function send(c: PoolClient, orgId: string, taskId: string, n: number, kind: "receipt" | "progress" | "update" | "final", title: string, text: string, notify = true) {
+  if (notify) await c.query(
     `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
      select $1, u.id, $2, $3, $4, $5, $6 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = 'ceo'
      on conflict do nothing`,
@@ -180,7 +180,7 @@ export async function assignmentSweep(orgId: string, now = new Date()): Promise<
         where a.status = 'open'
           and (a.next_report_at <= $1 or (select count(*) from kmc.tasks r where r.parent_id = a.task_id and r.id = r.root_id) > a.known_runs)
         order by a.next_report_at limit 10 for update of a skip locked`, [now])).rows as Row[];
-    let sent = 0;
+    let sent = await adoptOrphans(c, orgId, now);
     for (const a of due) {
       try { if (await reportOne(c, a, now)) sent++; } catch (e) {
         await c.query("update kmc.ceo_assignments set next_report_at = $2 where task_id = $1", [a.task_id, new Date(now.getTime() + H)]);
@@ -191,7 +191,41 @@ export async function assignmentSweep(orgId: string, now = new Date()): Promise<
   });
 }
 
-async function reportOne(c: PoolClient, a: Row, now: Date): Promise<boolean> {
+/** Việc CEO giao trước khi có báo cáo (trước LAUNCH): đưa vào danh sách theo dõi, lập báo cáo nhưng KHÔNG gửi email
+ *  (tránh dồn thư cũ). Sau LAUNCH, kế hoạch W10 nào kết thúc mà chưa có báo cáo (A01 lỗi khi lập kế hoạch) → báo CEO ngay. */
+const LAUNCH = new Date("2026-12-07T08:00:00Z");
+async function adoptOrphans(c: PoolClient, orgId: string, now: Date): Promise<number> {
+  const rows = (await c.query(
+    `select t.id, t.org_id, coalesce(t.input_json->>'request', t.title) request, t.status, t.last_error, t.output_json->>'summary' summary, t.created_at,
+            (select max(x.due_at) from kmc.tasks x where x.root_id in (select r.id from kmc.tasks r where r.parent_id = t.id and r.id = r.root_id)) eta,
+            (select count(*)::int from kmc.tasks r where r.parent_id = t.id and r.id = r.root_id) runs
+       from kmc.tasks t
+      where t.workflow_id = 'W10' and t.step_key = 'plan' and t.status in ('succeeded','needs_review','failed','blocked','cancelled')
+        and not exists (select 1 from kmc.ceo_assignments a where a.task_id = t.id)
+      order by t.created_at limit 20`)).rows as { id: string; org_id: string; request: string; status: string; last_error: string | null; summary: string | null; created_at: Date; eta: Date | null; runs: number }[];
+  let n = 0;
+  for (const t of rows) {
+    const old = new Date(t.created_at) < LAUNCH;
+    await c.query(
+      `insert into kmc.ceo_assignments (task_id, org_id, request, eta, next_report_at, known_runs, created_at) values ($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`,
+      [t.id, t.org_id, t.request.slice(0, 2000), t.eta, now, t.runs, t.created_at]);
+    if (["failed", "blocked", "cancelled"].includes(t.status) && !t.runs) {
+      const why = q((t.last_error || t.summary || "không rõ lý do").replace(/\s+/g, " "), 400);
+      const text = [`BÁO CÁO CỦA GIÁM ĐỐC AI (A01)`, `Việc anh giao lúc ${fmtDateTime(t.created_at)}: "${q(t.request, 300)}"`, "",
+        `TÌNH TRẠNG: A01 chưa lập được kế hoạch (${t.status === "cancelled" ? "việc đã bị hủy" : "lỗi khi lập kế hoạch"}).`, `Lý do: ${why}`, "",
+        "CẦN ANH", `- Giao lại yêu cầu, hoặc bấm "Chạy lại" ở trang việc: ${appUrl()}/tasks/${t.id}`].join("\n");
+      await send(c, t.org_id, t.id, 0, "final", `A01 chưa lập được kế hoạch: ${q(t.request, 50)}`, text, !old);
+      await c.query("update kmc.ceo_assignments set status = 'done', closed_at = now() where task_id = $1", [t.id]);
+    } else {
+      const a = (await c.query(`select a.*, $2::int runs, null last_at from kmc.ceo_assignments a where task_id = $1`, [t.id, t.runs])).rows[0] as Row;
+      await reportOne(c, a, now, !old);
+    }
+    if (!old) n++;
+  }
+  return n;
+}
+
+async function reportOne(c: PoolClient, a: Row, now: Date, notify = true): Promise<boolean> {
   const base = appUrl();
   const g = await gather(c, a);
   const open = g.tasks.filter((t) => !TERMINAL.has(t.status));
@@ -255,7 +289,7 @@ async function reportOne(c: PoolClient, a: Row, now: Date): Promise<boolean> {
     if (/(tuần|định hướng|kế hoạch)/i.test(a.request)) L.push("", ...(await weekPlan(c)));
     L.push("", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", ...(await channelNumbers(c, now)));
     if (needCeo.length) L.push("", "CẦN ANH", ...needCeo);
-    await send(c, a.org_id, a.task_id, a.report_count, "final", `Kết quả việc anh giao: ${q(a.request, 60)}`, L.join("\n"));
+    await send(c, a.org_id, a.task_id, a.report_count, "final", `Kết quả việc anh giao: ${q(a.request, 60)}`, L.join("\n"), notify);
     await c.query("update kmc.ceo_assignments set status = 'done', closed_at = now(), known_runs = $2 where task_id = $1", [a.task_id, a.runs]);
     return true;
   }
@@ -271,7 +305,36 @@ async function reportOne(c: PoolClient, a: Row, now: Date): Promise<boolean> {
   if (needCeo.length) L.push("", "CẦN ANH", ...needCeo);
   const next = newEta ?? new Date(now.getTime() + WAIT_CEO_H * H);
   L.push("", newEta ? `DỰ KIẾN XONG: ${fmtDateTime(newEta)}. A01 sẽ báo cáo lại lúc đó.` : `Phần còn lại chờ anh xử lý mục "Cần anh". A01 sẽ nhắc lại lúc ${fmtDateTime(next)}.`);
-  await send(c, a.org_id, a.task_id, a.report_count, kind, `${kind === "update" ? "Đã bắt đầu" : "Tiến độ"}: ${q(a.request, 60)}`, L.join("\n"));
+  await send(c, a.org_id, a.task_id, a.report_count, kind, `${kind === "update" ? "Đã bắt đầu" : "Tiến độ"}: ${q(a.request, 60)}`, L.join("\n"), notify);
   await c.query("update kmc.ceo_assignments set next_report_at = $2, eta = coalesce($3, eta), known_runs = $4 where task_id = $1", [a.task_id, next, newEta, a.runs]);
   return true;
+}
+
+export type AssignmentRow = {
+  task_id: string; request: string; status: "open" | "done"; eta: Date | null; next_report_at: Date; report_count: number; created_at: Date; closed_at: Date | null;
+  reports: { kind: string; at: string; title: string; text: string }[];
+  total: number; done: number; failed: number; review: number; blocked: number; running: number; waiting: number;
+};
+/** Danh sách cho trang "Việc CEO giao": việc + tiến độ thật của cây việc + số việc chờ CEO duyệt. */
+export async function listAssignments(c: PoolClient): Promise<AssignmentRow[]> {
+  return (await c.query(`
+    with a as (select * from kmc.ceo_assignments order by created_at desc limit 200),
+    tree as (
+      select a.task_id, t.id, t.status from a
+        join kmc.tasks r on r.parent_id = a.task_id and r.id = r.root_id
+        join kmc.tasks t on t.root_id = r.id)
+    select a.task_id, a.request, a.status, a.eta, a.next_report_at, a.report_count, a.created_at, a.closed_at, a.reports,
+      count(tree.id)::int total,
+      count(tree.id) filter (where tree.status = 'succeeded')::int done,
+      count(tree.id) filter (where tree.status = 'failed')::int failed,
+      count(tree.id) filter (where tree.status = 'needs_review')::int review,
+      count(tree.id) filter (where tree.status = 'blocked')::int blocked,
+      count(tree.id) filter (where tree.status in ('queued','running'))::int running,
+      (select count(*)::int from kmc.approvals ap
+        where ap.status = 'pending' and ap.expires_at > now()
+          and (ap.target_id = a.task_id
+               or ap.target_id in (select ci.id from kmc.content_items ci join tree t2 on t2.id = ci.task_id where t2.task_id = a.task_id))) waiting
+    from a left join tree on tree.task_id = a.task_id
+    group by a.task_id, a.request, a.status, a.eta, a.next_report_at, a.report_count, a.created_at, a.closed_at, a.reports
+    order by a.created_at desc`)).rows as AssignmentRow[];
 }

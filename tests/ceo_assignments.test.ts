@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, q, ctxOf, drain, approveBudget } from "./helpers";
 import { createWorkflowRun } from "@/core/workflows";
-import { assignmentSweep } from "@/core/ceo-assignments";
+import { assignmentSweep, listAssignments } from "@/core/ceo-assignments";
 
 /** CEO 07/12/2026: "khi nhận việc A01 phải có báo cáo trả lời: phương án, hành động, tình trạng; chưa xong thì báo khi nào xong;
  *  đến hạn phải tự báo cáo lại tổng hợp số liệu cho CEO". */
@@ -90,5 +90,34 @@ describe("A01 báo cáo việc CEO giao", () => {
     expect(r[1].body).toContain("CẬP NHẬT: việc anh duyệt đã bắt đầu chạy");
     expect(r[1].body).toContain("DỰ KIẾN XONG:");
     expect((await assignment(plan)).known_runs).toBe(1);
+  });
+
+  it("danh sách theo dõi: đủ việc, tiến độ thật; việc cũ đưa vào không gửi thư; kế hoạch lỗi → báo CEO ngay", async () => {
+    // Việc giao trước khi có tính năng (06/12) chưa có báo cáo → vào danh sách, có báo cáo, KHÔNG email.
+    const old = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10", params: { request: "phát triển SEO web kavix.vn" }, createdBy: `user:${ceo}`, runKey: "assign-old" }));
+    await withOrg(ctxOf(org), (c) => c.query("update kmc.tasks set status = 'running' where id = $1", [old.rootId]).then(() =>
+      c.query("update kmc.tasks set status = 'succeeded', finished_at = now(), created_at = '2026-12-06T15:41:00Z', output_json = '{\"summary\":\"Chưa chạy việc nào ngay.\"}' where id = $1", [old.rootId])));
+    // Kế hoạch W10 mới bị lỗi trước khi kịp báo nhận việc → CEO phải được báo.
+    const bad = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10", params: { request: "lập kế hoạch quảng cáo Facebook" }, createdBy: `user:${ceo}`, runKey: "assign-bad" }));
+    await withOrg(ctxOf(org), (c) => c.query("update kmc.tasks set status = 'running' where id = $1", [bad.rootId]).then(() =>
+      c.query("update kmc.tasks set status = 'failed', finished_at = now(), last_error = 'HTTP 529 overloaded' where id = $1", [bad.rootId])));
+
+    await assignmentSweep(org);
+    expect(await reports(old.rootId)).toHaveLength(0);
+    const oldRow = await q<{ status: string; reports: unknown[] }>(org, "select status, reports from kmc.ceo_assignments where task_id = $1", [old.rootId]);
+    expect(oldRow[0].reports).toHaveLength(1);
+    const badR = await reports(bad.rootId);
+    expect(badR).toHaveLength(1);
+    expect(badR[0].title).toContain("A01 chưa lập được kế hoạch");
+    expect(badR[0].body).toContain("HTTP 529 overloaded");
+    expect(badR[0].body).toContain("Chạy lại");
+
+    const list = await withOrg(ctxOf(org), (c) => listAssignments(c));
+    expect(list.map((r) => r.request)).toEqual(expect.arrayContaining(["phát triển SEO web kavix.vn", "lập kế hoạch quảng cáo Facebook", "xin chào hỏi linh tinh"]));
+    const first = list.find((r) => r.request.startsWith("Hôm nay phòng marketing"))!;
+    expect(first).toMatchObject({ status: "done", total: 2, done: 2, failed: 0 });
+    expect(first.reports.length).toBe(3);
+    const pending = list.find((r) => r.request === "xin chào hỏi linh tinh")!;
+    expect(pending.waiting).toBeGreaterThan(0);
   });
 });
