@@ -29,10 +29,11 @@ export async function buildWeeklyPlan(c: PoolClient, goals: GoalStatus[], now: D
   for (const g of wk) {
     const remaining = Math.max(0, Math.ceil(Number(g.target) - g.actual));
     const label = METRICS[g.metric as keyof typeof METRICS] ?? g.metric;
+    const done = `${label}: đã đạt mục tiêu tuần (${Math.round(g.actual).toLocaleString("vi-VN")}/${Number(g.target).toLocaleString("vi-VN")}) — giữ nhịp, không mở thêm việc`;
     if (g.metric === "articles_published")
-      items.push({ role: "marketing", agent: "A03/A04", task: `Viết và đăng ${remaining} bài SEO (từ khóa từ Search Console, chỉ claim đã duyệt)`, metric: g.metric, target: Number(g.target), due: fri, ai_budget_vnd: remaining * ARTICLE_COST_VND, auto: true });
+      items.push({ role: "marketing", agent: "A03/A04", task: remaining ? `Viết và đăng ${remaining} bài SEO (từ khóa từ Search Console, chỉ claim đã duyệt)` : done, metric: g.metric, target: Number(g.target), due: fri, ai_budget_vnd: remaining * ARTICLE_COST_VND, auto: remaining > 0 });
     else if (g.metric === "companies_verified")
-      items.push({ role: "sales", agent: "A07", task: `Bổ sung ${remaining} doanh nghiệp tiềm năng có nguồn ở 5 tỉnh mục tiêu`, metric: g.metric, target: Number(g.target), due: fri, ai_budget_vnd: 0, auto: true });
+      items.push({ role: "sales", agent: "A07", task: remaining ? `Bổ sung ${remaining} doanh nghiệp tiềm năng có nguồn ở 5 tỉnh mục tiêu` : done, metric: g.metric, target: Number(g.target), due: fri, ai_budget_vnd: 0, auto: remaining > 0 });
     else if (g.metric === "ai_cost_vnd")
       continue;
     else
@@ -73,8 +74,10 @@ export async function ensureWeeklyPlan(c: PoolClient, orgId: string, goals: Goal
     `insert into kmc.plans (org_id, period, period_start, rule_version, items, inputs, created_by) values ($1,'week',$2,$3,$4,$5,'agent:A01')
      on conflict (org_id, period, period_start) do nothing returning id`, [orgId, p.week, PLAN_RULE_VERSION, JSON.stringify(p.items), JSON.stringify(p.inputs)]);
   if (!ins.rowCount) return 0;
+  // Gộp theo người nhận thật (CEO đang kiêm Sales/Marketing → 1 thông báo, không phải 3).
+  const acting = ((await c.query("select value from kmc.org_settings where key = 'acting_roles'")).rows[0]?.value ?? {}) as Record<string, string>;
   const byRole = new Map<string, PlanItem[]>();
-  for (const it of p.items) byRole.set(it.role, [...(byRole.get(it.role) ?? []), it]);
+  for (const it of p.items) { const r = acting[it.role] ?? it.role; byRole.set(r, [...(byRole.get(r) ?? []), it]); }
   for (const [role, its] of byRole) {
     const body = its.map((x, i) => `${i + 1}. ${x.task} — hạn ${x.due.slice(8, 10)}/${x.due.slice(5, 7)}${x.auto ? " (AI tự làm)" : ""}`).join("\n");
     await notify(role, `Kế hoạch tuần ${p.week.slice(8, 10)}/${p.week.slice(5, 7)}: ${its.length} việc`, body, "/dashboard#plan", `plan:${p.week}:${role}`);

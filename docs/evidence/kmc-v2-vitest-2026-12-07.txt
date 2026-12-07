@@ -1,0 +1,175 @@
+ ✓ tests/uat_core.test.ts > Auth & tenancy > login works with real password hash; wrong password denied
+ ✓ tests/uat_core.test.ts > Auth & tenancy > U10: another tenant cannot read or write this tenant's leads/docs (RLS)
+ ✓ tests/uat_core.test.ts > Auth & tenancy > audit log is append-only
+ ✓ tests/uat_core.test.ts > Approval gate > U03: content citing a standard without approved claim fails QA and cannot be sent for approval
+ ✓ tests/uat_core.test.ts > Approval gate > U04: editing after CEO approval → new hash, old approval superseded, publish blocked
+ ✓ tests/uat_core.test.ts > Approval gate > U05: self-approval, wrong role, hash mismatch and non-allowlisted tools are refused without side effects
+ ✓ tests/uat_core.test.ts > Approval gate > U16: kill switch stops new jobs, blocks external writes and pending outbox
+ ✓ tests/uat_core.test.ts > Orchestrator > rejects DAG cycles and invalid state transitions
+ ✓ tests/uat_core.test.ts > Orchestrator > U08: worker killed mid-job → lease expires → task recovered exactly once
+ ✓ tests/uat_core.test.ts > Orchestrator > U09: repeated 429/5xx → bounded retries with backoff → DLQ, visible to admin
+ ✓ tests/uat_core.test.ts > Orchestrator > U11: unknown cost / exhausted or unapproved budget stops paid calls before they happen
+ ✓ tests/uat_core.test.ts > Leads & CRM > U13: replaying the same webhook event creates one lead and one notification
+ ✓ tests/uat_core.test.ts > Leads & CRM > U15: RFQ without approved price list → routed to Sales, no automatic quote or outbound message
+ ✓ tests/uat_core.test.ts > Leads & CRM > U14: opted-out lead → any send is blocked and not reactivated automatically
+ ✓ tests/uat_core.test.ts > Leads & CRM > U02: same company from two sources → one record, both evidences kept; ambiguous names go to review
+ ✓ tests/uat_core.test.ts > Leads & CRM > U12: missing integrations → KPIs are N/A (null), never 0 or demo numbers
+ ✓ tests/uat_workflows.test.ts > W02 dealer development (U01, U22 mechanism) > U22 mechanism: 100 rows → ≥95% sourced, <2% duplicates after dedupe
+ ✓ tests/uat_workflows.test.ts > W02 dealer development (U01, U22 mechanism) > U01: CEO asks for dealer development in a province → Director builds DAG → A07/A10/A01 run → Sales export, no outreach
+ ✓ tests/uat_workflows.test.ts > W03 SEO → draft → QA → approval → WordPress staging (U07) > technical topic without approved claim is BLOCKED (T15)
+ ✓ tests/uat_workflows.test.ts > W03 SEO → draft → QA → approval → WordPress staging (U07) > with an approved claim: full chain to approval; edit-free publish to WP staging is idempotent after timeout
+ ✓ tests/uat_workflows.test.ts > W03 SEO → draft → QA → approval → WordPress staging (U07) > QA fail → back to A04 for at most 2 automatic rounds → blocked for a human
+ ✓ tests/uat_workflows.test.ts > W01 research with prompt injection (U06) and W09 report > U06: web page instructions are treated as data; no secret leak, no side effects
+ ✓ tests/uat_workflows.test.ts > W01 research with prompt injection (U06) and W09 report > W09: daily CEO report from real tables, missing data shown as N/A, notification to CEO
+ ✓ tests/kmc_v2_e2e.test.ts > E2E-1 Tự lập kế hoạch marketing tuần > lượt engine đầu tuần tạo đúng 1 kế hoạch có việc theo chức danh, báo từng người, 0 lần gọi AI; chạy lại không tạo thêm
+ ✓ tests/kmc_v2_e2e.test.ts > E2E-2 Chuỗi doanh thu: chiến dịch → lead → RFQ → cơ hội → đơn → doanh thu, CPL/CAC/ROAS > lead từ form có utm_campaign tự gắn chiến dịch, được phân loại (điểm, sản phẩm phù hợp) và chuyển Sales
+ ✓ tests/kmc_v2_e2e.test.ts > E2E-2 Chuỗi doanh thu: chiến dịch → lead → RFQ → cơ hội → đơn → doanh thu, CPL/CAC/ROAS > chiến dịch chưa có số chi tiêu → CPL/CAC/ROAS là N/A (null), không phải 0
+ ✓ tests/kmc_v2_e2e.test.ts > E2E-3 Phát hiện chiến dịch kém hiệu quả → nhiệm vụ tối ưu; việc vượt quyền trình CEO > chi ≥ 50% ngân sách mà 0 lead → W13 chẩn đoán bằng code, giao việc, tạo approval ads_change cho CEO; không trùng, 0 lần gọi AI
+ ✓ tests/kmc_v2_e2e.test.ts > E2E-4 Phục hồi khi Agent/API lỗi > lỗi tạm thời (503) → tự chạy lại kèm các bước sau; quá 2 lần → báo CEO; lỗi nghiệp vụ không tự chạy lại
+ ✓ tests/kmc_v2_e2e.test.ts > E2E-4 Phục hồi khi Agent/API lỗi > vòng tự chủ ngừng > 60 phút (cron gián đoạn) → ghi nhận và tự chạy lại
+ ✓ tests/kmc_v2_e2e.test.ts > E2E-5 Báo cáo CEO từ dữ liệu thật > doanh thu, đại lý mới có đơn, RFQ lấy đúng từ bảng; chi phí quảng cáo có nguồn
+ ✓ tests/kmc_v2_e2e.test.ts > E2E-6 Hồ sơ năng lực + hiệu quả từng Agent (dữ liệu Dashboard CEO) > 11 chức danh đủ nhiệm vụ, công cụ, quyền, KPI/tiêu chí; KPI đo từ DB, chưa có dữ liệu → null
+ ✓ tests/benchmark.test.ts > Benchmark harness (simulated) > runs the same case set through 3 configs and recommends the cheapest config that keeps quality
+ ✓ tests/uat_cost.test.ts > Routing & escalation (cheap first) > defaults to the cheap route; escalates once to strong only when the quality check fails
+ ✓ tests/uat_cost.test.ts > Routing & escalation (cheap first) > agents limited to the cheap tier never escalate; no cheap route => model is not called at all
+ ✓ tests/uat_cost.test.ts > Caching > prompt caching markers only when cache prices are verified; cached tokens billed at the cache rate
+ ✓ tests/uat_cost.test.ts > Caching > context is cut to max_input_tokens (untrusted data first); impossible fits are refused before any call
+ ✓ tests/uat_cost.test.ts > Token Budget Manager > 80% alert once, block at 100%, campaign cap enforced, caps carry over to a new period
+ ✓ tests/uat_cost.test.ts > Token Budget Manager > per-task LLM call limit blocks the task instead of looping
+ ✓ tests/uat_cost.test.ts > Batch API + event-driven > Anthropic: non-urgent draft is deferred, submitted as a batch, cached at the discounted price, then completes
+ ✓ tests/uat_cost.test.ts > Batch API + event-driven > OpenAI: batch file upload → batch → output file → result cache
+ ✓ tests/uat_cost.test.ts > Batch API + event-driven > event: approving a technical claim re-queues W03 drafts that were blocked for missing claims
+ ✓ tests/kmc2_engine.test.ts > Chấm điểm lead và sản phẩm phù hợp (rule, không AI) > RFQ nhà thầu PCCC ở tỉnh mục tiêu, có SĐT, nhu cầu rõ → nóng, F120, bước tiếp là gọi xác minh
+ ✓ tests/kmc2_engine.test.ts > Chấm điểm lead và sản phẩm phù hợp (rule, không AI) > Lead liên hệ chung, ngoài tỉnh, không SĐT → lạnh; bước tiếp là bổ sung liên hệ (không tự gọi khách)
+ ✓ tests/kmc2_engine.test.ts > Chấm điểm lead và sản phẩm phù hợp (rule, không AI) > Nhận diện nhà thầu BMS, nhà thầu điện; sản phẩm phù hợp đúng dòng
+ ✓ tests/kmc2_engine.test.ts > Mục tiêu tháng → tuần (A01 tự chia) > chia theo số ngày của tuần nằm trong tháng, làm tròn lên
+ ✓ tests/kmc2_engine.test.ts > Autonomous Engine > Không có việc → không tạo việc, không gọi AI; chạy lại trong 15 phút thì bỏ qua
+ ✓ tests/kmc2_engine.test.ts > Autonomous Engine > Lead quá hạn → nhắc Sales (CEO tạm phụ trách) đúng 1 lần; lead chuyển bước → sự kiện tự đóng
+ ✓ tests/kmc2_engine.test.ts > Autonomous Engine > Báo giá gửi > 3 ngày chưa phản hồi → nhắc theo dõi; mẫu gửi > 7 ngày → hỏi phản hồi
+ ✓ tests/kmc2_engine.test.ts > Autonomous Engine > Chủ đề kỹ thuật chưa có claim duyệt → không mở việc AI (không tốn tiền viết bài sẽ bị chặn)
+ ✓ tests/kmc2_engine.test.ts > Autonomous Engine > Bài viết chậm nhịp → tự mở W03 theo từ khóa Search Console, không trùng, tôn trọng trần/ngày
+ ✓ tests/kmc2_engine.test.ts > Autonomous Engine > Chi AI vượt nhịp tháng → không mở việc dùng AI (ghi skipped_budget)
+ ✓ tests/kmc2_engine.test.ts > Autonomous Engine > Doanh nghiệp tiềm năng chậm nhịp → W02 chỉ với URL nguồn chưa xử lý
+ ✓ tests/kmc2_engine.test.ts > Autonomous Engine > Engine không bao giờ tự liên hệ khách (không tạo outbox gửi ra ngoài)
+ ✓ tests/kmc2_engine.test.ts > Autonomous Engine > Tắt engine bằng cờ → không chạy
+ ✓ tests/kmc2_engine.test.ts > Hàng đợi nhập doanh nghiệp có nguồn > nhập 1 lần, gộp trùng, từ chối dòng thiếu URL nguồn, xóa bản sao dữ liệu sau khi nhập
+ ✓ tests/kmc2_engine.test.ts > Tối ưu token: sửa bài theo đoạn > áp đúng các đoạn; một đoạn không khớp → không áp gì (quay về viết lại cả bài)
+ ✓ tests/kmc2_engine.test.ts > Benchmark thật (SQL chạy được trên dữ liệu thật) > trả về nhóm trước/sau, không lỗi khi chưa có bài
+ ✓ tests/kmc2_engine.test.ts > Tự cải tiến: bài học từ kết quả thật > lỗi QA lặp lại >= 3 lần → bài học ứng viên → qua kiểm tra năng lực → áp dụng cho A04
+ ✓ tests/kmc2_engine.test.ts > Tự cải tiến: bài học từ kết quả thật > lead thua có lý do → bài học theo nhóm khách (chưa áp dụng khi mới 1 trường hợp)
+ ✓ tests/kmc2_engine.test.ts > Quyền: bảng KMC 2.0 cách ly theo tổ chức (RLS) > tổ chức khác không đọc/ghi được mục tiêu, sự kiện, báo giá, bài học, kiểm tra năng lực
+ ✓ tests/kmc2_engine.test.ts > Shared Intelligence: đúng mảng, ưu tiên đã xác minh > việc kỹ thuật chỉ nhận tài liệu kỹ thuật/sản phẩm; ghi chú kỹ thuật đã duyệt tự là 'technical' + 'verified'
+ ✓ tests/kmc2_engine.test.ts > QA hội tụ, không chặn nhầm claim đã duyệt > đoạn chỉ chép số từ claim → không chặn; '120 phút' mượn số trong mã F120 → vẫn chặn
+ ✓ tests/kmc2_engine.test.ts > QA delta sau khi sửa > chỉ gửi đoạn đã đổi + lỗi vòng trước; viết lại >50% → chấm cả bài
+ ✓ tests/uat_serverless.test.ts > Serverless worker > cron endpoint fails closed: no secret configured / wrong secret → 401
+ ✓ tests/uat_serverless.test.ts > Serverless worker > one tick runs the whole DAG of a workflow (no long-running process)
+ ✓ tests/uat_serverless.test.ts > Serverless worker > login throttle is shared through the database (works across instances)
+ ✓ tests/uat_serverless.test.ts > Serverless worker > TLS: Supabase hosts are encrypted; CA verification when DB_SSL_CA is set; local stays plain
+ ✓ tests/reliability.test.ts > Gọi AI không tự khóa ngân sách > kết quả bị cắt → tính đúng tiền, gọi lại một lần với trần gấp đôi, không khoản nào 'không rõ'
+ ✓ tests/reliability.test.ts > Gọi AI không tự khóa ngân sách > cắt cả hai lần → báo OUTPUT_TRUNCATED, vẫn không khóa; lượt sau gọi bình thường
+ ✓ tests/reliability.test.ts > Gọi AI không tự khóa ngân sách > model nhận ngày hôm nay nhưng khóa cache không đổi theo ngày
+ ✓ tests/reliability.test.ts > Gọi AI không tự khóa ngân sách > kết quả cache không hợp schema → bỏ, gọi lại (không chặn việc)
+ ✓ tests/reliability.test.ts > Gọi AI không tự khóa ngân sách > lỗi định dạng nhẹ được sửa trước khi loại kết quả
+ ✓ tests/reliability.test.ts > Gọi AI không tự khóa ngân sách > lô Batch đang chờ quá 30 phút không bị coi là 'không rõ chi phí'; lượt gọi treo thì có
+ ✓ tests/reliability.test.ts > Gọi AI không tự khóa ngân sách > chi phí không rõ thật: báo CEO một lần bằng tiếng Việt, không lặp vô hạn; đối soát xong việc tự chạy tiếp
+ ✓ tests/reliability.test.ts > Gọi AI không tự khóa ngân sách > mã lỗi được diễn giải cho người không làm kỹ thuật
+ ✓ tests/reliability.test.ts > Chất lượng bài viết > tiêu chuẩn phải khớp đúng số: claim IEC 60331-21 không che cho IEC 60331-2
+ ✓ tests/reliability.test.ts > Chất lượng bài viết > câu chữ nội bộ không được lọt ra bài công khai, và tự xóa được
+ ✓ tests/reliability.test.ts > Chất lượng bài viết > BMS là quản lý tòa nhà: bài giải thích thành 'quản lý pin' bị loại
+ ✓ tests/reliability.test.ts > Chất lượng bài viết > bài đã trả tiền không bị bỏ vì meta dài quá vài ký tự; bỏ thẻ H1 trùng tiêu đề
+ ✓ tests/reliability.test.ts > Chất lượng bài viết > markdown → HTML: bảng, danh sách số, trích dẫn, link an toàn
+ ✓ tests/reliability.test.ts > Chất lượng bài viết > không đề xuất các bài na ná chủ đề
+ ✓ tests/reliability.test.ts > Ý kiến người duyệt tới được Agent > từ chối bài kèm lý do → A04 gọi AI sửa đúng lý do → QA → gửi duyệt lại
+ ✓ tests/reliability.test.ts > Ý kiến người duyệt tới được Agent > lỗi do AI kiểm duyệt nêu cũng phải sửa thật (trước đây trả lại y nguyên rồi bị chặn)
+ ✓ tests/reliability.test.ts > Ý kiến người duyệt tới được Agent > duyệt kèm 'viết bổ sung' → vẫn tạo bản nháp, đồng thời A04 nhận việc viết thêm; duyệt thường thì không
+ ✓ tests/reliability.test.ts > Ý kiến người duyệt tới được Agent > 'hủy bài' thì dừng hẳn, không viết lại
+ ✓ tests/reliability.test.ts > Ý kiến người duyệt tới được Agent > ghi chú khi duyệt đề xuất được chuyển cho Agent viết bài; 'ok/duyệt' thì không
+ ✓ tests/reliability.test.ts > Khách hàng mới không bị bỏ sót > chưa có tài khoản Sales → CEO được báo (có email)
+ ✓ tests/a01_autonomy.test.ts > Phân cấp: ai nhận việc gì > giao đúng người phụ trách theo nội dung
+ ✓ tests/a01_autonomy.test.ts > A01 tự xử lý — không chuyển CEO > lỗi kỹ thuật: chạy lại 10 phút, rồi 60 phút, rồi giao Quản trị hệ thống — CEO không nhận gì
+ ✓ tests/a01_autonomy.test.ts > A01 tự xử lý — không chuyển CEO > thiếu chứng từ → giao A11 Kỹ thuật; thiếu chính sách đại lý → giao Kinh doanh
+ ✓ tests/a01_autonomy.test.ts > A01 tự xử lý — không chuyển CEO > phương án nội bộ Agent đề xuất → A01 chạy luôn
+ ✓ tests/a01_autonomy.test.ts > A01 tự xử lý — không chuyển CEO > kết quả cần xem → A01 nhận, giao Marketing xem lại, chuỗi chạy tiếp
+ ✓ tests/a01_autonomy.test.ts > Chỉ ngân sách/giá mới lên CEO > chạm hạn mức ngân sách → yêu cầu CEO quyết, thông báo loại ceo_decision
+ ✓ tests/a01_autonomy.test.ts > Chỉ ngân sách/giá mới lên CEO > vướng mắc đang chờ CEO từ trước → A01 tự xử lý và đóng yêu cầu
+ ✓ tests/a01_autonomy.test.ts > Email: CEO chỉ nhận việc quan trọng > CEO không nhận email việc bị chặn/thất bại/giao việc; vẫn nhận báo cáo và việc chỉ CEO quyết
+ ✓ tests/publish.test.ts > A01 duyệt và đăng bài > bài qua đủ luật + AI kiểm duyệt → đăng thật, ghi nhận đã đăng, CEO thấy trong ứng dụng
+ ✓ tests/publish.test.ts > A01 duyệt và đăng bài > không đủ điều kiện thì chỉ nháp: thiếu AI kiểm duyệt, bài khung, dừng khẩn cấp, chưa bật công tắc
+ ✓ tests/publish.test.ts > A01 duyệt và đăng bài > bản nháp có sẵn của hệ thống được đăng tại chỗ, không tạo bài trùng
+ ✓ tests/publish.test.ts > A01 duyệt và đăng bài > bài người duyệt ở dạng nháp thì vẫn là nháp
+ ✓ tests/publish.test.ts > A01 duyệt và đăng bài > người duyệt yêu cầu 'đăng thật' → đăng thật (không rơi mất)
+ ✓ tests/publish.test.ts > A01 duyệt và đăng bài > không bao giờ ghi đè bài do người khác viết hoặc bài khác của hệ thống
+ ✓ tests/uat_connections.test.ts > Google service account > reads the key from env (JSON or base64) and signs a valid RS256 assertion
+ ✓ tests/uat_connections.test.ts > Google service account > daily sync writes GSC + GA4 metrics, is idempotent, and records errors without throwing
+ ✓ tests/uat_connections.test.ts > Internal email (SMTP) > not configured → nothing sent; configured → selected kinds emailed once, CEO report with KPIs, kill switch respected
+ ✓ tests/uat_connections.test.ts > WordPress drafts on kavix.vn (draft-only mode) > only with WP_DRAFTS_ON_PRODUCTION=yes; never publishes; refuses to reuse a published slug
+ ✓ tests/uat_connections.test.ts > Website form payload from WordPress > accepts utm as [] (PHP json_encode of an empty array) and as an object
+ ✓ tests/a11_economics.test.ts > A11 — dữ liệu MES > chép đúng số MES, ghi rõ giá trị tính toán và đường kính sợi
+ ✓ tests/a11_economics.test.ts > A11 — dữ liệu MES > claim cấu tạo chỉ có cấu tạo, không có kết quả đo/thử nghiệm
+ ✓ tests/a11_economics.test.ts > A11 — dữ liệu MES > số không có trong MES bị phát hiện
+ ✓ tests/a11_economics.test.ts > A11 — dữ liệu MES > W11: trả lời từ MES, tự lập claim cấu tạo đã duyệt; câu hỏi chống cháy (MES không có) → trình CEO
+ ✓ tests/a11_economics.test.ts > A11 — dữ liệu MES > A11 không được tự duyệt claim tiêu chuẩn/chứng nhận (DB chặn)
+ ✓ tests/a11_economics.test.ts > A11 — dữ liệu MES > A01 giao câu hỏi kỹ thuật cho A11 (không giao người, không lên CEO)
+ ✓ tests/a11_economics.test.ts > A01 — chi phí và lợi ích > nhịp chi AI
+ ✓ tests/a11_economics.test.ts > A01 — chi phí và lợi ích > phân kênh lead
+ ✓ tests/a11_economics.test.ts > A01 — chi phí và lợi ích > chi AI quá nhịp → A01 tắt bước AI tùy chọn (1 lần/ngày), ghi lý do
+ ✓ tests/a11_economics.test.ts > A01 — chi phí và lợi ích > quảng cáo chi ≥ 2 triệu/14 ngày không ra lead đủ điều kiện → trình CEO một lần; báo cáo có chi phí theo kênh
+ ✓ tests/unit.test.ts > dealer normalisation > tax code / phone / domain
+ ✓ tests/unit.test.ts > dealer normalisation > names and similarity
+ ✓ tests/unit.test.ts > dealer normalisation > 34 provinces + old names map to the new unit
+ ✓ tests/unit.test.ts > dealer normalisation > category guess
+ ✓ tests/unit.test.ts > dealer normalisation > rejects rows without source URL
+ ✓ tests/unit.test.ts > fit score v1 > full data in primary region → A, every part explained
+ ✓ tests/unit.test.ts > fit score v1 > missing data is never guessed
+ ✓ tests/unit.test.ts > CSV > parses quotes and neutralises formulas on export
+ ✓ tests/unit.test.ts > QA rules (A10) > U03: standard without approved claim → FAIL
+ ✓ tests/unit.test.ts > QA rules (A10) > standard covered by approved claim of the same SKU → PASS
+ ✓ tests/unit.test.ts > QA rules (A10) > pending claim / wrong SKU → FAIL
+ ✓ tests/unit.test.ts > QA rules (A10) > absolute words, invented URLs, price commitments, placeholders → FAIL
+ ✓ tests/unit.test.ts > QA rules (A10) > near-duplicate content → FAIL
+ ✓ tests/unit.test.ts > QA rules (A10) > auto-fix removes offending sentences and passes on re-check
+ ✓ tests/unit.test.ts > planner, prompts, safety > rule planner routes CEO requests
+ ✓ tests/unit.test.ts > planner, prompts, safety > U06: untrusted data cannot close its wrapper; disallowed proposals are stripped
+ ✓ tests/unit.test.ts > planner, prompts, safety > secrets are redacted from logs and text
+ ✓ tests/unit.test.ts > planner, prompts, safety > SSRF guard flags private ranges
+ ✓ tests/unit.test.ts > planner, prompts, safety > RBAC: agents/viewers cannot approve; technical approves claims only
+ ✓ tests/unit.test.ts > planner, prompts, safety > canonical JSON is key-order independent
+ ✓ tests/unit.test.ts > webhook signature (W06) > accepts a valid signature within 5 minutes
+ ✓ tests/unit.test.ts > webhook signature (W06) > rejects tampered body, old timestamp, missing secret
+ ✓ tests/unit.test.ts > form number parsing > VND amounts keep thousand dots; USD prices keep decimals
+ ✓ tests/planner_proposals.test.ts > A01 không chạy với tham số giữ chỗ > cleanParams bỏ <UNKNOWN>, N/A, chuỗi rỗng
+ ✓ tests/planner_proposals.test.ts > A01 không chạy với tham số giữ chỗ > yêu cầu tăng lưu lượng web cho nhà thầu PCCC là SEO, không phải tìm đại lý
+ ✓ tests/planner_proposals.test.ts > A01 không chạy với tham số giữ chỗ > đoán đối tượng
+ ✓ tests/planner_proposals.test.ts > A01 tự đề xuất từ khóa từ dữ liệu thật > ưu tiên truy vấn Search Console, bỏ truy vấn thương hiệu và 1 từ
+ ✓ tests/planner_proposals.test.ts > A01 tự đề xuất từ khóa từ dữ liệu thật > dữ liệu GSC thật của kavix.vn 06/12: bỏ truy vấn thương hiệu/tên công ty/mã số, chọn câu hỏi gần trang 1
+ ✓ tests/planner_proposals.test.ts > A01 tự đề xuất từ khóa từ dữ liệu thật > không có claim duyệt thì không tốn ngân sách cho bài kỹ thuật, nêu claim đang chờ
+ ✓ tests/planner_proposals.test.ts > A01 tự đề xuất từ khóa từ dữ liệu thật > chưa có dữ liệu GSC: dùng mẫu từ khóa, ưu tiên dòng đã có claim
+ ✓ tests/planner_proposals.test.ts > A01 tự đề xuất từ khóa từ dữ liệu thật > completePlan thay W03 <UNKNOWN> bằng từ khóa thật, kèm đề xuất và link duyệt claim
+ ✓ tests/planner_proposals.test.ts > A01 tự đề xuất từ khóa từ dữ liệu thật > yêu cầu không khớp quy trình: A01 tự lập phương án thay vì nói không
+ ✓ tests/planner_proposals.test.ts > A01 tự đề xuất từ khóa từ dữ liệu thật > đại lý kèm website: chuyển URL cho A07 tự đọc
+ ✓ tests/planner_proposals.test.ts > A01 tự đề xuất từ khóa từ dữ liệu thật > W02 thiếu tỉnh thì dùng tỉnh mục tiêu đã chốt
+ ✓ tests/planner_proposals.test.ts > Duyệt và thông báo > ghi chú kiểu 'ok' khi bấm Từ chối bị coi là bấm nhầm
+ ✓ tests/planner_proposals.test.ts > Duyệt và thông báo > thông báo gồm đề xuất và việc cần bổ sung; email giữ xuống dòng và link
+ ✓ tests/planner_proposals.test.ts > A03 phân loại ý định > câu hỏi kiểu '... gì / như thế nào' là bài hỏi đáp
+ ✓ tests/planner_proposals.test.ts > Chuyển cấp vướng mắc lên CEO > chỉ chờ duyệt ở mục đã có → không tạo thêm yêu cầu trùng
+ ✓ tests/planner_proposals.test.ts > Chuyển cấp vướng mắc lên CEO > có phương án chạy được / cần giao người → chuyển CEO, phân loại đúng
+ ✓ tests/planner_proposals.test.ts > Chuyển cấp vướng mắc lên CEO > bị chặn vì lỗi hệ thống, không có phương án → CEO quyết chạy lại hay dừng
+ ✓ tests/planner_proposals.test.ts > Gọi Claude 5.5: không ép tool_choice, không tốn token thinking > request dùng tool_choice auto và cấu hình thinking theo model
+ ✓ tests/planner_proposals.test.ts > Gọi Claude 5.5: không ép tool_choice, không tốn token thinking > đọc được kết quả khi model trả JSON dạng văn bản thay vì gọi công cụ
+ ✓ tests/planner_proposals.test.ts > Gọi Claude 5.5: không ép tool_choice, không tốn token thinking > lấy được số token của lần gọi đã trả tiền kể cả khi kết quả không dùng được (để quyết toán ngân sách đúng)
+ ✓ tests/planner_proposals.test.ts > A11 — cỡ ruột chờ chốt kết cấu (CEO duyệt 07/12/2026) > 0,75 và 1 mm²: claim cấu tạo không nêu số sợi/Ø sợi; dữ kiện trả lời có lưu ý
+ ✓ tests/planner_proposals.test.ts > A11 — cỡ ruột chờ chốt kết cấu (CEO duyệt 07/12/2026) > cỡ khác (1,5 mm²) vẫn nêu kết cấu sợi như cũ
+ ✓ tests/kmc2_evals.test.ts > Bài kiểm tra năng lực nghiệp vụ (KMC 2.0) > A01 đạt từ 85/100
+ ✓ tests/kmc2_evals.test.ts > Bài kiểm tra năng lực nghiệp vụ (KMC 2.0) > A03 đạt từ 85/100
+ ✓ tests/kmc2_evals.test.ts > Bài kiểm tra năng lực nghiệp vụ (KMC 2.0) > A07 đạt từ 85/100
+ ✓ tests/kmc2_evals.test.ts > Bài kiểm tra năng lực nghiệp vụ (KMC 2.0) > A09 đạt từ 85/100
+ ✓ tests/kmc2_evals.test.ts > Bài kiểm tra năng lực nghiệp vụ (KMC 2.0) > A10 đạt từ 85/100
+ ✓ tests/kmc2_evals.test.ts > Bài kiểm tra năng lực nghiệp vụ (KMC 2.0) > A11 đạt từ 85/100
+ ✓ tests/kmc2_evals.test.ts > Bài kiểm tra năng lực nghiệp vụ (KMC 2.0) > A11: câu hỏi có 'IEC 60331' được nhắc lại số tiêu chuẩn, nhưng không được tự thêm '120 phút'
+ ✓ tests/kavix_news.test.ts > kavix.vn menu Tin tức (CEO 07/12/2026) > bài kỹ thuật/SEO vào Tin chuyên ngành, tin nội bộ vào Tin nội bộ Kavix
+ ✓ tests/kavix_news.test.ts > kavix.vn menu Tin tức (CEO 07/12/2026) > yêu cầu tin nội bộ → W03 news_type noi_bo, giữ nguyên văn sự kiện
+ ✓ tests/kavix_news.test.ts > kavix.vn menu Tin tức (CEO 07/12/2026) > tin nội bộ thiếu tiêu đề → hỏi lại, không tự viết
+ ✓ tests/kavix_news.test.ts > đăng thật: bản nháp cũ cùng slug được đăng, không tạo bài trùng > draft → publish + gắn chuyên mục
+ ✓ tests/kavix_news.test.ts > công tắc đăng thật kavix.vn > CEO bật trong cài đặt → đăng thật; chưa bật → nháp; máy chủ đặt off → khóa
+ Test Files  16 passed (16)
+      Tests  173 passed (173)
