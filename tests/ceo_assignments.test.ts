@@ -15,12 +15,13 @@ const assignment = (taskId: string) => q<{ status: string; eta: Date | null; nex
   "select status, eta, next_report_at, report_count, known_runs from kmc.ceo_assignments where task_id = $1", [taskId]).then((r) => r[0]);
 
 beforeAll(async () => {
+  process.env.AI_MODE = "mock"; // A01 expert receipt/answer use the mock output (no API key in tests)
   org = await resetDb();
   ceo = await makeUser(org, "ceo@test.vn", "ceo");
   await makeUser(org, "mkt@test.vn", "marketing");
   await approveBudget(org);
 });
-afterAll(async () => { await closePool(); });
+afterAll(async () => { delete process.env.AI_MODE; await closePool(); });
 
 describe("A01 báo cáo việc CEO giao", () => {
   it("nhận việc → báo phương án/hành động/tình trạng/dự kiến xong; quá hẹn → báo tiến độ + giờ mới; xong → báo cáo tổng hợp số liệu", async () => {
@@ -58,12 +59,20 @@ describe("A01 báo cáo việc CEO giao", () => {
 
     // 3) Việc con chạy xong → tới hẹn mới: báo cáo tổng hợp có số liệu, rồi đóng.
     await drain();
-    expect(await assignmentSweep(org, new Date(Date.now() + 10 * H))).toBe(1);
+    // Xong → A01 viết câu trả lời chuyên gia (việc riêng, model mạnh), không gửi bản số liệu thô.
+    expect(await assignmentSweep(org, new Date(Date.now() + 10 * H))).toBe(0);
+    expect((await q(org, "select status from kmc.tasks where workflow_id = 'W14' and input_json->>'assignment_task_id' = $1", [plan]))).toHaveLength(1);
+    await drain();
     r = await reports(plan);
     expect(r).toHaveLength(3);
     const fin = r[2].body;
-    for (const part of ["BÁO CÁO KẾT QUẢ", "TÌNH TRẠNG: Hoàn thành", "KẾT QUẢ TỪNG VIỆC", "SỐ LIỆU", "- Bước việc: 2/2 xong", "Chi phí AI cho việc này:", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", "Lead mới vào CRM:", "VIỆC ĐỘI AI ĐÃ LÀM", "ĐỊNH HƯỚNG TUẦN NÀY"]) expect(fin).toContain(part);
-    expect(fin).toContain("chưa có số liệu"); // no synced data in the test DB → says so, never invents a number
+    for (const part of ["TRẢ LỜI ANH", "NHẬN ĐỊNH CHUYÊN MÔN", "KẾ HOẠCH TIẾP THEO", "đo bằng:", "Số liệu chi tiết: "]) expect(fin).toContain(part);
+    expect(fin).not.toMatch(/\bW\d{2}\b/);
+    // Bản số liệu đầy đủ vẫn lưu trên trang việc (không gửi thư riêng).
+    const kept = (await q<{ reports: { kind: string; text: string }[] }>(org, "select reports from kmc.ceo_assignments where task_id = $1", [plan]))[0].reports;
+    const data = kept.find((x) => x.kind === "data")!.text;
+    for (const part of ["BÁO CÁO KẾT QUẢ", "TÌNH TRẠNG: Hoàn thành", "KẾT QUẢ TỪNG VIỆC", "- Bước việc: 2/2 xong", "Chi phí AI cho việc này:", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", "VIỆC ĐỘI AI ĐÃ LÀM", "ĐỊNH HƯỚNG TUẦN NÀY"]) expect(data).toContain(part);
+    expect(data).toContain("chưa có số liệu"); // no synced data in the test DB → says so, never invents a number
     expect(await assignment(plan)).toMatchObject({ status: "done", report_count: 3 });
     expect(await assignmentSweep(org, new Date(Date.now() + 48 * H))).toBe(0);
   });
@@ -116,7 +125,7 @@ describe("A01 báo cáo việc CEO giao", () => {
     expect(list.map((r) => r.request)).toEqual(expect.arrayContaining(["phát triển SEO web kavix.vn", "lập kế hoạch quảng cáo Facebook", "xin chào hỏi linh tinh"]));
     const first = list.find((r) => r.request.startsWith("Hôm nay phòng marketing"))!;
     expect(first).toMatchObject({ status: "done", total: 2, done: 2, failed: 0 });
-    expect(first.reports.length).toBe(3);
+    expect(first.reports.length).toBe(4); // receipt, progress, data (page only), expert answer
     const pending = list.find((r) => r.request === "xin chào hỏi linh tinh")!;
     expect(pending.waiting).toBeGreaterThan(0);
   });
@@ -128,9 +137,27 @@ describe("A01 báo cáo việc CEO giao", () => {
     const a = await assignment(run.rootId);
     expect(new Date(a.eta!).getTime()).toBeGreaterThan(Date.now()); // hẹn còn ở phía trước
     await assignmentSweep(org);
+    await drain();
     const r = await reports(run.rootId);
     expect(r.map((x) => x.title.split(":")[0])).toEqual(["A01 nhận việc", "Kết quả việc anh giao"]);
-    expect(r[1].body).toContain("ĐỊNH HƯỚNG TUẦN NÀY");
+    expect(r[0].body).toContain("EM HIỂU YÊU CẦU"); // A01's expert receipt
+    expect(r[1].body).toContain("TRẢ LỜI ANH");
     expect((await assignment(run.rootId)).status).toBe("done");
+  });
+
+  it("AI không khả dụng (hết ngân sách / tắt): vẫn báo nhận việc và gửi bản số liệu, ghi rõ lý do", async () => {
+    process.env.AI_MODE = "off";
+    try {
+      const run = await withOrg(ctxOf(org, `user:${ceo}`), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10",
+        params: { request: "Báo cáo kết quả hôm nay" }, createdBy: `user:${ceo}`, ownerUserId: ceo, runKey: "assign-off" }));
+      await drain();
+      await assignmentSweep(org);
+      await drain();
+      const r = await reports(run.rootId);
+      expect(r[0].body).toContain("PHƯƠNG ÁN");
+      expect(r[r.length - 1].body).toContain("BÁO CÁO KẾT QUẢ");
+      expect(r[r.length - 1].body).toContain("A01 chưa viết được phần nhận định");
+      expect((await assignment(run.rootId)).status).toBe("done");
+    } finally { process.env.AI_MODE = "mock"; }
   });
 });

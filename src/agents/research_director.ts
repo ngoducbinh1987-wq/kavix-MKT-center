@@ -11,6 +11,7 @@ import { isClaimUsable } from "@/core/qa/rules";
 import { appUrl } from "@/core/mailer";
 import { requestApproval } from "@/core/approvals";
 import { openAssignment } from "@/core/ceo-assignments";
+import { expertReceipt, renderReceipt } from "./ceo_answer";
 import type { PoolClient } from "pg";
 import { normalizeProvince, PROVINCES } from "@/core/dealer/provinces";
 import { ictDate, sha256, stripAccents } from "@/lib/util";
@@ -406,9 +407,16 @@ export const a01Plan: Handler = async (h) => {
   // CEO 07/12/2026: every assignment gets a reply report (plan, actions, status, ETA, when the next report comes),
   // then progress reports until done and a final report with numbers (src/core/ceo-assignments.ts).
   const planWarnings = [...warnings, ...(gen.mode === "unavailable" ? [`Lập kế hoạch bằng luật (${gen.reason})`] : [])];
+  // A01's expert view on top of the receipt (strong model + marketing playbook). Never blocks the receipt.
+  const dues = createdRuns.length ? await h.db(async (c) => Object.fromEntries((await c.query("select root_id, max(due_at) d from kmc.tasks where root_id = any($1) group by 1", [createdRuns.map((r) => r.rootId)])).rows.map((r) => [r.root_id, r.d]))) : {};
+  const expert = await expertReceipt(h, {
+    request: text,
+    runs: createdRuns.map((r) => ({ name: `${WORKFLOWS[r.workflowId]?.name ?? r.workflowId}${r.params.keyword ? ` "${r.params.keyword}"` : ""}`, steps: WORKFLOWS[r.workflowId]?.steps.map((s) => `${s.title} (${s.agent})`).join(" → ") ?? "", due: dues[r.rootId] ? new Date(dues[r.rootId]).toISOString() : null })),
+    proposals: sentApprovals.map((a) => a.description), notes: done.notes, clarifications: done.clarifications,
+  });
   await h.db((c) => openAssignment(c, h.orgId, h.task.id, {
     request: text, runs: createdRuns, approvals: sentApprovals, clarifications: done.clarifications,
-    notes: done.notes, warnings: planWarnings,
+    notes: done.notes, warnings: planWarnings, expert: expert ? renderReceipt(expert) : undefined,
   }));
   return out({
     status,

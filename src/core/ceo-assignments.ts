@@ -5,7 +5,7 @@
  *  Chỉ dùng SQL + mẫu câu cố định: không gọi AI, không tốn tiền, không bịa số. */
 import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
-import { WORKFLOWS } from "./workflows";
+import { WORKFLOWS, createWorkflowRun } from "./workflows";
 import { appUrl } from "./mailer";
 import { fmtDateTime, fmtVnd, ictDate } from "@/lib/util";
 import { CHARTERS } from "@/agents/charter";
@@ -14,7 +14,8 @@ export const REPORT_KIND = "ceo_task_report";
 const H = 3600_000;
 const MAX_REPORTS = 8;          // sau 8 lần báo mà vẫn chưa xong → đóng bằng báo cáo tổng hợp, nêu rõ việc còn dở
 const MIN_GAP_H = 4;            // không báo tiến độ dày hơn 4 giờ/lần (trừ khi có việc mới bắt đầu)
-const WAIT_CEO_H = 24;          // việc chờ anh duyệt/bổ sung: nhắc lại sau 24 giờ
+const WAIT_CEO_H = 24;
+const ANSWER_WAIT_MIN = 30;     // chờ A01 viết câu trả lời chuyên gia tối đa 30 phút, quá thì gửi bản số liệu          // việc chờ anh duyệt/bổ sung: nhắc lại sau 24 giờ
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "needs_review"]);
 
@@ -25,6 +26,8 @@ export interface ReceiptInput {
   clarifications: string[];
   notes: string[];
   warnings: string[];
+  /** A01's expert section (understanding, assessment, plan) — rendered on top when AI was available. */
+  expert?: string[];
 }
 
 const q = (s: string, n = 300) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
@@ -55,12 +58,17 @@ export async function openAssignment(c: PoolClient, orgId: string, taskId: strin
   const next = eta ? new Date(Math.max(eta.getTime(), now.getTime() + H)) : new Date(now.getTime() + WAIT_CEO_H * H);
 
   const L: string[] = [`Giám đốc AI (A01) đã nhận việc lúc ${fmtDateTime(now)}.`, `Yêu cầu của anh: "${q(inp.request, 400)}"`, ""];
-  L.push("PHƯƠNG ÁN");
-  for (const r of inp.runs) L.push(`- ${runName(r.workflowId, r.params)}: ${steps(r.workflowId)}.`);
-  for (const a of inp.approvals) L.push(`- Đề xuất (cần anh duyệt): ${q(a.description.replace(/\s*→ Duyệt để chạy:.*$/, ""), 300)}`);
-  for (const n of inp.notes) L.push(`- ${q(n, 400)}`);
-  if (!inp.runs.length && !inp.approvals.length && !inp.notes.length) L.push("- Chưa lập được phương án tự động cho yêu cầu này (xem phần cần anh bổ sung).");
-  L.push("", "HÀNH ĐỘNG ĐÃ LÀM");
+  if (inp.expert?.length) {
+    L.push(...inp.expert, "");
+  } else {
+    L.push("PHƯƠNG ÁN");
+    for (const r of inp.runs) L.push(`- ${runName(r.workflowId, r.params)}: ${steps(r.workflowId)}.`);
+    for (const a of inp.approvals) L.push(`- Đề xuất (cần anh duyệt): ${q(a.description.replace(/\s*→ Duyệt để chạy:.*$/, ""), 300)}`);
+    for (const n of inp.notes) L.push(`- ${q(n, 400)}`);
+    if (!inp.runs.length && !inp.approvals.length && !inp.notes.length) L.push("- Chưa lập được phương án tự động cho yêu cầu này (xem phần cần anh bổ sung).");
+    L.push("");
+  }
+  L.push("HÀNH ĐỘNG ĐÃ LÀM");
   if (inp.runs.length) L.push(`- Đã giao ${inp.runs.length} chuỗi việc cho các Agent:`, ...inp.runs.map((r) => `  • ${runName(r.workflowId, r.params)} — ${base}/tasks/${r.rootId}`));
   if (inp.approvals.length) L.push(`- Đã gửi ${inp.approvals.length} đề xuất vào Phê duyệt:`, ...inp.approvals.map((a) => `  • ${q(a.description.replace(/\s*→ Duyệt để chạy:.*$/, ""), 160)} — ${base}/approvals/${a.id}`));
   if (!inp.runs.length && !inp.approvals.length) L.push("- Chưa giao việc nào (đang chờ thông tin từ anh).");
@@ -103,7 +111,7 @@ async function gather(c: PoolClient, a: Row) {
   return { roots, tasks, cost, content, approvals };
 }
 
-async function channelNumbers(c: PoolClient, now: Date): Promise<string[]> {
+export async function channelNumbers(c: PoolClient, now: Date): Promise<string[]> {
   const from = ictDate(new Date(now.getTime() - 7 * 24 * H));
   const rows = (await c.query(
     `select channel, metric_name, sum(value) v, max(date) last from kmc.metrics_daily
@@ -127,7 +135,7 @@ async function channelNumbers(c: PoolClient, now: Date): Promise<string[]> {
 }
 
 /** "Hôm nay làm được gì": việc đội AI đã làm từ 0 giờ ngày giao việc + KPI trong báo cáo CEO ngày. */
-async function activity(c: PoolClient, since: Date): Promise<string[]> {
+export async function activity(c: PoolClient, since: Date): Promise<string[]> {
   const byAgent = (await c.query(
     `select agent_id, count(*) filter (where status = 'succeeded')::int ok, count(*) filter (where status = 'failed')::int bad
        from kmc.tasks where finished_at >= $1 group by 1 order by 1`, [since])).rows as { agent_id: string; ok: number; bad: number }[];
@@ -155,7 +163,7 @@ async function activity(c: PoolClient, since: Date): Promise<string[]> {
 }
 
 /** Kế hoạch tuần đang chạy (kmc.plans, do engine lập theo mục tiêu đã duyệt). */
-async function weekPlan(c: PoolClient): Promise<string[]> {
+export async function weekPlan(c: PoolClient): Promise<string[]> {
   const p = (await c.query("select period_start, items from kmc.plans where status = 'active' order by period_start desc limit 1")).rows[0] as
     { period_start: Date | string; items: { task: string; role?: string; agent?: string; due?: string }[] } | undefined;
   if (!p?.items?.length) return ["ĐỊNH HƯỚNG TUẦN NÀY", "- Chưa có kế hoạch tuần (cần mục tiêu tuần được duyệt ở trang Tổng quan)."];
@@ -269,36 +277,22 @@ async function reportOne(c: PoolClient, a: Row, now: Date, notify = true): Promi
   ];
 
   if (finished || nothing || giveUp) {
-    const failed = g.tasks.filter((t) => t.status === "failed").length;
-    const review = g.tasks.filter((t) => t.status === "needs_review").length;
-    const okN = g.tasks.filter((t) => t.status === "succeeded").length;
-    const cancelled = g.tasks.filter((t) => t.status === "cancelled").length;
-    const state = nothing ? "Đóng việc — không có việc nào được chạy (đề xuất chưa được duyệt hoặc đã hết hạn)"
-      : giveUp && !finished ? `Chưa xong hẳn sau ${a.report_count} lần báo — A01 tổng hợp những gì đã làm, phần còn dở nêu ở mục "Cần anh"`
-      : okN === 0 && cancelled ? "Đã hủy — các bước bị hủy trước khi làm"
-      : failed || cancelled ? "Hoàn thành một phần" : review ? "Hoàn thành, chờ anh xem kết quả" : "Hoàn thành";
-    const lastFinish = g.tasks.reduce<Date | null>((m, t) => (t.finished_at && (!m || new Date(t.finished_at) > m) ? new Date(t.finished_at) : m), null);
-    const onTime = a.eta && lastFinish ? (lastFinish <= new Date(a.eta) ? "đúng hẹn" : `trễ ${Math.ceil((lastFinish.getTime() - new Date(a.eta).getTime()) / H)} giờ so với hẹn`) : "";
-    const L = [`BÁO CÁO KẾT QUẢ CỦA GIÁM ĐỐC AI (A01)`, ...header, "", `TÌNH TRẠNG: ${state}`];
-    if (lastFinish) L.push(`Xong lúc ${fmtDateTime(lastFinish)}${onTime ? ` (${onTime})` : ""}`);
-    if (perRun.length) L.push("", "KẾT QUẢ TỪNG VIỆC", ...perRun);
-    L.push("", "SỐ LIỆU",
-      `- Bước việc: ${okN}/${g.tasks.length} xong${failed ? `, ${failed} lỗi` : ""}${cancelled ? `, ${cancelled} bị hủy` : ""}${review ? `, ${review} chờ anh xem` : ""}${open.length ? `, ${open.length} còn dở` : ""}`);
-    if (g.content.length) {
-      const pub = g.content.filter((x) => x.url);
-      L.push(`- Nội dung: ${g.content.length} bài (${pub.length} đã đăng, ${g.content.length - pub.length} bản nháp/chờ duyệt)`, ...g.content.map((x) => `  • ${q(x.title, 100)} — ${x.url ?? `${base}/content/${x.id}`}`));
+    // Báo cáo kết quả do A01 viết bằng kiến thức chuyên gia (việc W14, model mạnh). Việc cũ đưa vào im lặng → dùng bản số liệu, không tốn AI.
+    if (notify) {
+      const ans = (await c.query(
+        "select id, status, created_at from kmc.tasks where workflow_id = 'W14' and idempotency_key = $1", [`ceo-answer:${a.task_id}:answer`])).rows[0] as { id: string; status: string; created_at: Date } | undefined;
+      if (!ans) {
+        await createWorkflowRun(c, { orgId: a.org_id, workflowId: "W14", params: { assignment_task_id: a.task_id, priority: "ceo" }, createdBy: "agent:A01",
+          runKey: `ceo-answer:${a.task_id}`, title: `Trả lời CEO: ${q(a.request, 60)}` });
+        await c.query("update kmc.ceo_assignments set next_report_at = $2 where task_id = $1", [a.task_id, new Date(now.getTime() + ANSWER_WAIT_MIN * 60_000)]);
+        return false;
+      }
+      if (ans.status === "succeeded") { await c.query("update kmc.ceo_assignments set status = 'done', closed_at = coalesce(closed_at, now()) where task_id = $1", [a.task_id]); return false; }
+      if (["queued", "running"].includes(ans.status) && now.getTime() - new Date(ans.created_at).getTime() < ANSWER_WAIT_MIN * 60_000) return false;
+      // A01 không viết được (hết ngân sách, lỗi model, quá lâu) → vẫn gửi bản số liệu để CEO không phải chờ.
     }
-    L.push(`- Chi phí AI cho việc này: ${fmtVnd(g.cost)}`);
-    // Câu hỏi kiểu "hôm nay làm được gì / báo cáo": trả lời bằng việc thật đã làm trong ngày, không chỉ "đã lập báo cáo".
-    if (g.roots.some((r) => r.workflow_id === "W09") || /(làm được gì|đã làm|báo cáo|kết quả)/i.test(a.request)) {
-      const since = new Date(`${ictDate(new Date(a.created_at))}T00:00:00+07:00`);
-      L.push("", ...(await activity(c, since)));
-    }
-    if (/(tuần|định hướng|kế hoạch)/i.test(a.request)) L.push("", ...(await weekPlan(c)));
-    L.push("", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", ...(await channelNumbers(c, now)));
-    if (needCeo.length) L.push("", "CẦN ANH", ...needCeo);
-    await send(c, a.org_id, a.task_id, a.report_count, "final", `Kết quả việc anh giao: ${q(a.request, 60)}`, L.join("\n"), notify);
-    await c.query("update kmc.ceo_assignments set status = 'done', closed_at = now(), known_runs = $2 where task_id = $1", [a.task_id, a.runs]);
+    const f = await buildFinal(c, a, g, now);
+    await finishAssignment(c, a.org_id, a.task_id, f.title, f.text, notify);
     return true;
   }
 
@@ -316,6 +310,78 @@ async function reportOne(c: PoolClient, a: Row, now: Date, notify = true): Promi
   await send(c, a.org_id, a.task_id, a.report_count, kind, `${kind === "update" ? "Đã bắt đầu" : "Tiến độ"}: ${q(a.request, 60)}`, L.join("\n"), notify);
   await c.query("update kmc.ceo_assignments set next_report_at = $2, eta = coalesce($3, eta), known_runs = $4 where task_id = $1", [a.task_id, next, newEta, a.runs]);
   return true;
+}
+
+export interface FinalFacts { title: string; text: string; request: string; state: string; lines: string[] }
+/** Báo cáo kết quả bằng số liệu thật (không AI). Dùng làm phụ lục cho câu trả lời chuyên gia của A01, hoặc gửi thẳng khi A01 không viết được. */
+async function buildFinal(c: PoolClient, a: Row, g: Awaited<ReturnType<typeof gather>>, now: Date): Promise<FinalFacts> {
+  const base = appUrl();
+  const open = g.tasks.filter((t) => !TERMINAL.has(t.status));
+  const blocked = open.filter((t) => t.status === "blocked");
+  const finished = g.tasks.length > 0 && open.length === 0 && g.approvals.every((x) => x.action_type !== "run_plan");
+  const nothing = g.tasks.length === 0 && g.approvals.every((x) => x.action_type !== "run_plan");
+  const giveUp = a.report_count >= MAX_REPORTS;
+  const header = [`Việc anh giao lúc ${fmtDateTime(a.created_at)}: "${q(a.request, 300)}"`];
+  const perRun = g.roots.map((r, i) => {
+    const ts = g.tasks.filter((t) => t.root_id === r.id);
+    const doneN = ts.filter((t) => t.status === "succeeded").length;
+    const st = ts.every((t) => TERMINAL.has(t.status)) ? (ts.some((t) => t.status === "failed") ? "có bước lỗi" : ts.some((t) => t.status === "cancelled") ? (doneN ? "xong một phần, có bước bị hủy" : "đã hủy") : ts.some((t) => t.status === "needs_review") ? "xong, chờ anh xem" : "xong") : ts.some((t) => t.status === "blocked") ? "bị chặn" : "đang làm";
+    const sum = lastSummary(ts);
+    return `${i + 1}. ${runName(r.workflow_id, r.input_json ?? {})} — ${st} (${doneN}/${ts.length} bước). ${sum ? q(sum.replace(/\s+/g, " "), 500) : ""}\n   Xem: ${base}/tasks/${r.id}`;
+  });
+  const needCeo = [
+    ...g.approvals.map((x) => `- Duyệt: ${q(x.summary, 160)} — ${base}/approvals/${x.id}`),
+    ...g.tasks.filter((t) => t.status === "needs_review").map((t) => `- Xem kết quả: ${t.agent_id} ${q(t.title, 100)} — ${base}/tasks/${t.root_id}`),
+    ...blocked.map((t) => `- Gỡ vướng: ${t.agent_id} ${q(t.title, 90)} bị chặn${t.missing?.length ? ` — cần ${q(t.missing.join("; "), 160)}` : t.last_error ? ` — ${q(t.last_error, 160)}` : ""}`),
+  ];
+    const failed = g.tasks.filter((t) => t.status === "failed").length;
+  const review = g.tasks.filter((t) => t.status === "needs_review").length;
+  const okN = g.tasks.filter((t) => t.status === "succeeded").length;
+  const cancelled = g.tasks.filter((t) => t.status === "cancelled").length;
+  const state = nothing ? "Đóng việc — không có việc nào được chạy (đề xuất chưa được duyệt hoặc đã hết hạn)"
+    : giveUp && !finished ? `Chưa xong hẳn sau ${a.report_count} lần báo — A01 tổng hợp những gì đã làm, phần còn dở nêu ở mục "Cần anh"`
+    : okN === 0 && cancelled ? "Đã hủy — các bước bị hủy trước khi làm"
+    : failed || cancelled ? "Hoàn thành một phần" : review ? "Hoàn thành, chờ anh xem kết quả" : "Hoàn thành";
+  const lastFinish = g.tasks.reduce<Date | null>((m, t) => (t.finished_at && (!m || new Date(t.finished_at) > m) ? new Date(t.finished_at) : m), null);
+  const onTime = a.eta && lastFinish ? (lastFinish <= new Date(a.eta) ? "đúng hẹn" : `trễ ${Math.ceil((lastFinish.getTime() - new Date(a.eta).getTime()) / H)} giờ so với hẹn`) : "";
+  const L = [`BÁO CÁO KẾT QUẢ CỦA GIÁM ĐỐC AI (A01)`, ...header, "", `TÌNH TRẠNG: ${state}`];
+  if (lastFinish) L.push(`Xong lúc ${fmtDateTime(lastFinish)}${onTime ? ` (${onTime})` : ""}`);
+  if (perRun.length) L.push("", "KẾT QUẢ TỪNG VIỆC", ...perRun);
+  L.push("", "SỐ LIỆU",
+    `- Bước việc: ${okN}/${g.tasks.length} xong${failed ? `, ${failed} lỗi` : ""}${cancelled ? `, ${cancelled} bị hủy` : ""}${review ? `, ${review} chờ anh xem` : ""}${open.length ? `, ${open.length} còn dở` : ""}`);
+  if (g.content.length) {
+    const pub = g.content.filter((x) => x.url);
+    L.push(`- Nội dung: ${g.content.length} bài (${pub.length} đã đăng, ${g.content.length - pub.length} bản nháp/chờ duyệt)`, ...g.content.map((x) => `  • ${q(x.title, 100)} — ${x.url ?? `${base}/content/${x.id}`}`));
+  }
+  L.push(`- Chi phí AI cho việc này: ${fmtVnd(g.cost)}`);
+  // Câu hỏi kiểu "hôm nay làm được gì / báo cáo": trả lời bằng việc thật đã làm trong ngày, không chỉ "đã lập báo cáo".
+  if (g.roots.some((r) => r.workflow_id === "W09") || /(làm được gì|đã làm|báo cáo|kết quả)/i.test(a.request)) {
+    const since = new Date(`${ictDate(new Date(a.created_at))}T00:00:00+07:00`);
+    L.push("", ...(await activity(c, since)));
+  }
+  if (/(tuần|định hướng|kế hoạch)/i.test(a.request)) L.push("", ...(await weekPlan(c)));
+  L.push("", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", ...(await channelNumbers(c, now)));
+  if (needCeo.length) L.push("", "CẦN ANH", ...needCeo);
+  return { title: `Kết quả việc anh giao: ${q(a.request, 60)}`, text: L.join("\n"), request: a.request, state, lines: L };
+}
+
+/** Gửi báo cáo kết quả và đóng việc. */
+export async function finishAssignment(c: PoolClient, orgId: string, taskId: string, title: string, text: string, notify = true) {
+  const a = (await c.query("select report_count, (select count(*)::int from kmc.tasks r where r.parent_id = $1 and r.id = r.root_id) runs from kmc.ceo_assignments where task_id = $1 for update", [taskId])).rows[0];
+  if (!a) return;
+  await send(c, orgId, taskId, a.report_count, "final", title, text, notify);
+  await c.query("update kmc.ceo_assignments set status = 'done', closed_at = now(), known_runs = $2 where task_id = $1", [taskId, a.runs]);
+}
+
+/** Dữ liệu cho A01 viết câu trả lời chuyên gia (việc W14): báo cáo số liệu + trạng thái. */
+export async function assignmentFacts(c: PoolClient, taskId: string, now = new Date()): Promise<(FinalFacts & { created_at: Date; eta: Date | null; done: boolean }) | null> {
+  const a = (await c.query(
+    `select a.*, (select count(*)::int from kmc.tasks r where r.parent_id = a.task_id and r.id = r.root_id) runs, (a.reports -> -1 ->> 'at') last_at
+       from kmc.ceo_assignments a where a.task_id = $1`, [taskId])).rows[0] as Row | undefined;
+  if (!a) return null;
+  const g = await gather(c, a);
+  const f = await buildFinal(c, a, g, now);
+  return { ...f, created_at: a.created_at, eta: a.eta, done: (a as unknown as { status: string }).status === "done" };
 }
 
 export type AssignmentRow = {

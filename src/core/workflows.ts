@@ -59,6 +59,12 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
       { key: "plan", agent: "A01", title: "Lập kế hoạch DAG", objective: "Phân rã yêu cầu CEO thành task DAG có owner, deadline, tiêu chí", deps: [], acceptance: ["DAG không vòng lặp", "Chỉ Agent đang bật"], maxCostVnd: 10000, dueHours: 2 },
     ],
   },
+  W14: {
+    id: "W14", name: "A01 trả lời CEO", phase: "P0",
+    steps: [
+      { key: "answer", agent: "A01", title: "Trả lời CEO", objective: "Trả lời thẳng câu CEO hỏi bằng kiến thức chuyên gia marketing ngành cáp và số liệu thật: kết luận, nhận định, việc đã làm, đề xuất có người/hạn/chỉ số", deps: [], acceptance: ["Câu đầu trả lời đúng câu hỏi", "Chỉ dùng số liệu có trong hệ thống", "Đề xuất có người làm, hạn, chỉ số đo"], maxCostVnd: 6000, dueHours: 1 },
+    ],
+  },
   W11: {
     id: "W11", name: "Hỏi Kỹ thuật KAVIX", phase: "P0",
     steps: [

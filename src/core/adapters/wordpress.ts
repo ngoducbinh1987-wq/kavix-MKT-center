@@ -131,3 +131,32 @@ export async function testConnection(cfg: WpConfig) {
   const j = r.json as { roles?: string[]; capabilities?: Record<string, boolean> };
   return { ok: true, detail: `roles=${(j.roles ?? []).join(",")}; publish_posts=${!!j.capabilities?.publish_posts}` };
 }
+
+/** Public, read-only snapshot of the site for A01's expert answers (no auth, nothing written).
+ *  Pages, latest posts, categories with post counts, WooCommerce/CPT products if exposed. Each part is optional. */
+export interface SiteSnapshot { url: string; pages: string[]; posts: { title: string; date: string; categories: string[] }[]; categories: { name: string; count: number }[]; products: string[] | null; post_total: number | null }
+export async function siteSnapshot(baseUrl: string): Promise<SiteSnapshot> {
+  const base = baseUrl.replace(/\/+$/, "");
+  const get = async <T>(path: string): Promise<{ body: T; total: number | null } | null> => {
+    const r = await fetch(`${base}/wp-json/wp/v2/${path}`, { signal: AbortSignal.timeout(12_000), headers: { Accept: "application/json" } }).catch(() => null);
+    if (!r || !r.ok) return null;
+    const body = (await r.json().catch(() => null)) as T | null;
+    return body === null ? null : { body, total: Number(r.headers.get("x-wp-total")) || null };
+  };
+  const strip = (s: string) => s.replace(/<[^>]+>/g, "").replace(/&#8211;/g, "–").replace(/&amp;/g, "&").trim();
+  const [pages, posts, cats, products] = await Promise.all([
+    get<{ title: { rendered: string } }[]>("pages?per_page=100&_fields=title"),
+    get<{ title: { rendered: string }; date: string; categories: number[] }[]>("posts?per_page=20&_fields=title,date,categories"),
+    get<{ id: number; name: string; count: number }[]>("categories?per_page=100&_fields=id,name,count"),
+    get<{ title: { rendered: string } }[]>("product?per_page=100&_fields=title"),
+  ]);
+  const catName = new Map((cats?.body ?? []).map((c) => [c.id, strip(c.name)]));
+  return {
+    url: base,
+    pages: (pages?.body ?? []).map((p) => strip(p.title.rendered)).filter(Boolean).slice(0, 60),
+    posts: (posts?.body ?? []).map((p) => ({ title: strip(p.title.rendered), date: p.date.slice(0, 10), categories: p.categories.map((id) => catName.get(id) ?? String(id)) })),
+    categories: (cats?.body ?? []).filter((c) => c.count > 0).map((c) => ({ name: strip(c.name), count: c.count })),
+    products: products ? products.body.map((p) => strip(p.title.rendered)).slice(0, 60) : null,
+    post_total: posts?.total ?? null,
+  };
+}
