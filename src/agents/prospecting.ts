@@ -113,7 +113,7 @@ export const a07Discover: Handler = async (h) => {
   });
   await h.db((c) => c.query("update kmc.tasks set input_json = coalesce(input_json,'{}'::jsonb) || $2 where id = $1", [h.task.id, JSON.stringify({ province: tgt.province, category: tgt.category })]));
   const gen = await h.llm<DiscoverOutput>({
-    webSearch: 4, tier: "cheap", timeoutMs: 120_000,
+    webSearch: 4, tier: "cheap", timeoutMs: 120_000, maxTokens: 4000, // 10 hồ sơ × ~250 token; trần 1.500 của A07 sẽ cắt cụt
     instructions: `Bạn là nhân viên phát triển thị trường của KAVIX (dây cáp điện, cáp tín hiệu chống cháy F120, cáp điều khiển chống nhiễu).
 Tìm 6–10 DOANH NGHIỆP thật thuộc nhóm "${CATEGORIES[tgt.category as keyof typeof CATEGORIES]}" (${QUERY_HINT[tgt.category] ?? ""}) tại ${tgt.province}.
 Tìm bằng tiếng Việt, tối đa 4 lượt, dùng danh bạ doanh nghiệp, trang vàng, trang web công ty, thông tin đấu thầu/dự án công khai.
