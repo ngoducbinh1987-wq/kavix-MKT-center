@@ -44,7 +44,7 @@ export const a02ArticleResearch: Handler = async (h) => {
   if (!prep.brief) return out({ status: "blocked", summary: "Không có brief", missing_inputs: ["Content brief từ A03"] });
   const b = prep.brief.body;
   const business = b.audience === "dai_ly";
-  const gen = await h.llm({
+  const gen = await h.llm<z.infer<typeof Out>>({
     webSearch: 5, tier: "strong", batch: nonUrgent(h), timeoutMs: 150_000,
     instructions: `Bạn là kỹ sư trưởng ngành dây cáp, điện nhẹ (ELV), BMS, PCCC. Nghiên cứu tài liệu cho một bài kỹ thuật về "${b.keyword}" để kỹ sư thiết kế, giám sát, nhà thầu Việt Nam dùng làm tài liệu tham khảo.
 Tìm tối đa 5 lượt, chủ yếu bằng tiếng Anh, từ khóa ngắn, mỗi lượt một khía cạnh khác nhau (yêu cầu tiêu chuẩn; hướng dẫn lắp đặt của hãng thiết bị; số liệu, công thức; nghiệm thu, xử lý sự cố; quy chuẩn Việt Nam nếu liên quan).

@@ -248,7 +248,7 @@ export const a04Draft: Handler = async (h) => {
     const r = applyReferences(d.body_markdown, pack!.sources);
     return { ...d, body_markdown: r.body, references: r.references };
   };
-  const gen = await h.llm({
+  const gen = await h.llm<z.infer<typeof Draft>>({
     staticContext: `CLAIM ĐÃ DUYỆT (chỉ được dùng các câu này, ghi đúng id):\n${claimsBlock || "(không có)"}`,
     instructions: `Viết bài tiếng Việt (markdown, ${expert ? (profile === "technical" ? "1.800–2.600 từ" : "1.200–1.800 từ") : "800–1200 từ"}) theo brief. Thông tin sản phẩm KAVIX chỉ dùng claim đã duyệt ở trên, ghi đúng id vào claim_ids (id chỉ nằm ở claim_ids, không viết trong bài).${expert ? "" : " Không nêu tiêu chuẩn/chứng nhận nào khác."} Không nêu giá/chiết khấu/thời gian giao hàng. Không dùng từ tuyệt đối. Chỉ dùng link trong allowed_links. Kết thúc bằng CTA.
 ${PUBLIC_WRITING}${expert ? `\n${EXPERT_WRITING}` : ""}
@@ -474,14 +474,14 @@ export const a10ContentQa: Handler = async (h) => {
     const research = isExpert ? (await h.db((c) => runArtifact<ResearchPack>(c, h, "article_research")))?.body ?? null : null;
     const delta = ref.prev ? qaDelta(ref.prev.body, prep.v.body, ref.prev.findings) : null;
     const claimsData = prep.claims.filter((x) => prep.v.claim_ids.includes(x.id)).map((x) => ({ id: x.id, statement: x.statement }));
-    const ai = delta ? await h.llm({
+    const ai = delta ? await h.llm<z.infer<typeof AiReview>>({
       instructions: `Rà soát LẠI bài sau khi tác giả sửa. CHỈ xét: (a) previous_fails đã được sửa chưa (còn → nêu lại, severity "fail"); (b) changed_paragraphs có lỗi mới không. Không xét phần khác của bài (đã duyệt vòng trước).
 Claims là đúng (đã đối chiếu phiếu gốc). approved_documents: thông số có trong đó được phép dùng. Kiến thức ngành phổ thông không cần nguồn.
 severity "fail" CHỈ khi: trái claim/tài liệu; thông số/kết quả thử/chứng nhận KAVIX không có trong claims/approved_documents; suy rộng kết quả thử sang mã khác; sai kỹ thuật điện rõ ràng; câu chữ nội bộ lọt vào bài. Còn lại "warn".
 Tối đa 4 vấn đề; message ≤40 từ, excerpt ≤20 từ (chép đúng từ changed_paragraphs). Không có thì findings rỗng.`,
       data: { previous_fails: delta.previous_fails, changed_paragraphs: delta.changed, approved_documents: ref.docs.map((k) => ({ title: k.title, text: k.text.slice(0, 900) })), claims: claimsData },
       schema: AiReview, toolName: "qa_review", mock: () => ({ findings: [] }),
-    }) : await h.llm({
+    }) : await h.llm<z.infer<typeof AiReview>>({
       tier: isExpert ? "strong" : undefined, // checking an expert article needs at least the author's level
       instructions: `Rà soát bài sẽ đăng công khai trên kavix.vn. Chỉ liệt kê vấn đề, không viết lại bài, không liệt kê điểm đã đạt.
 Đã được kiểm tra, KHÔNG nêu lại: claims (Kỹ thuật/CEO đã đối chiếu phiếu gốc — coi là đúng, kể cả ngày, số phiếu); verified_urls (link có thật); có CTA; claim_id (không hiện trong bài).
