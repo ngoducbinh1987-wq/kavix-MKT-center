@@ -113,7 +113,7 @@ export async function expertReceipt(h: HandlerCtx, inp: { request: string; runs:
     tier: "strong", maxTokens: 2500, staticContext: MARKETING_EXPERT, instructions: RECEIPT_INSTRUCTIONS,
     data: { yeu_cau_ceo: inp.request, viec_da_giao: inp.runs, de_xuat_cho_duyet: inp.proposals, ghi_chu_he_thong: inp.notes, can_bo_sung: inp.clarifications, nang_luc: CAPABILITIES, ...ctx, hien_trang_website: snap },
     schema: Receipt, toolName: "ceo_receipt",
-    mock: () => ({ hieu_yeu_cau: `Anh cần: ${inp.request.slice(0, 120)}. Em sẽ báo kết quả kèm số liệu.`, nhan_dinh: ["Dữ liệu kênh còn ít, ưu tiên trang sản phẩm và bài kỹ thuật đúng ý định tìm kiếm."],
+    mock: (): ReceiptT => ({ hieu_yeu_cau: `Anh cần: ${inp.request.slice(0, 120)}. Em sẽ báo kết quả kèm số liệu.`, nhan_dinh: ["Dữ liệu kênh còn ít, ưu tiên trang sản phẩm và bài kỹ thuật đúng ý định tìm kiếm."],
       phuong_an: inp.runs.map((r) => ({ viec: r.name, ai_lam: "Đội AI", han: r.due ?? "trong ngày", do_bang: "kết quả bàn giao", a01_tu_lam: true })), can_anh_quyet: [] }),
   }).catch(() => null);
   return gen && gen.mode !== "unavailable" ? gen.output : null;
@@ -134,7 +134,7 @@ export const a01Answer: Handler = async (h) => {
     data: { cau_hoi_ceo: f.request, giao_luc: f.created_at, tinh_trang: f.state, bao_cao_so_lieu: f.text.slice(0, 9000), nang_luc: CAPABILITIES, ...ctx, hien_trang_website: snap },
     schema: Answer, toolName: "ceo_answer",
     quality: (o) => (o.ke_hoach.length < 2 ? ["Cần ít nhất 2 việc trong kế hoạch tiếp theo"] : []),
-    mock: () => ({ tra_loi: `${f.state}. Em tóm tắt kết quả và việc tiếp theo bên dưới.`, nhan_dinh: ["Số liệu kênh còn ít; cần thêm thời gian để Google ghi nhận."], da_lam: ["Hoàn thành các bước đã giao."], chua_dat: [],
+    mock: (): AnswerT => ({ tra_loi: `${f.state}. Em tóm tắt kết quả và việc tiếp theo bên dưới.`, nhan_dinh: ["Số liệu kênh còn ít; cần thêm thời gian để Google ghi nhận."], da_lam: ["Hoàn thành các bước đã giao."], chua_dat: [],
       ke_hoach: [{ viec: "Viết thêm bài kỹ thuật theo từ khóa Search Console", ai_lam: "A03/A04", han: "trong tuần", do_bang: "lượt hiển thị Google", a01_tu_lam: true }, { viec: "Hoàn thiện trang sản phẩm có datasheet", ai_lam: "Marketing", han: "trong tuần", do_bang: "số trang sản phẩm đủ thông tin", a01_tu_lam: false }], can_anh_quyet: [] }),
   });
   const title = `Kết quả việc anh giao: ${f.request.length > 60 ? f.request.slice(0, 59) + "…" : f.request}`;
