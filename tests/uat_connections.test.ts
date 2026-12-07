@@ -4,7 +4,8 @@ import { generateKeyPairSync, createVerify } from "node:crypto";
 import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, q, ctxOf, fakeServer } from "./helpers";
 import { buildAssertion, serviceAccountFromEnv } from "@/core/adapters/google";
-import { syncGoogle } from "@/core/sync";
+import { syncGoogle, syncMeta } from "@/core/sync";
+import { metaConfigFromEnv } from "@/core/adapters/meta";
 import { emailNotifications, renderEmail } from "@/core/mailer";
 import { smtpConfigFromEnv } from "@/core/adapters/email";
 import { upsertPost, wpDraftConfig } from "@/core/adapters/wordpress";
@@ -22,7 +23,7 @@ beforeAll(async () => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 afterAll(async () => {
-  for (const k of ["GOOGLE_SA_JSON", "SMTP_USER", "SMTP_PASS", "SMTP_HOST", "SMTP_PORT", "SMTP_REQUIRE_TLS", "WP_DRAFTS_ON_PRODUCTION", "WP_PRODUCTION_URL", "WP_PRODUCTION_USER", "WP_PRODUCTION_APP_PASSWORD"]) delete process.env[k];
+  for (const k of ["GOOGLE_SA_JSON", "SMTP_USER", "SMTP_PASS", "SMTP_HOST", "SMTP_PORT", "SMTP_REQUIRE_TLS", "WP_DRAFTS_ON_PRODUCTION", "WP_PRODUCTION_URL", "WP_PRODUCTION_USER", "WP_PRODUCTION_APP_PASSWORD", "META_ACCESS_TOKEN", "META_AD_ACCOUNT_ID"]) delete process.env[k];
   await closePool();
 });
 
@@ -93,6 +94,53 @@ describe("Google service account", () => {
     expect(r3.every((r) => !r.ok && /PERMISSION_DENIED/.test(r.detail))).toBe(true);
     const after = await q(org, "select health, last_sync_at is not null synced from kmc.integrations where provider = 'gsc'");
     expect(after[0]).toEqual({ health: "error", synced: true });
+  });
+});
+
+describe("Meta Ads (read-only)", () => {
+  it("config needs token + numeric ad account id", () => {
+    expect(metaConfigFromEnv({})).toBeNull();
+    expect(metaConfigFromEnv({ META_ACCESS_TOKEN: "x", META_AD_ACCOUNT_ID: "abc" })).toBeNull();
+    expect(metaConfigFromEnv({ META_ACCESS_TOKEN: "x", META_AD_ACCOUNT_ID: "act_1439239198376791" })).toEqual({ token: "x", adAccountId: "1439239198376791" });
+  });
+
+  it("imports 365 days first, then 30; writes meta_ads metrics; token only in header; errors recorded", async () => {
+    delete process.env.META_ACCESS_TOKEN;
+    const none = await syncMeta(org, { force: true });
+    expect(none[0]).toMatchObject({ ok: false });
+    process.env.META_ACCESS_TOKEN = "tok";
+    process.env.META_AD_ACCOUNT_ID = "1439239198376791";
+    const ranges: string[] = [];
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      const u = new URL(String(url));
+      expect(u.searchParams.has("access_token")).toBe(false);
+      expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok");
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+      if (!u.pathname.endsWith("/insights")) return json({ name: "Công Ty Cổ Phần Cáp Chuyên Dụng BMT", currency: "VND", account_status: 1 });
+      ranges.push(JSON.parse(u.searchParams.get("time_range")!).since);
+      return json({ data: [
+        { date_start: "2026-12-01", spend: "250000", impressions: "9000", clicks: "120", actions: [{ action_type: "lead", value: "2" }, { action_type: "onsite_conversion.messaging_conversation_started_7d", value: "5" }] },
+        { date_start: "2026-12-02", spend: "0", impressions: "0", clicks: "0" },
+      ] });
+    });
+    const now = new Date("2026-12-07T08:00:00Z");
+    expect((await syncMeta(org, { force: true, now }))[0].ok).toBe(true);
+    expect((await syncMeta(org, { force: true, now }))[0].ok).toBe(true);
+    expect(ranges).toEqual(["2025-12-07", "2026-11-07"]);
+    const rows = await q(org, "select metric_name, sum(value)::int v, count(*)::int n from kmc.metrics_daily where channel = 'meta_ads' group by 1 order by 1");
+    expect(rows).toEqual([
+      { metric_name: "ad_spend_vnd", v: 250000, n: 1 }, { metric_name: "clicks", v: 120, n: 1 },
+      { metric_name: "impressions", v: 9000, n: 1 }, { metric_name: "leads", v: 2, n: 1 }, { metric_name: "messages", v: 5, n: 1 },
+    ]);
+    const integ = await q(org, "select mode, health, last_error from kmc.integrations where provider = 'meta_ads'");
+    expect(integ[0]).toMatchObject({ mode: "read", health: "ok" });
+    expect(integ[0].last_error).toContain("250.000 đ");
+    expect(await syncMeta(org, { now })).toEqual([]);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { message: "Invalid OAuth access token", code: 190 } }), { status: 400 }));
+    const bad = await syncMeta(org, { force: true });
+    expect(bad[0].ok).toBe(false);
+    expect(bad[0].detail).toContain("Invalid OAuth");
+    expect((await q(org, "select health from kmc.integrations where provider = 'meta_ads'"))[0].health).toBe("error");
   });
 });
 

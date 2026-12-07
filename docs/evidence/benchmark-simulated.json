@@ -11,7 +11,7 @@
       "output_tokens": 1560,
       "cost_vnd": 312,
       "cost_per_passed": 78,
-      "p50_latency_ms": 17,
+      "p50_latency_ms": 15,
       "escalations": 0
     },
     {
@@ -37,7 +37,7 @@
       "output_tokens": 1800,
       "cost_vnd": 1716,
       "cost_per_passed": 286,
-      "p50_latency_ms": 23,
+      "p50_latency_ms": 24,
       "escalations": 0
     }
   ],
@@ -53,7 +53,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 55
+      "latency_ms": 58
     },
     {
       "config": "cheap-only",
@@ -68,7 +68,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 19
+      "latency_ms": 14
     },
     {
       "config": "cheap-only",
@@ -80,7 +80,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 17
+      "latency_ms": 16
     },
     {
       "config": "cheap-only",
@@ -92,7 +92,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 14
+      "latency_ms": 15
     },
     {
       "config": "cheap-only",
@@ -130,7 +130,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 14
+      "latency_ms": 16
     },
     {
       "config": "cheap+escalate",
@@ -142,23 +142,11 @@
       "input_tokens": 1400,
       "output_tokens": 560,
       "cost_vnd": 338,
-      "latency_ms": 36
+      "latency_ms": 35
     },
     {
       "config": "cheap+escalate",
       "case_id": "draft-3",
-      "passed": true,
-      "score": 100,
-      "problems": [],
-      "escalated": false,
-      "input_tokens": 700,
-      "output_tokens": 260,
-      "cost_vnd": 52,
-      "latency_ms": 14
-    },
-    {
-      "config": "cheap+escalate",
-      "case_id": "draft-4",
       "passed": true,
       "score": 100,
       "problems": [],
@@ -170,7 +158,7 @@
     },
     {
       "config": "cheap+escalate",
-      "case_id": "extract-1",
+      "case_id": "draft-4",
       "passed": true,
       "score": 100,
       "problems": [],
@@ -182,6 +170,18 @@
     },
     {
       "config": "cheap+escalate",
+      "case_id": "extract-1",
+      "passed": true,
+      "score": 100,
+      "problems": [],
+      "escalated": false,
+      "input_tokens": 700,
+      "output_tokens": 260,
+      "cost_vnd": 52,
+      "latency_ms": 16
+    },
+    {
+      "config": "cheap+escalate",
       "case_id": "extract-2",
       "passed": true,
       "score": 100,
@@ -190,7 +190,7 @@
       "input_tokens": 1400,
       "output_tokens": 560,
       "cost_vnd": 338,
-      "latency_ms": 41
+      "latency_ms": 40
     },
     {
       "config": "strong-only",
@@ -202,7 +202,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 26
+      "latency_ms": 24
     },
     {
       "config": "strong-only",
@@ -214,7 +214,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 22
+      "latency_ms": 24
     },
     {
       "config": "strong-only",
@@ -226,7 +226,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 23
+      "latency_ms": 22
     },
     {
       "config": "strong-only",
@@ -238,7 +238,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 23
+      "latency_ms": 24
     },
     {
       "config": "strong-only",
@@ -250,7 +250,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 22
+      "latency_ms": 23
     },
     {
       "config": "strong-only",

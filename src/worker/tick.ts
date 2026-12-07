@@ -7,7 +7,7 @@ import { escalateStaleApprovals, a01SweepEscalations } from "@/core/escalation";
 import { syncMes } from "@/core/mes";
 import { runEngine } from "@/core/engine/engine";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds } from "./runner";
-import { syncGoogle } from "@/core/sync";
+import { syncGoogle, syncMeta } from "@/core/sync";
 import { emailNotifications } from "@/core/mailer";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
@@ -41,7 +41,7 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   const b = await step("batch", batchWork, { submitted: 0, completed: 0 });
   const synced = await step("google_sync", async () => {
     let n = 0;
-    for (const id of await defaultOrgIds()) n += (await syncGoogle(id)).filter((r) => r.ok).length;
+    for (const id of await defaultOrgIds()) n += [...(await syncGoogle(id)), ...(await syncMeta(id))].filter((r) => r.ok).length;
     return n;
   }, 0);
   await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);

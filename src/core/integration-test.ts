@@ -4,10 +4,11 @@ import { testConnection, wpDraftConfig } from "./adapters/wordpress";
 import { serviceAccountFromEnv } from "./adapters/google";
 import { smtpConfigFromEnv, verifySmtp } from "./adapters/email";
 import { fetchProvider } from "./sync";
+import { metaAccountInfo, metaConfigFromEnv } from "./adapters/meta";
 import { aiMode, providerHeaders, providerUrl } from "./ai/gateway";
 import { AppError, ictDate } from "@/lib/util";
 
-export const TESTABLE = ["wordpress", "anthropic", "openai", "website_form", "gsc", "ga4", "email_internal"];
+export const TESTABLE = ["wordpress", "anthropic", "openai", "website_form", "gsc", "ga4", "email_internal", "meta_ads"];
 
 export async function testIntegration(c: PoolClient, provider: string): Promise<{ ok: boolean; detail: string }> {
   if (provider === "wordpress") {
@@ -52,6 +53,14 @@ export async function testIntegration(c: PoolClient, provider: string): Promise<
   if (provider === "email_internal") {
     const cfg = smtpConfigFromEnv();
     return cfg ? verifySmtp(cfg) : { ok: false, detail: "Chưa đặt SMTP_USER/SMTP_PASS trên máy chủ" };
+  }
+  if (provider === "meta_ads") {
+    const cfg = metaConfigFromEnv();
+    if (!cfg) return { ok: false, detail: "Chưa đặt META_ACCESS_TOKEN / META_AD_ACCOUNT_ID trên máy chủ" };
+    const STATUS: Record<number, string> = { 1: "đang hoạt động", 2: "bị vô hiệu hóa", 3: "chưa thanh toán", 7: "đang xét duyệt rủi ro", 9: "trong thời gian ân hạn", 101: "đã đóng" };
+    return metaAccountInfo(cfg)
+      .then((i) => ({ ok: true, detail: `Đọc được tài khoản quảng cáo ${i.name} (act_${cfg.adAccountId}, ${i.currency}, ${STATUS[i.status] ?? `trạng thái ${i.status}`})` }))
+      .catch((e) => ({ ok: false, detail: String(e.message ?? e) }));
   }
   throw new AppError("UNSUPPORTED", `Chưa có bộ kiểm tra cho ${provider}`, 400);
 }

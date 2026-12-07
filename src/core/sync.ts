@@ -4,6 +4,7 @@
 import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
 import { ictDate } from "@/lib/util";
+import { metaAccountInfo, metaConfigFromEnv, metaDaily } from "./adapters/meta";
 import { ga4AdsLinks, ga4Daily, gscDaily, gscTopQueries, serviceAccountFromEnv, type MetricRow, type ServiceAccount } from "./adapters/google";
 
 const SYNC_EVERY_H = 20;
@@ -28,7 +29,7 @@ export async function fetchProvider(sa: ServiceAccount, provider: GoogleProvider
   return { rows: await ga4Daily(sa, prop, from, to), source: `GA4 API property ${prop}` };
 }
 
-export async function saveRows(c: PoolClient, orgId: string, provider: GoogleProvider, rows: MetricRow[], source: string) {
+export async function saveRows(c: PoolClient, orgId: string, provider: GoogleProvider | "meta_ads", rows: MetricRow[], source: string) {
   for (const r of rows) {
     await c.query(
       `insert into kmc.metrics_daily (org_id, date, channel, metric_name, dimension, value, source_ref, synced_at, coverage) values ($1,$2,$3,$4,$5,$6,$7, now(), 'full')
@@ -98,4 +99,49 @@ export async function syncGoogle(orgId: string, opts: { force?: boolean; now?: D
     }
   }
   return out;
+}
+
+/** Daily read-only sync of Meta Ads (account level) into kmc.metrics_daily, channel 'meta_ads'.
+ *  First successful run imports the last 365 days of history; later runs re-read 30 days (Meta revises recent days).
+ *  Never throws. Does nothing until META_ACCESS_TOKEN + META_AD_ACCOUNT_ID are set. */
+export async function syncMeta(orgId: string, opts: { force?: boolean; now?: Date } = {}): Promise<{ provider: string; ok: boolean; rows: number; detail: string }[]> {
+  const ctx = { orgId, actor: "system:sync", role: "kmc_worker" as const };
+  const cfg = metaConfigFromEnv();
+  const due = await withOrg(ctx, async (c) =>
+    (await c.query(
+      `select config from kmc.integrations
+        where provider = 'meta_ads'
+          and ($1 or coalesce((config->>'last_attempt_at')::timestamptz, last_sync_at, '-infinity') < now() - make_interval(hours => $2))`,
+      [!!opts.force, SYNC_EVERY_H],
+    )).rows[0] as { config: Record<string, unknown> } | undefined,
+  );
+  if (!due) return [];
+  if (!cfg) return [{ provider: "meta_ads", ok: false, rows: 0, detail: "Chưa đặt META_ACCESS_TOKEN / META_AD_ACCOUNT_ID" }];
+  const now = opts.now ?? new Date();
+  const backfilled = !!due.config?.backfilled_at;
+  const to = ictDate(now);
+  const from = ictDate(new Date(now.getTime() - (backfilled ? LOOKBACK_DAYS : 365) * 24 * 3600_000));
+  try {
+    const info = await metaAccountInfo(cfg);
+    const rows = await metaDaily(cfg, from, to);
+    const spend = Math.round(rows.filter((r) => r.metric === "ad_spend_vnd").reduce((a, r) => a + r.value, 0));
+    await withOrg(ctx, async (c) => {
+      await saveRows(c, orgId, "meta_ads", rows, `Meta Marketing API act_${cfg.adAccountId}`);
+      await c.query(
+        `update kmc.integrations set mode = 'read', health = 'ok', last_sync_at = now(), last_error = $1,
+           config = config || jsonb_build_object('last_attempt_at', now(), 'ad_account_id', $2::text, 'account_name', $3::text)
+                    || case when $4 then '{}'::jsonb else jsonb_build_object('backfilled_at', now()) end,
+           updated_at = now()
+         where provider = 'meta_ads'`,
+        [`${info.name} (act_${cfg.adAccountId}) ${from}→${to}: chi phí ${spend.toLocaleString("vi-VN")} đ${spend ? "" : " — chưa có quảng cáo chạy"}`, cfg.adAccountId, info.name, backfilled],
+      );
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:sync','metrics.sync','integration','meta_ads',$2)",
+        [orgId, JSON.stringify({ from, to, values: rows.length, spend_vnd: spend })]);
+    });
+    return [{ provider: "meta_ads", ok: true, rows: rows.length, detail: `act_${cfg.adAccountId}` }];
+  } catch (e) {
+    const msg = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+    await withOrg(ctx, (c) => c.query("update kmc.integrations set health = 'error', last_error = $1, config = config || jsonb_build_object('last_attempt_at', now()), updated_at = now() where provider = 'meta_ads'", [msg])).catch(() => undefined);
+    return [{ provider: "meta_ads", ok: false, rows: 0, detail: msg }];
+  }
 }

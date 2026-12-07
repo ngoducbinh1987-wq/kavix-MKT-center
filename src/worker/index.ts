@@ -5,7 +5,7 @@ import { escalateStaleApprovals, a01SweepEscalations } from "@/core/escalation";
 import { Client } from "pg";
 import { closePool } from "@/lib/db";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds, WORKER_ID } from "./runner";
-import { syncGoogle } from "@/core/sync";
+import { syncGoogle, syncMeta } from "@/core/sync";
 import { emailNotifications } from "@/core/mailer";
 
 let stopping = false;
@@ -39,6 +39,7 @@ async function loop() {
         const b = await batchWork();
         for (const id of await defaultOrgIds()) {
           await syncGoogle(id);
+          await syncMeta(id);
           await a01SweepEscalations(id);
           await escalateStaleApprovals(id);
           await emailNotifications(id);
