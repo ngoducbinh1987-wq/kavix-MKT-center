@@ -98,12 +98,13 @@ const Answer = z.object({
   proposal: z.object({ title: z.string(), steps: z.array(z.string()), why: z.string(), cost_note: z.string().optional() }).nullable().default(null),
 });
 
-/** Every number with a decimal in the answer must appear in the MES facts (technical accuracy before style). */
+/** Mọi con số (thập phân, hoặc nguyên từ 2 chữ số) trong câu trả lời phải có trong dữ liệu MES (đúng kỹ thuật trước văn phong). */
 export function numbersNotInFacts(answer: string, facts: string): string[] {
   // "1.5" (tên sản phẩm) và "1,5" (kiểu Việt) là cùng một số; "1.357" có thể là 1357 hoặc 1,357 → xét cả hai cách đọc.
   const reads = (x: string) => [x.replace(",", "."), x.replace(/\./g, "").replace(",", ".")].map(Number);
   const factNums = new Set((facts.match(/\d+(?:[.,]\d+)*/g) ?? []).flatMap(reads));
-  return [...new Set((answer.match(/\d+[.,]\d+/g) ?? []).filter((n) => !reads(n).some((v) => factNums.has(v))))];
+  // Số thập phân + số nguyên từ 2 chữ số (120 phút, 950 °C, 60331…): kiểm tra bài KMC 2.0 phát hiện A11 bỏ lọt số nguyên lạ.
+  return [...new Set((answer.match(/\d+(?:[.,]\d+)+|\b\d{2,}\b/g) ?? []).filter((n) => !reads(n).some((v) => factNums.has(v))))];
 }
 
 async function ensureSpecClaims(c: PoolClient, orgId: string, products: MesProduct[]): Promise<string[]> {
@@ -144,11 +145,12 @@ export const a11Answer: Handler = async (h) => {
   const claimCodes = await h.db((c) => ensureSpecClaims(c, h.orgId, products));
 
   const gen = await h.llm({
-    instructions: `Trả lời câu hỏi kỹ thuật cho đội marketing/sales KAVIX. Chỉ dùng số trong "Dữ liệu MES"; ghi mã sản phẩm và phiên bản spec. Giá trị tính toán phải nói là tính toán. Phần nào MES không có (đặc biệt kết quả thử nghiệm chống cháy, chứng nhận) liệt kê ở not_in_mes và lập proposal: cần làm gì để có dữ liệu (thử nghiệm nào, ở đâu), vì sao. Không có thì proposal = null.`,
+    instructions: `Trả lời câu hỏi kỹ thuật cho đội marketing/sales KAVIX. Chỉ dùng số trong "Dữ liệu MES" (kể cả số nguyên như nhiệt độ, thời gian, mã tiêu chuẩn — không có trong MES thì không viết số đó); ghi mã sản phẩm và phiên bản spec. Giá trị tính toán phải nói là tính toán. Phần nào MES không có (đặc biệt kết quả thử nghiệm chống cháy, chứng nhận) liệt kê ở not_in_mes và lập proposal: cần làm gì để có dữ liệu (thử nghiệm nào, ở đâu), vì sao. Không có thì proposal = null.`,
     staticContext: `Vật liệu trong MES:\n${materials.map((m) => `${m.code} ${m.name}${m.purchase_spec ? ` — ${m.purchase_spec}` : ""}`).join("\n")}`,
     data: { question, mes_facts: facts || "(không tìm thấy sản phẩm khớp câu hỏi trong MES)" },
     schema: Answer, toolName: "tech_answer",
-    quality: (o) => numbersNotInFacts(o.answer, facts).map((n) => `Số ${n} không có trong dữ liệu MES`),
+    // Số trong câu hỏi (vd "IEC 60331") được nhắc lại; mọi số khác phải có trong MES.
+    quality: (o) => numbersNotInFacts(o.answer, `${facts}\n${question}`).map((n) => `Số ${n} không có trong dữ liệu MES`),
     mock: () => ({ answer: `Dữ liệu MES:\n${facts}`, mes_codes_used: products.map((p) => p.code), not_in_mes: asksTest ? ["Kết quả thử nghiệm/chứng nhận"] : [], proposal: null }),
   });
   const ruled = {
@@ -158,7 +160,7 @@ export const a11Answer: Handler = async (h) => {
     proposal: asksTest ? { title: "Bổ sung bằng chứng thử nghiệm", steps: ["Xác định tiêu chuẩn cần chứng minh cho từng mã", "Gửi mẫu thử nghiệm tại đơn vị độc lập (ví dụ QUATEST 1)", "Nhập biên bản vào Kho kiến thức để Kỹ thuật duyệt claim"], why: "MES chỉ có spec thiết kế; marketing không được nêu kết quả chống cháy khi chưa có biên bản", cost_note: "Chưa có báo giá thử nghiệm" } : null,
   };
   const ans = gen.mode === "unavailable" ? ruled : { ...gen.output, not_in_mes: [...new Set([...gen.output.not_in_mes, ...(asksTest && !gen.output.not_in_mes.length ? ruled.not_in_mes : [])])] };
-  const bad = numbersNotInFacts(ans.answer, facts);
+  const bad = numbersNotInFacts(ans.answer, `${facts}\n${question}`);
   if (bad.length) { ans.answer = ruled.answer; } // never publish a number that is not in MES
 
   return h.db(async (c) => {

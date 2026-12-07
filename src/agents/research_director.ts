@@ -150,7 +150,7 @@ const Plan = z.object({
   clarifications: z.array(z.string()).max(5),
 });
 
-const SEO_INTENT = /(seo|bai viet|noi dung|landing|tu khoa|content|luu luong|truy cap|traffic|website|\bweb\b|google|tim kiem)/;
+const SEO_INTENT = /(seo|bai viet|viet bai|noi dung|landing|tu khoa|content|luu luong|truy cap|traffic|website|\bweb\b|google|tim kiem)/;
 const DEALER_INTENT = /(dai ly|nha phan phoi|\bnpp\b|dealer|phan phoi)/;
 const HOMEOWNER = /(xay nha|nha o|chu nha|biet thu|gia dinh|ho gia dinh|can ho)/;
 const NEED_KEYWORD = "Cần từ khóa mục tiêu cho bài viết (đặt trong ngoặc kép)";

@@ -12,6 +12,7 @@ import { getScoreTargets, importCompanies } from "@/core/dealer/import";
 import type { RawCompany } from "@/core/dealer/normalize";
 import { scoreLead, productFit, nextActionFor, companyNextAction, LEAD_RULE_VERSION, type ProductLine } from "@/core/crm/score";
 import { ensureGoals, goalStatus, METRICS, type GoalStatus } from "./goals";
+import { runAllEvals, failingAgents, SUITE_VERSION } from "@/core/evals/suites";
 
 export interface EngineConfig { enabled: boolean; interval_min: number; max_llm_workflows_per_day: number; max_articles_per_week: number; max_prospect_urls_per_run: number }
 export const ENGINE_DEFAULTS: EngineConfig = { enabled: true, interval_min: 15, max_llm_workflows_per_day: 2, max_articles_per_week: 2, max_prospect_urls_per_run: 10 };
@@ -149,7 +150,7 @@ function isoWeek(iso: string): number {
 
 // ---------------------------------------------------------------- 3. Lập việc / hành động cho từng sự kiện
 
-interface ActCtx { orgId: string; cfg: EngineConfig; llmRunsToday: number; articlesThisWeek: number; paceOk: boolean; notes: string[] }
+interface ActCtx { orgId: string; cfg: EngineConfig; llmRunsToday: number; articlesThisWeek: number; paceOk: boolean; notes: string[]; failing: string[] }
 type Act = { action: "notify" | "workflow" | "none"; result: Record<string, unknown>; task_root_id?: string | null; needs_ceo?: boolean; skipped_budget?: boolean };
 
 async function act(c: PoolClient, e: Detection & { id: string }, x: ActCtx): Promise<Act> {
@@ -182,11 +183,13 @@ async function goalAction(c: PoolClient, e: Detection & { id: string }, x: ActCt
   const p = e.payload as { metric: keyof typeof METRICS; period: string; target: number; actual: number; expected: number };
   const label = METRICS[p.metric];
   const status = `${label}: ${Math.round(p.actual).toLocaleString("vi-VN")} / ${Math.round(p.target).toLocaleString("vi-VN")} (lẽ ra ~${Math.round(p.expected).toLocaleString("vi-VN")} theo nhịp ${p.period === "week" ? "tuần" : "tháng"})`;
+  const gate = (agents: string[]) => agents.filter((a) => x.failing.includes(a));
   const llmBlocked = !x.paceOk ? "chi AI đang vượt nhịp tháng" : x.llmRunsToday >= x.cfg.max_llm_workflows_per_day ? `đã đủ ${x.cfg.max_llm_workflows_per_day} việc dùng AI hôm nay` : null;
 
   if (p.metric === "articles_published") {
     if (x.articlesThisWeek >= x.cfg.max_articles_per_week) return { action: "none", result: { status, reason: "đã đủ số bài/tuần" } };
     if (llmBlocked) return { action: "none", result: { status, reason: llmBlocked }, skipped_budget: true };
+    if (gate(["A03", "A10"]).length) return { action: "none", result: { status, reason: `chưa đạt kiểm tra năng lực: ${gate(["A03", "A10"]).join(", ")}` } };
     const sig = await loadSeoSignals(c);
     const pr = proposeSeoKeywords("", sig);
     const prop = pr.run;
@@ -204,6 +207,7 @@ async function goalAction(c: PoolClient, e: Detection & { id: string }, x: ActCt
     const urls = await unprocessedProspectUrls(c, x.cfg.max_prospect_urls_per_run);
     if (urls.length) {
       if (llmBlocked) return { action: "none", result: { status, reason: llmBlocked }, skipped_budget: true };
+      if (gate(["A07"]).length) return { action: "none", result: { status, reason: "A07 chưa đạt kiểm tra năng lực" } };
       const run = await createWorkflowRun(c, { orgId: x.orgId, workflowId: "W02", params: { company_urls: urls, source_name: "engine:prospect_sources" },
         createdBy: "agent:A01", runKey: `engine:W02:${urls.join("|").slice(0, 400)}`, title: `Lập hồ sơ ${urls.length} doanh nghiệp từ nguồn công khai` });
       if (!run.duplicate) x.llmRunsToday++;
@@ -251,6 +255,9 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     const runId = (await c.query("insert into kmc.engine_runs (org_id, started_at) values ($1, $2) returning id", [orgId, now])).rows[0].id as string;
     const res: EngineResult = { ...empty, ran: true, run_id: runId };
 
+    // Kiểm tra năng lực (0 đồng): 1 lần/tuần hoặc khi đổi phiên bản bộ đề.
+    const lastEval = (await c.query("select max(run_at) t, bool_or(suite_version = $1) cur from kmc.agent_evals where run_at > now() - interval '7 days'", [SUITE_VERSION])).rows[0];
+    if (!lastEval.t || !lastEval.cur) { const ev = await runAllEvals(c, orgId); res.notes.push(`Kiểm tra năng lực: ${ev.map((r) => `${r.agent_id} ${r.score}`).join(", ")}`); }
     res.actions_code += await processImportQueue(c, orgId);
     res.actions_code += await rescoreLeads(c);
     res.actions_code += await enrichCompanies(c);
@@ -263,7 +270,7 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     const b = (await c.query("select limit_amount::float lim, (spent + reserved)::float used from kmc.budgets where scope = 'ai:month' and period_start = kmc.budget_period('ai:month') and approved_by is not null")).rows[0];
     const pace = b ? aiPace(Number(b.used), Number(b.lim), now) : null;
     const x: ActCtx = {
-      orgId, cfg, notes: res.notes, paceOk: pace === null || pace <= 1.0,
+      orgId, cfg, notes: res.notes, paceOk: pace === null || pace <= 1.0, failing: await failingAgents(c),
       llmRunsToday: Number((await c.query("select count(*) n from kmc.events where action = 'workflow' and acted_at > now() - interval '24 hours'")).rows[0].n),
       articlesThisWeek: Number((await c.query("select count(*) n from kmc.tasks where workflow_id = 'W03' and step_key = 'brief' and created_at > date_trunc('week', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh' and status <> 'cancelled'")).rows[0].n),
     };
