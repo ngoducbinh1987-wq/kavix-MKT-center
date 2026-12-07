@@ -79,6 +79,9 @@ describe("W02 dealer development (U01, U22 mechanism)", () => {
 });
 
 describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", () => {
+  // V2.2: bước nghiên cứu không còn báo "xong" khi không gọi được AI → các ca W03 chạy với AI mô phỏng (không có API key trong test).
+  beforeAll(() => { process.env.AI_MODE = "mock"; });
+  afterAll(() => { delete process.env.AI_MODE; });
   it("technical topic without approved claim is BLOCKED (T15)", async () => {
     const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W03", params: { keyword: "cáp chống cháy PH60 cho báo cháy", audience: "nha_thau" }, createdBy: "test", runKey: "w03-noclaim" }));
     await drain();
@@ -177,8 +180,17 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     let n = 0;
     const srv = await fakeServer((_r, body, res) => {
       n++;
-      const tool = JSON.parse(body).tools[0].name as string;
+      const tools = JSON.parse(body).tools as { name: string }[];
+      const tool = tools[tools.length - 1].name;   // công cụ trả kết quả luôn ở cuối (web_search, nếu có, đứng trước)
       const long = "Hướng dẫn chọn cáp tín hiệu cho công trình. ".repeat(10);
+      if (tool === "article_research") {
+        const urls = [1, 2, 3, 4, 5].map((i) => ({ type: "web_search_result", url: `https://standards.example.org/doc-${i}`, title: `Tài liệu ${i}` }));
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: "msg_r", type: "message", role: "assistant", usage: { input_tokens: 2000, output_tokens: 400, server_tool_use: { web_search_requests: 2 } },
+          content: [{ type: "web_search_tool_result", tool_use_id: "s1", content: urls },
+            { type: "tool_use", id: "tu_r", name: "article_research", input: { sources: urls.map((u, i) => ({ n: i + 1, title: u.title, url: u.url })), facts: [{ statement: "Cáp tín hiệu chọn theo tiết diện 1,5 mm² cho mạch dài.", source: 1 }] } }] }));
+        return;
+      }
       const reply: Record<string, unknown> = {
         content_outline: { outline: ["Mở đầu", "Tiêu chí", "Hồ sơ", "Báo giá"] },
         content_draft: { title: "Cáp tín hiệu cho công trình mẫu", meta_title: "Cáp tín hiệu cho công trình", meta_description: "Hướng dẫn chọn cáp tín hiệu cho công trình, hồ sơ kỹ thuật và cách nhận báo giá KAVIX nhanh.", slug: "cap-tin-hieu-mau", body_markdown: long + " Sản phẩm có chứng nhận hợp quy.", claim_ids: [] },
@@ -190,9 +202,13 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     });
     process.env.ANTHROPIC_API_BASE = srv.url;
     process.env.ANTHROPIC_API_KEY = "sk-ant-test-0000000000000000";
+    delete process.env.AI_MODE;   // ca này gọi máy chủ AI giả lập thật sự (không dùng chế độ mô phỏng)
     await approveBudget(org);
     await withOrg(ctxOf(org), async (c) => {
       await c.query("insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, source_ref, verified_by) values ($1,'anthropic','fake',1,1,26000,'test','test') on conflict do nothing", [org]);
+      await c.query("update kmc.agent_configs set is_current = false where agent_id = 'A02' and is_current");
+      await c.query(`insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by)
+        select org_id, agent_id, 10, name, priority, mission, system_prompt, 'v10-test', model_tier, 'anthropic', 'fake', tools, 800, daily_cap_vnd, true, 'test' from kmc.agent_configs where agent_id = 'A02' and version = 1`);
       for (const a of ["A03", "A04", "A10"]) {
         await c.query("update kmc.agent_configs set is_current = false where agent_id = $1 and is_current", [a]);
         await c.query(`insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by)
@@ -210,6 +226,13 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     expect((await q(org, "select * from kmc.approvals a join kmc.content_items i on i.id = a.target_id join kmc.tasks t on t.id = i.task_id where t.root_id = $1", [run.rootId])).length).toBe(0);
     await srv.close();
     delete process.env.ANTHROPIC_API_KEY;
+    process.env.AI_MODE = "mock";
+    // trả A02 về cấu hình gốc cho các ca sau (W01)
+    await withOrg(ctxOf(org), async (c) => {
+      await c.query("update kmc.agent_configs set is_current = false where agent_id = 'A02' and is_current");
+      await c.query(`insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by)
+        select org_id, agent_id, 11, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, 'test' from kmc.agent_configs where agent_id = 'A02' and version = 1`);
+    });
   });
 });
 

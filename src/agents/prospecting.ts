@@ -165,7 +165,7 @@ Giữa các lượt tìm không viết bình luận.`,
     schema: Out, toolName: "prospect_discover",
     mock: () => ({ companies: [], search_results: [] }),
   });
-  if (gen.mode === "unavailable") return out({ status: "succeeded", summary: `Chưa tìm được hôm nay (${gen.reason}).`, warnings: [gen.reason] });
+  if (gen.mode === "unavailable") return out({ status: "blocked", summary: `Chưa tìm được hôm nay (${gen.reason}).`, warnings: [gen.reason] });
   if (gen.mode === "mock") return out({ status: "succeeded", summary: "Chế độ mô phỏng: không nhập doanh nghiệp nào (không dùng làm bằng chứng)." });
   const { rows, dropped } = keepVerifiable(gen.output, tgt.province);
   const res = await h.db((c) => ingestDiscovered(c, h.orgId, rows));

@@ -63,7 +63,7 @@ Viết gọn: standards ≤6, formulas ≤5, acceptance ≤8, mistakes ≤6, m�
     schema: Out, toolName: "article_research",
     mock: () => ({ sources: [{ n: 1, title: "Nguồn mô phỏng", url: "https://example.org/mock" }], facts: [{ statement: "Dữ kiện mô phỏng 1 mm²", source: 1 }], search_results: [{ url: "https://example.org/mock", title: "Nguồn mô phỏng" }] }),
   });
-  if (gen.mode === "unavailable") return out({ status: "succeeded", summary: `Chưa nghiên cứu được (${gen.reason}) — A04 chỉ tạo bản khung.`, warnings: [gen.reason] });
+  if (gen.mode === "unavailable") return out({ status: "blocked", summary: `Chưa nghiên cứu được (${gen.reason}) — chưa viết bài (không ghi "xong" khi chưa làm được).`, warnings: [gen.reason] });
   const pack = cleanResearch(gen.output);
   if (gen.mode !== "mock" && pack.sources.length < MIN_SOURCES) {
     return out({ status: "blocked", summary: `Chỉ tìm được ${pack.sources.length} nguồn kỹ thuật tin cậy cho "${b.keyword}" (cần ít nhất ${MIN_SOURCES}) — chưa viết để tránh bài hời hợt.`,

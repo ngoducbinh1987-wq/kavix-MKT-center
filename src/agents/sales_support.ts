@@ -34,7 +34,7 @@ export const a09ConsultPlan: Handler = async (h) => {
       approved_claims: prep.claims, available_documents: prep.docs },
     schema: Plan, toolName: "consult_plan", mock: () => ({ need: "(mô phỏng)", products: [], questions: ["Khối lượng?", "Thời gian cần hàng?"], documents: [], reply_draft: "(mô phỏng)", next_step: "Gọi khách" }),
   });
-  if (gen.mode === "unavailable") return out({ status: "succeeded", summary: `Chưa lập được phương án (${gen.reason})`, warnings: [gen.reason] });
+  if (gen.mode === "unavailable") return out({ status: "blocked", summary: `Chưa lập được phương án (${gen.reason})`, warnings: [gen.reason] });
   const p = gen.output;
   const codes = new Set(prep.claims.map((c) => c.code));
   const facts = prep.claims.map((c) => c.statement).join("\n") + " " + (l.need ?? "");
@@ -75,7 +75,7 @@ Giọng chuyên nghiệp, dễ hiểu cho nhà thầu/đại lý. Mỗi bản k�
     data: { title: src.v.title, url: src.v.url, article: String(src.v.body).slice(0, 9000) },
     schema: Social, toolName: "social_repurpose", mock: () => ({ facebook: "(mô phỏng)", zalo: "(mô phỏng)", short_video_script: "(mô phỏng)", infographic: { title: "(mô phỏng)", points: ["a", "b", "c"] } }),
   });
-  if (gen.mode === "unavailable") return out({ status: "succeeded", summary: `Chưa soạn được (${gen.reason})`, warnings: [gen.reason] });
+  if (gen.mode === "unavailable") return out({ status: "blocked", summary: `Chưa soạn được (${gen.reason})`, warnings: [gen.reason] });
   const s = gen.output;
   const bad = numbersNotInFacts(`${s.facebook} ${s.zalo} ${s.short_video_script} ${s.infographic.points.join(" ")}`, `${src.v.title} ${src.v.body} ${src.v.url ?? ""}`);
   const drafts: [string, string, string][] = [["facebook", "Bài Facebook", s.facebook], ["zalo", "Tin Zalo OA", s.zalo],

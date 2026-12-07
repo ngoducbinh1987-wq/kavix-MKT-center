@@ -287,14 +287,16 @@ ${lessons.length ? `- BÀI HỌC TỪ LỖI QA TRƯỚC ĐÂY (bắt buộc trá
   if (gen.mode === "unavailable") warnings.push(`Không dùng AI (${gen.reason}) — tạo bản khung, cần Marketing viết tiếp`);
   if (gen.mode !== "unavailable" && gen.escalated) warnings.push(`Đã nâng lên model ${gen.tier} vì bản của model rẻ không đạt luật QA`);
   if (gen.mode !== "unavailable" && gen.qualityProblems.length) warnings.push(...gen.qualityProblems.map((p) => "Còn lỗi sau AI: " + p));
-  if (gen.mode !== "unavailable") {
-    // free clean-up of what rules can repair (internal wording, unknown links, absolute words…) before QA sees the draft
-    const f = runQaRules({ title: d.title, body: d.body_markdown, meta: { meta_title: d.meta_title, meta_description: d.meta_description, cta: b.cta.text, sku: b.product_sku, ...xMeta }, claim_ids: [], claims: usable,
-      knownUrls: [...(ctx.inv.urls ?? []), ...allowedLinks], allowedHosts: ctx.inv.hosts ?? ["kavix.vn"], otherBodies: [] }).findings.filter((x) => AUTO_FIXABLE.has(x.rule));
-    if (f.length) d.body_markdown = autoFix(d.body_markdown, f, b.cta);
-  }
   const allowedIds = new Set(usable.map((x) => x.id));
   const claimIds = d.claim_ids.filter((id) => allowedIds.has(id));
+  if (gen.mode !== "unavailable") {
+    // A04 tự kiểm bằng rule trước khi nộp (0 token): sửa những gì rule sửa được (từ ngữ nội bộ, link lạ, từ tuyệt đối…) và
+    // V2.2: bỏ câu nêu tiêu chuẩn không có claim/nguồn nghiên cứu (R1, có đoạn trích) — trước đây là nguyên nhân trượt QA lần đầu số 1.
+    const f = runQaRules({ title: d.title, body: d.body_markdown, meta: { meta_title: d.meta_title, meta_description: d.meta_description, cta: b.cta.text, sku: b.product_sku, ...xMeta }, claim_ids: claimIds, claims: usable,
+      knownUrls: [...(ctx.inv.urls ?? []), ...allowedLinks], allowedHosts: ctx.inv.hosts ?? ["kavix.vn"], otherBodies: [] }).findings
+      .filter((x) => AUTO_FIXABLE.has(x.rule) || (x.rule === "R1_STANDARD_NO_CLAIM" && !!x.excerpt));
+    if (f.length) d.body_markdown = autoFix(d.body_markdown, f, b.cta);
+  }
   if (claimIds.length !== d.claim_ids.length) warnings.push("Đã loại claim_id không nằm trong danh sách claim đã duyệt");
 
   const res = await h.db(async (c) => {
