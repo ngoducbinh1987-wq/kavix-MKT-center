@@ -154,7 +154,7 @@ problems: lỗi cụ thể. better: bản tốt hơn hoặc tie. Không ưu tiê
 export function parseCompanies(md: string): DiscoverOutput["companies"] {
   return md.split("\n").filter((l) => /https?:\/\//.test(l) && /(công ty|cty|tnhh|cổ phần|doanh nghiệp|jsc|co\.)/i.test(l)).map((l) => {
     const url = (l.match(/https?:\/\/[^\s)\]>]+/) ?? [""])[0];
-    const name = l.replace(/^[-*\d.\s|]+/, "").split(/[—|(\[–:]/)[0].replace(/\*\*/g, "").trim().slice(0, 200);
+    const name = l.replace(/^[-*\d.\s|]+/, "").split(/[—|([–:]/)[0].replace(/\*\*/g, "").trim().slice(0, 200);
     const tax = (l.match(/\b\d{10}(-\d{3})?\b/) ?? [null])[0];
     return { legal_name: name || "(không tên)", province: "", category: "khac", evidence: l.slice(0, 380), source_url: url, approach: "", tax_code: tax };
   });
