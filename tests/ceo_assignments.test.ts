@@ -1,0 +1,94 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { withOrg, closePool } from "@/lib/db";
+import { resetDb, makeUser, q, ctxOf, drain, approveBudget } from "./helpers";
+import { createWorkflowRun } from "@/core/workflows";
+import { assignmentSweep } from "@/core/ceo-assignments";
+
+/** CEO 07/12/2026: "khi nhận việc A01 phải có báo cáo trả lời: phương án, hành động, tình trạng; chưa xong thì báo khi nào xong;
+ *  đến hạn phải tự báo cáo lại tổng hợp số liệu cho CEO". */
+
+let org: string, ceo: string;
+const H = 3600_000;
+const reports = (taskId: string) => q<{ kind: string; title: string; body: string }>(org,
+  "select n.kind, n.title, n.body from kmc.notifications n join kmc.users u on u.id = n.user_id where u.role = 'ceo' and n.link = $1 order by n.created_at", [`/tasks/${taskId}`]);
+const assignment = (taskId: string) => q<{ status: string; eta: Date | null; next_report_at: Date; report_count: number; known_runs: number }>(org,
+  "select status, eta, next_report_at, report_count, known_runs from kmc.ceo_assignments where task_id = $1", [taskId]).then((r) => r[0]);
+
+beforeAll(async () => {
+  org = await resetDb();
+  ceo = await makeUser(org, "ceo@test.vn", "ceo");
+  await makeUser(org, "mkt@test.vn", "marketing");
+  await approveBudget(org);
+});
+afterAll(async () => { await closePool(); });
+
+describe("A01 báo cáo việc CEO giao", () => {
+  it("nhận việc → báo phương án/hành động/tình trạng/dự kiến xong; quá hẹn → báo tiến độ + giờ mới; xong → báo cáo tổng hợp số liệu", async () => {
+    const run = await withOrg(ctxOf(org, `user:${ceo}`), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10",
+      params: { request: "Hôm nay phòng marketing làm được gì rồi? Báo cáo kết quả cho tôi" }, createdBy: `user:${ceo}`, ownerUserId: ceo, runKey: "assign-1" }));
+    await drain(1); // only A01's plan step
+    const plan = run.rootId;
+
+    // 1) Báo cáo nhận việc: ngay, đủ 4 phần, gửi email cho CEO (kind nằm trong CEO_KINDS).
+    let r = await reports(plan);
+    expect(r).toHaveLength(1);
+    expect(r[0].kind).toBe("ceo_task_report");
+    expect(r[0].title).toContain("A01 nhận việc");
+    for (const part of ["PHƯƠNG ÁN", "HÀNH ĐỘNG ĐÃ LÀM", "TÌNH TRẠNG: Đang thực hiện", "DỰ KIẾN XONG:", "A01 sẽ tự gửi báo cáo kết quả kèm số liệu lúc"]) expect(r[0].body).toContain(part);
+    expect(r[0].body).toContain("/tasks/");
+    let a = await assignment(plan);
+    expect(a).toMatchObject({ status: "open", report_count: 1, known_runs: 1 });
+    expect(a.eta).not.toBeNull();
+
+    // Chưa tới hẹn → không báo gì thêm.
+    expect(await assignmentSweep(org)).toBe(0);
+
+    // 2) Tới hẹn mà việc con chưa chạy xong → báo tiến độ, nêu quá hẹn và giờ xong mới.
+    const late = new Date(Date.now() + 5 * H);
+    expect(await assignmentSweep(org, late)).toBe(1);
+    r = await reports(plan);
+    expect(r).toHaveLength(2);
+    expect(r[1].body).toContain("BÁO CÁO TIẾN ĐỘ");
+    expect(r[1].body).toContain("Đã quá hẹn");
+    expect(r[1].body).toContain("DỰ KIẾN XONG:");
+    a = await assignment(plan);
+    expect(new Date(a.next_report_at).getTime()).toBeGreaterThan(late.getTime());
+    // Không báo dày: ngay sau đó quét lại không gửi thêm.
+    expect(await assignmentSweep(org, new Date(late.getTime() + 60_000))).toBe(0);
+
+    // 3) Việc con chạy xong → tới hẹn mới: báo cáo tổng hợp có số liệu, rồi đóng.
+    await drain();
+    expect(await assignmentSweep(org, new Date(Date.now() + 10 * H))).toBe(1);
+    r = await reports(plan);
+    expect(r).toHaveLength(3);
+    const fin = r[2].body;
+    for (const part of ["BÁO CÁO KẾT QUẢ", "TÌNH TRẠNG: Hoàn thành", "KẾT QUẢ TỪNG VIỆC", "SỐ LIỆU", "- Bước việc: 2/2 xong", "Chi phí AI cho việc này:", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", "Lead mới vào CRM:"]) expect(fin).toContain(part);
+    expect(fin).toContain("chưa có số liệu"); // no synced data in the test DB → says so, never invents a number
+    expect(await assignment(plan)).toMatchObject({ status: "done", report_count: 3 });
+    expect(await assignmentSweep(org, new Date(Date.now() + 48 * H))).toBe(0);
+  });
+
+  it("việc chờ CEO duyệt: báo ngay khi việc được duyệt bắt đầu chạy, kèm giờ xong", async () => {
+    const run = await withOrg(ctxOf(org, `user:${ceo}`), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10",
+      params: { request: "xin chào hỏi linh tinh" }, createdBy: `user:${ceo}`, ownerUserId: ceo, runKey: "assign-2" }));
+    await drain(1);
+    const plan = run.rootId;
+    const first = await reports(plan);
+    expect(first).toHaveLength(1);
+    expect(first[0].body).toMatch(/TÌNH TRẠNG: (Chờ anh duyệt đề xuất|Chờ anh bổ sung thông tin|Chưa có việc nào chạy được)/);
+    const a = await assignment(plan);
+    expect(a.known_runs).toBe(0);
+    expect(new Date(a.next_report_at).getTime() - Date.now()).toBeGreaterThan(23 * H);
+
+    // CEO approves → a run is linked under the plan (same as approvals.ts run_plan) → A01 reports right away.
+    await withOrg(ctxOf(org), async (c) => {
+      const child = await createWorkflowRun(c, { orgId: org, workflowId: "W09", params: { priority: "ceo" }, createdBy: `user:${ceo}`, runKey: "assign-2-approved" });
+      await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [plan, child.rootId]);
+    });
+    expect(await assignmentSweep(org)).toBe(1);
+    const r = await reports(plan);
+    expect(r[1].body).toContain("CẬP NHẬT: việc anh duyệt đã bắt đầu chạy");
+    expect(r[1].body).toContain("DỰ KIẾN XONG:");
+    expect((await assignment(plan)).known_runs).toBe(1);
+  });
+});

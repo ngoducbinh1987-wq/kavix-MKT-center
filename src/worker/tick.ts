@@ -8,6 +8,7 @@ import { syncMes } from "@/core/mes";
 import { runEngine } from "@/core/engine/engine";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds } from "./runner";
 import { syncGoogle, syncMeta } from "@/core/sync";
+import { assignmentSweep } from "@/core/ceo-assignments";
 import { emailNotifications } from "@/core/mailer";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
@@ -50,7 +51,7 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   const tasks = await drainReady(t0, opts.windowMs ?? START_WINDOW_MS, opts.maxTasks ?? MAX_TASKS, errors);
   await step("escalation", async () => {
     let n = 0;
-    for (const id of await defaultOrgIds()) { await a01SweepEscalations(id); n += await escalateStaleApprovals(id); }
+    for (const id of await defaultOrgIds()) { await a01SweepEscalations(id); n += await escalateStaleApprovals(id); n += await assignmentSweep(id); }
     return n;
   }, 0);
   // Email last, so a CEO report produced by this tick goes out in the same tick.

@@ -10,6 +10,10 @@ import { AutoRefresh } from "@/components/AutoRefresh";
 
 type P = Promise<{ id: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
+/** Links inside A01's report text → clickable (same-app links open in place). */
+function linkify(text: string) {
+  return text.split(/(https?:\/\/[^\s]+)/g).map((part, i) => (/^https?:\/\//.test(part) ? <a key={i} href={part} target={part.includes("kavix-mkt-center") ? undefined : "_blank"} rel="noopener">{part.replace(/^https?:\/\/kavix-mkt-center\.vercel\.app/, "")}</a> : part));
+}
 const stepCls = (s: string) => (s === "succeeded" ? "ok" : s === "failed" || s === "blocked" ? "bad" : s === "needs_review" ? "warn" : s === "running" || s === "queued" ? "run" : "");
 
 export default async function TaskDetail({ params, searchParams }: { params: P; searchParams: SP }) {
@@ -28,7 +32,9 @@ export default async function TaskDetail({ params, searchParams }: { params: P; 
     const children = (await c.query("select distinct on (t.root_id) t.root_id, r.workflow_id, r.title from kmc.tasks t join kmc.tasks r on r.id = t.root_id where t.parent_id = any($1) and t.root_id <> $2", [ids, rootId])).rows;
     const parent = root.parent_id ? (await c.query("select root_id, title from kmc.tasks where id = $1", [root.parent_id])).rows[0] : null;
     const content = (await c.query("select id, title, status from kmc.content_items where task_id = any($1)", [ids])).rows;
-    return { root: tasks[0], tasks, runs, arts, children, parent, content };
+    const assign = (await c.query("select status, eta, next_report_at, reports from kmc.ceo_assignments where task_id = $1", [rootId])).rows[0] as
+      { status: string; eta: Date | null; next_report_at: Date; reports: { kind: string; at: string; title: string; text: string }[] } | undefined;
+    return { root: tasks[0], tasks, runs, arts, children, parent, content, assign };
   });
   if (!d) notFound();
   const totalCost = d.runs.reduce((s, r) => s + Number(r.cost_vnd ?? 0), 0);
@@ -47,6 +53,21 @@ export default async function TaskDetail({ params, searchParams }: { params: P; 
       {d.parent && <p className="muted">Thuộc kế hoạch: <Link href={`/tasks/${d.parent.root_id}`}>{d.parent.title}</Link></p>}
       {d.root.input_json && Object.keys(d.root.input_json).length > 0 && (
         <details className="card tight"><summary>Đầu vào</summary><pre className="mono" style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify({ ...d.root.input_json, csv_text: d.root.input_json.csv_text ? `(${String(d.root.input_json.csv_text).length} ký tự CSV)` : undefined }, null, 1)}</pre></details>
+      )}
+
+      {d.assign && (
+        <section className="card">
+          <div className="row between">
+            <h2>Báo cáo của Giám đốc AI cho CEO</h2>
+            <span className="muted">{d.assign.status === "done" ? "Đã báo cáo kết quả" : <>Dự kiến xong <When d={d.assign.eta} /> · báo cáo tiếp <When d={d.assign.next_report_at} /></>}</span>
+          </div>
+          {[...d.assign.reports].reverse().map((r, i) => (
+            <details key={r.at + i} open={i === 0} className="step">
+              <summary><b>{r.title}</b> <span className="muted"><When d={r.at} /></span></summary>
+              <p style={{ whiteSpace: "pre-line", marginTop: 6 }}>{linkify(r.text)}</p>
+            </details>
+          ))}
+        </section>
       )}
 
       <section className="card">

@@ -87,6 +87,12 @@ Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, kh�
 
 Luồng bài viết: CEO **Duyệt** → tự tạo bản nháp WordPress. **Từ chối kèm lý do** → A04 sửa theo lý do → A10 kiểm → gửi duyệt lại. Từ chối ghi "Hủy bài" → dừng hẳn. Ghi chú khi duyệt đề xuất viết bài được chuyển cho A04.
 
+## Báo cáo việc CEO giao (07/12/2026)
+- Mỗi yêu cầu CEO giao ở ô "Giao việc cho đội AI" (W10) → A01 gửi ngay **báo cáo nhận việc**: phương án, hành động đã làm (chuỗi việc + đề xuất chờ duyệt), tình trạng, dự kiến xong, giờ hẹn báo cáo.
+- Tới hẹn mà chưa xong → **báo tiến độ** (lý do, việc cần CEO, giờ xong mới); không dày hơn 4 giờ/lần. Việc CEO duyệt bắt đầu chạy → báo ngay. Chờ CEO duyệt/bổ sung → nhắc sau 24 giờ.
+- Xong → **báo cáo kết quả**: kết quả từng chuỗi việc, số bước xong/lỗi, nội dung tạo ra/đã đăng, chi phí AI, việc đội AI đã làm trong ngày (với yêu cầu kiểu "báo cáo/làm được gì"), chỉ tiêu kinh doanh, số liệu kênh 7 ngày. Sau 8 lần báo mà chưa xong → đóng bằng báo cáo tổng hợp, nêu phần còn dở.
+- Gửi: thông báo trong ứng dụng + email CEO (loại `ceo_task_report`), và hiện ở đầu trang việc `/tasks/<id>`. Không gọi AI (0 đ). Bảng `kmc.ceo_assignments`; quét trong `/api/cron/tick` (bước escalation).
+
 ## KMC 2.0 (07/12/2026) — vận hành, tắt khẩn cấp, rollback
 - **Engine tự chủ** chạy trong `/api/cron/tick`, tối đa 1 lần/15 phút (`org_settings.autonomy_engine.interval_min`). Phát hiện sự kiện và lập việc bằng SQL/rule, không gọi AI. Việc dùng AI (W02/W03) chỉ mở khi: có dữ liệu mới, chi AI trong nhịp tháng, chưa quá `max_llm_workflows_per_day` (mặc định 2), chức danh đạt kiểm tra năng lực.
 - **Tắt engine (không cần deploy):** `update kmc.org_settings set value = jsonb_set(value,'{enabled}','false') where key = 'autonomy_engine';`

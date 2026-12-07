@@ -9,8 +9,8 @@ import { cleanParams, createWorkflowRun, WORKFLOWS } from "@/core/workflows";
 import { loadClaims } from "@/core/content";
 import { isClaimUsable } from "@/core/qa/rules";
 import { appUrl } from "@/core/mailer";
-import { notificationBody } from "@/core/ai/schema";
 import { requestApproval } from "@/core/approvals";
+import { openAssignment } from "@/core/ceo-assignments";
 import type { PoolClient } from "pg";
 import { normalizeProvince, PROVINCES } from "@/core/dealer/provinces";
 import { ictDate, sha256, stripAccents } from "@/lib/util";
@@ -364,6 +364,8 @@ export const a01Plan: Handler = async (h) => {
   const sig = await h.db(loadSeoSignals);
   const done = completePlan(text, plan.workflows, plan.clarifications, sig, appUrl());
   const created: string[] = [];
+  const createdRuns: { rootId: string; workflowId: string; params: Record<string, unknown> }[] = [];
+  const sentApprovals: { id: string; description: string; workflowId?: string }[] = [];
   const warnings: string[] = [];
   await h.db(async (c) => {
     for (const w of done.runs) {
@@ -376,6 +378,7 @@ export const a01Plan: Handler = async (h) => {
       });
       await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [h.task.id, run.rootId]);
       created.push(`${w.workflow_id} (${tpl.name}${w.params.keyword ? ` "${w.params.keyword}"` : ""}) → ${run.rootId}`);
+      createdRuns.push({ rootId: run.rootId, workflowId: w.workflow_id, params: w.params });
     }
   });
   // Every runnable proposal goes to the CEO's approval inbox; approving it starts the run immediately (no re-typing).
@@ -387,6 +390,7 @@ export const a01Plan: Handler = async (h) => {
       if (tpl.steps.some((st) => !enabled.includes(st.agent))) continue;
       const ap = await requestApproval(c, { orgId: h.orgId, actionType: "run_plan", targetType: "task", targetId: h.task.id,
         hash: sha256(JSON.stringify(p.payload)), scope: p.payload, summary: p.description.slice(0, 200), requestedByAgent: "A01", ttlHours: 24 * 7 });
+      sentApprovals.push({ id: ap.id, description: p.description, workflowId: p.payload.workflow_id });
       p.description += ` → Duyệt để chạy: ${appUrl()}/approvals/${ap.id}`;
       p.type = "request_approval";
       delete p.payload;
@@ -399,16 +403,17 @@ export const a01Plan: Handler = async (h) => {
     ...(sent ? [`Đã gửi ${sent} đề xuất vào Phê duyệt (${appUrl()}/approvals) — duyệt cái nào, cái đó tự chạy tới bài nháp/kết quả gửi anh duyệt.`] : []),
   ].join("\n");
   const status = created.length ? "succeeded" : "needs_review";
-  // Proposals must reach the CEO even when the plan itself succeeded (the runner only notifies needs_review/blocked).
-  // needs_review too: A01's own proposals/questions are addressed to the CEO, nobody else would see them.
-  if (done.proposals.length || done.clarifications.length) {
-    await h.db((c) => notifyRoles(c, h.orgId, ["ceo"], "plan_proposals", `Đề xuất của Giám đốc AI: ${text.slice(0, 80)}`,
-      notificationBody({ summary, proposed_actions: done.proposals, missing_inputs: done.clarifications }), `/tasks/${h.task.root_id}`, `plan:${h.task.id}`));
-  }
+  // CEO 07/12/2026: every assignment gets a reply report (plan, actions, status, ETA, when the next report comes),
+  // then progress reports until done and a final report with numbers (src/core/ceo-assignments.ts).
+  const planWarnings = [...warnings, ...(gen.mode === "unavailable" ? [`Lập kế hoạch bằng luật (${gen.reason})`] : [])];
+  await h.db((c) => openAssignment(c, h.orgId, h.task.id, {
+    request: text, runs: createdRuns, approvals: sentApprovals, clarifications: done.clarifications,
+    notes: done.notes, warnings: planWarnings,
+  }));
   return out({
     status,
     summary,
-    warnings: [...warnings, ...(gen.mode === "unavailable" ? [`Lập kế hoạch bằng luật (${gen.reason})`] : [])],
+    warnings: planWarnings,
     missing_inputs: done.clarifications,
     proposed_actions: done.proposals,
     artifacts: [{ kind: "dag_plan", title: "Kế hoạch", body: { workflows: done.runs, clarifications: done.clarifications } }],

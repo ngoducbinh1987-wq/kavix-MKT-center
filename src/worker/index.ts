@@ -6,6 +6,7 @@ import { Client } from "pg";
 import { closePool } from "@/lib/db";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds, WORKER_ID } from "./runner";
 import { syncGoogle, syncMeta } from "@/core/sync";
+import { assignmentSweep } from "@/core/ceo-assignments";
 import { emailNotifications } from "@/core/mailer";
 
 let stopping = false;
@@ -42,6 +43,7 @@ async function loop() {
           await syncMeta(id);
           await a01SweepEscalations(id);
           await escalateStaleApprovals(id);
+          await assignmentSweep(id);
           await emailNotifications(id);
         }
         if (reaped || fired || sent || b.submitted || b.completed) console.log(`[worker] reaped=${reaped} schedules=${fired} outbox=${sent} batch_submitted=${b.submitted} batch_done=${b.completed}`);
