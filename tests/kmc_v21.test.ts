@@ -175,3 +175,38 @@ describe("Benchmark KMC vs Claude trực tiếp (W16) — thước đo bằng co
     expect(ruleScore(rep, "Lead: 0. Doanh thu: 50 triệu.").problems).toContain("Không giữ N/A cho chỉ số chưa có");
   });
 });
+
+describe("A09 phương án tư vấn + A06 nội dung đa kênh (chỉ nháp)", () => {
+  beforeAll(() => { process.env.AI_MODE = "mock"; });      // không có API key trong test: dùng đầu ra mô phỏng để chạy hết luồng
+  afterAll(() => { delete process.env.AI_MODE; });
+  it("lead thật mới → engine mở W17 một lần → phương án + nháp tin nhắn cho Sales, không gửi; lead thử bị bỏ qua", async () => {
+    const { runEngine } = await import("@/core/engine/engine");
+    const { drain } = await import("./helpers");
+    await q(orgId, `insert into kmc.leads (org_id, contact_name, need, stage, source, dedupe_key, lead_type, province) values ($1,'Anh Tuấn','Cần cáp báo cháy cho nhà xưởng 3.000 m²','new','website_form','real-1','rfq','Bắc Ninh')`, [orgId]);
+    await runEngine(orgId, { force: true });
+    await runEngine(orgId, { force: true, now: new Date(Date.now() + 3600_000) });
+    const runs = await q<{ input_json: { lead_id: string } }>(orgId, "select input_json from kmc.tasks where workflow_id = 'W17'");
+    expect(runs).toHaveLength(1);                     // lead thử ("TEST KMC") không được lập phương án; không mở lặp
+    await drain();
+    const t = (await q<{ status: string }>(orgId, "select status from kmc.tasks where workflow_id = 'W17'"))[0];
+    expect(t.status).toBe("succeeded");
+    expect((await q(orgId, "select 1 from kmc.artifacts where kind = 'consult_plan'")).length).toBe(1);
+    expect((await q<{ n: string }>(orgId, "select count(*) n from kmc.outbox"))[0].n).toBe("0");   // không gửi ra ngoài
+  });
+
+  it("bài đăng thật → W18 soạn 4 nháp kênh, ghi rõ kênh chưa kết nối; không đăng", async () => {
+    const { runEngine } = await import("@/core/engine/engine");
+    const { drain } = await import("./helpers");
+    const ci = (await q<{ id: string }>(orgId, `insert into kmc.content_items (org_id, title, content_type, keyword, channel, status, created_by) values ($1,'Cáp F120 cho báo cháy','seo_article','cap f120','website','published','test') returning id`, [orgId]))[0].id;
+    const v = (await q<{ id: string }>(orgId, `insert into kmc.content_versions (org_id, content_item_id, version, title, body, created_by) values ($1,$2,1,'Cáp F120 cho báo cháy','Thử 750 °C trong 120 phút.','test') returning id`, [orgId, ci]))[0].id;
+    await q(orgId, `insert into kmc.publications (org_id, content_item_id, version_id, channel, environment, status, url, external_id, published_at, idempotency_key) values ($1,$2,$3,'wordpress','production','published','https://kavix.vn/x/','99', now(),'p1')`, [orgId, ci, v]);
+    await runEngine(orgId, { force: true, now: new Date(Date.now() + 2 * 3600_000) });
+    await drain();
+    const drafts = await q<{ channel: string; status: string }>(orgId, "select channel, status from kmc.content_items where content_type = 'social_post' order by channel");
+    expect(drafts.map((d) => d.channel)).toEqual(["facebook", "tiktok", "youtube", "zalo"]);
+    expect(drafts.every((d) => ["draft", "blocked"].includes(d.status))).toBe(true);
+    const sum = (await q<{ s: string }>(orgId, "select output_json->>'summary' s from kmc.tasks where workflow_id = 'W18'"))[0].s;
+    expect(sum).toMatch(/Chưa đăng được: facebook/);
+    expect((await q<{ n: string }>(orgId, "select count(*) n from kmc.publications where channel <> 'wordpress'"))[0].n).toBe("0");
+  });
+});

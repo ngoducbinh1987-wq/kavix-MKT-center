@@ -112,7 +112,7 @@ describe("Autonomous Engine", () => {
     const r2 = await runEngine(orgId, { force: true, now });             // cùng ngày: sự kiện đã có → không tạo thêm
     expect(r2.workflows_created).toBe(0);
     expect(await count("select count(*) n from kmc.tasks where workflow_id = 'W03' and step_key = 'brief'")).toBe(1);
-    expect(await count("select count(*) n from kmc.a01_decisions where action = 'launch' and reason like 'Engine:%'")).toBe(1);
+    expect(await count("select count(*) n from kmc.a01_decisions where action = 'launch' and reason like 'Engine:%' and detail->>'workflow' = 'W03'")).toBe(1);
   });
 
   it("Chi AI vượt nhịp tháng → không mở việc dùng AI (ghi skipped_budget)", async () => {

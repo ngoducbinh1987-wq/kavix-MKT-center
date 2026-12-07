@@ -91,6 +91,20 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
         acceptance: ["Cùng dữ liệu và yêu cầu với lần chạy KMC", "Chi phí tính theo giá thường", "Chấm mù A/B + rule bằng code", "Không đăng, không gửi ra ngoài"], maxCostVnd: 15000, dueHours: 24 },
     ],
   },
+  W17: {
+    id: "W17", name: "A09 phương án tư vấn cho lead mới", phase: "P0",
+    steps: [
+      { key: "plan", agent: "A09", title: "Lập phương án tư vấn + nháp tin nhắn cho Sales", objective: "Nhu cầu, sản phẩm phù hợp (có claim), câu hỏi cần hỏi, tài liệu gửi kèm, nháp tin nhắn — Sales tự gửi", deps: [],
+        acceptance: ["Thông số chỉ từ claim đã duyệt", "Tài liệu chỉ từ kho đã duyệt", "Không gửi khách", "Không hứa giá/giao hàng/bảo hành"], maxCostVnd: 3000, dueHours: 2 },
+    ],
+  },
+  W18: {
+    id: "W18", name: "A06 tái sử dụng bài đã đăng cho nhiều kênh", phase: "P1",
+    steps: [
+      { key: "repurpose", agent: "A06", title: "Soạn nội dung Facebook, Zalo, video ngắn, infographic từ bài đã đăng", objective: "Tái sử dụng nội dung gốc, không thêm thông số; ghi rõ kênh nào còn thiếu kết nối", deps: [],
+        acceptance: ["Không thêm số liệu ngoài bài gốc", "Chỉ nháp — không tự đăng", "Ghi rõ điều kiện kênh chưa kết nối"], maxCostVnd: 3000, dueHours: 24 },
+    ],
+  },
   W13: {
     id: "W13", name: "Tối ưu chiến dịch không đạt KPI", phase: "P0",
     steps: [

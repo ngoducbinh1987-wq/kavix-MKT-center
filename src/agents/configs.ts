@@ -51,7 +51,7 @@ export const AGENT_SEEDS: AgentSeed[] = [
     system_prompt: `${BASE}\nVai trò: Creative (A05). Không tạo chứng nhận giả, không dùng hình AI giả làm nhà máy thật, chỉ dùng asset có quyền sử dụng.`,
   },
   {
-    agent_id: "A06", name: "Đăng mạng xã hội", priority: "P1", model_tier: "cheap", max_tokens: 1200, daily_cap_vnd: 5000, enabled: false,
+    agent_id: "A06", name: "Đăng mạng xã hội", priority: "P1", model_tier: "cheap", max_tokens: 2500, daily_cap_vnd: 15000, enabled: true, // V2.1 (0026): chỉ soạn nháp đa kênh, không đăng
     mission: "Lên lịch đăng theo approval đúng hash; thiếu API thì xuất manual pack.",
     tools: ["social.schedule_approved", "manual_pack.export"],
     system_prompt: `${BASE}\nVai trò: Social (A06). Chỉ đăng nội dung đã duyệt đúng hash. Không đăng trùng, không giả lập đăng nhập.`,
@@ -69,7 +69,7 @@ export const AGENT_SEEDS: AgentSeed[] = [
     system_prompt: `${BASE}\nVai trò: Ads (A08). Chỉ đọc và đề xuất. Không tạo/sửa quảng cáo, không tăng ngân sách.`,
   },
   {
-    agent_id: "A09", name: "CRM & chăm sóc lead", priority: "P1", model_tier: "cheap", max_tokens: 1200, daily_cap_vnd: 10000, enabled: false,
+    agent_id: "A09", name: "CRM & chăm sóc lead", priority: "P1", model_tier: "cheap", max_tokens: 2500, daily_cap_vnd: 15000, enabled: true, // V2.1 (0026): phương án tư vấn nháp, không gửi khách
     mission: "Phân loại lead, chống trùng, chuyển Sales, nhắc SLA, soạn phản hồi nháp.",
     tools: ["leads.read", "leads.draft_reply", "notifications.internal"],
     system_prompt: `${BASE}\nVai trò: Lead care (A09). Không cam kết giá/tiến độ. Tôn trọng opt-out. Chỉ soạn nháp; Sales gửi.`,

@@ -115,6 +115,17 @@ export async function processImportQueue(c: PoolClient, orgId: string): Promise<
 
 async function detect(c: PoolClient, goals: GoalStatus[], today: string): Promise<Detection[]> {
   const d: Detection[] = [];
+  // V2.1 A09: lead thật mới (≤ 48h, chưa có phương án tư vấn) → lập phương án + nháp tin nhắn cho Sales. Lead thử không tính.
+  for (const r of (await c.query(`select l.id, coalesce(l.contact_name, l.need, 'lead') label from kmc.leads l
+                                    where l.created_at > now() - interval '48 hours' and l.stage in ('new','qualifying','qualified','assigned','rfq')
+                                      and coalesce(l.contact_name,'') !~* '^test|kmc' and coalesce(l.need,'') !~* 'thử kết nối'
+                                      and not exists (select 1 from kmc.events e where e.kind = 'lead_consult' and e.subject_id = l.id)`)).rows)
+    d.push({ kind: "lead_consult", key: `consult:${r.id}`, subject_type: "lead", subject_id: r.id, priority: 85, stateful: false, payload: { label: r.label } });
+  // V2.1 A06: bài vừa đăng thật (≤ 7 ngày) chưa tái sử dụng cho mạng xã hội.
+  for (const r of (await c.query(`select distinct on (p.content_item_id) p.content_item_id id, ci.title from kmc.publications p join kmc.content_items ci on ci.id = p.content_item_id
+                                    where p.environment = 'production' and p.status = 'published' and p.published_at > now() - interval '7 days' and ci.channel = 'website'
+                                      and not exists (select 1 from kmc.events e where e.kind = 'article_repurpose' and e.subject_id = p.content_item_id)`)).rows)
+    d.push({ kind: "article_repurpose", key: `repurpose:${r.id}`, subject_type: "content_item", subject_id: r.id, priority: 50, stateful: false, payload: { title: r.title } });
   for (const r of (await c.query(`select id, coalesce(contact_name, need, 'lead') label, province, sla_due_at from kmc.leads
                                     where stage in ('new','qualifying') and sla_due_at < now()`)).rows)
     d.push({ kind: "lead_sla_overdue", key: `lead_sla:${r.id}`, subject_type: "lead", subject_id: r.id, priority: 90, stateful: true,
@@ -171,6 +182,16 @@ async function act(c: PoolClient, e: Detection & { id: string }, x: ActCtx): Pro
   const link = e.subject_type === "lead" && e.subject_id ? `/crm/leads/${e.subject_id}` : "/crm";
   const p = e.payload as Record<string, unknown>;
   switch (e.kind) {
+    case "lead_consult":
+    case "article_repurpose": {
+      // Việc rẻ (model rẻ, < 3.000 đ) có trần riêng 6 lần/ngày, không ăn vào trần 2 quy trình AI/ngày của bài viết.
+      const wf = e.kind === "lead_consult" ? "W17" : "W18";
+      const today = Number((await c.query("select count(*) n from kmc.events where kind = $1 and action = 'workflow' and acted_at > now() - interval '24 hours'", [e.kind])).rows[0].n);
+      if (today >= 6 || !x.paceOk) return { action: "none", result: { skipped: today >= 6 ? "đủ 6 lần/ngày" : "chi AI vượt nhịp" }, skipped_budget: !x.paceOk };
+      const run = await createWorkflowRun(c, { orgId: x.orgId, workflowId: wf, params: e.kind === "lead_consult" ? { lead_id: e.subject_id } : { content_item_id: e.subject_id },
+        createdBy: "agent:A01", runKey: `engine:${wf}:${e.subject_id}`, title: e.kind === "lead_consult" ? `Phương án tư vấn: ${p.label}` : `Nội dung đa kênh: ${p.title}` });
+      return { action: "workflow", task_root_id: run.rootId, result: { workflow: wf, duplicate: run.duplicate } };
+    }
     case "lead_sla_overdue":
       await notifyOwner(c, x.orgId, "sales", `Lead quá hạn phản hồi: ${p.label}`, `Lead ${p.label}${p.province ? ` (${p.province})` : ""} đã quá hạn liên hệ đầu tiên. Gọi ngay hoặc cập nhật trạng thái.`, link, e.key, "lead_unassigned");
       return { action: "notify", result: { to: "sales" } };
@@ -309,7 +330,7 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     const pace = b ? aiPace(Number(b.used), Number(b.lim), now) : null;
     const x: ActCtx = {
       orgId, cfg, notes: res.notes, paceOk: pace === null || pace <= 1.0, failing: await failingAgents(c),
-      llmRunsToday: Number((await c.query("select count(*) n from kmc.events where action = 'workflow' and kind <> 'campaign_underperforming' and acted_at > now() - interval '24 hours'")).rows[0].n),
+      llmRunsToday: Number((await c.query("select count(*) n from kmc.events where action = 'workflow' and kind not in ('campaign_underperforming','lead_consult','article_repurpose') and acted_at > now() - interval '24 hours'")).rows[0].n),
       articlesThisWeek: Number((await c.query("select count(*) n from kmc.tasks where workflow_id = 'W03' and step_key = 'brief' and created_at > date_trunc('week', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh' and status <> 'cancelled'")).rows[0].n),
     };
 
