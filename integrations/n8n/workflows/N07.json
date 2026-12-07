@@ -1,0 +1,84 @@
+{
+  "id": "kmcN07workflow",
+  "name": "N07 Nhập danh sách doanh nghiệp",
+  "nodes": [
+    {
+      "id": "n39",
+      "name": "Nhận danh sách",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        660,
+        480
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kmc-companies",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "kmc-companies",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      }
+    },
+    {
+      "id": "n40",
+      "name": "Gửi KMC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/companies",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflow: 'N07', execution_id: String($execution.id), companies: $json.body.companies ?? [] }) }}",
+        "options": {
+          "timeout": 110000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    }
+  ],
+  "connections": {
+    "Nhận danh sách": {
+      "main": [
+        [
+          {
+            "node": "Gửi KMC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionTimeout": 600,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "kmcN00workflow"
+  },
+  "tags": []
+}

@@ -84,6 +84,7 @@ export interface SeoIssue { url: string; code: string; level: "cao" | "vừa" | 
 export function auditPage(url: string, status: number, html: string): SeoIssue[] {
   const out: SeoIssue[] = [];
   const add = (code: string, level: SeoIssue["level"], text: string) => out.push({ url, code, level, text });
+  if (!status) { add("unreachable", "vừa", "Không tải được trang lúc kiểm tra (mạng hoặc tường lửa)"); return out; }
   if (status !== 200) { add("status", "cao", `Trang trả mã ${status}`); return out; }
   const pick = (re: RegExp) => re.exec(html)?.[1]?.replace(/\s+/g, " ").trim() ?? "";
   const title = pick(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -112,7 +113,7 @@ export const GET_ACTIONS: Record<string, (c: PoolClient, orgId: string) => Promi
   "site-pages": async (c) => {
     const inv = (await c.query("select value from kmc.org_settings where key = 'site_inventory'")).rows[0]?.value as { urls?: string[] } | undefined;
     const pub = (await c.query("select distinct url from kmc.publications where environment = 'production' and status = 'published' and url ~ '^https://'")).rows.map((r) => r.url as string);
-    return { pages: [...new Set([...(inv?.urls ?? []), ...pub])].filter((u) => /^https:\/\/(www\.)?kavix\.vn\//.test(u)).slice(0, 60).map((url) => ({ url })) };
+    return { pages: [...new Set([...(inv?.urls ?? []), ...pub])].filter((u) => u.startsWith(process.env.V3_SITE_BASE ?? "https://kavix.vn/")).slice(0, 60).map((url) => ({ url })) };
   },
   status: async (c) => {
     const one = async (sql: string) => Number((await c.query(sql)).rows[0].n);
@@ -202,6 +203,7 @@ export const POST_ACTIONS: Record<string, Action> = {
       const r = await saveSignals(c, orgId, null, [{ type: k.kind, title: x.title.slice(0, 200), summary: sum.slice(0, 480), source_url: x.link, date, province: k.province, product_line: k.line, customer_category: k.cat as never, action: NEWS_ACTION[k.kind] ?? "Xem và đánh giá." }], ictDate());
       if (r.signals) fresh++; else dup++;
     }
+    await c.query("update kmc.watched_pages set last_checked_at = now(), updated_at = now() where kind = 'feed' and enabled");
     await run(c, orgId, b, { status: "success", in: b.items.length, fresh, dup, rejected: off });
     return { ok: true, fresh, dup, off_topic: off };
   }),

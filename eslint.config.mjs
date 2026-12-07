@@ -2,7 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: [".next/**", "node_modules/**", "next-env.d.ts", "docs/**"] },
+  { ignores: ["integrations/**/*.mjs", "tests/v3-e2e/**", ".next/**", "node_modules/**", "next-env.d.ts", "docs/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

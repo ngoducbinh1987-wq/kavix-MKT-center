@@ -1,0 +1,102 @@
+{
+  "id": "kmcN06workflow",
+  "name": "N06 Báo cáo thị trường và hiệu quả tuần",
+  "nodes": [
+    {
+      "id": "n36",
+      "name": "Lịch",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 16 * * 5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n37",
+      "name": "Lập báo cáo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/weekly-report",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflow: 'N06', execution_id: String($execution.id) }) }}",
+        "options": {
+          "timeout": 110000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    },
+    {
+      "id": "n38",
+      "name": "Chạy tay",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        440,
+        480
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Lịch": {
+      "main": [
+        [
+          {
+            "node": "Lập báo cáo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chạy tay": {
+      "main": [
+        [
+          {
+            "node": "Lập báo cáo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionTimeout": 600,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "kmcN00workflow"
+  },
+  "tags": []
+}

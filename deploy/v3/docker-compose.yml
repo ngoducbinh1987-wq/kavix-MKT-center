@@ -1,0 +1,47 @@
+# KMC V3 — Paperclip + n8n trên một máy chủ riêng (≥ 2 vCPU, 4 GB RAM). KMC vẫn ở Vercel + Supabase, không chuyển.
+# Bộ nhớ đo được khi thử: Paperclip ~630 MB, n8n ~620 MB, Postgres ~150 MB.
+# CHƯA chạy thử bằng Docker (môi trường dựng không có Docker); đã chạy thử đúng các phiên bản này bằng npm + Postgres 16.
+# cp .env.example .env → điền → docker compose up -d --build
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: paperclip, POSTGRES_PASSWORD: "${PG_PASSWORD:?}", POSTGRES_DB: paperclip }
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U paperclip"], interval: 5s, retries: 20 }
+  paperclip:
+    build: { context: ., dockerfile: paperclip.Dockerfile }
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: "postgres://paperclip:${PG_PASSWORD}@db:5432/paperclip"
+      PAPERCLIP_HOME: /data
+      PAPERCLIP_DEPLOYMENT_MODE: authenticated
+      PAPERCLIP_DEPLOYMENT_EXPOSURE: public
+      PAPERCLIP_PUBLIC_URL: "https://${PAPERCLIP_HOST:?}"
+      PAPERCLIP_BIND: lan
+      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:?}"
+      PAPERCLIP_TELEMETRY_DISABLED: "1"
+    volumes: [pc:/data]
+    mem_limit: 1400m
+    pids_limit: 1024
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.50.8
+    restart: unless-stopped
+    environment:
+      N8N_ENCRYPTION_KEY: "${N8N_ENCRYPTION_KEY:?}"
+      GENERIC_TIMEZONE: Asia/Ho_Chi_Minh
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"   # workflow đọc KMC_URL; mã bí mật nằm trong credential, không nằm trong biến
+      EXECUTIONS_DATA_MAX_AGE: "168"
+      KMC_URL: "${KMC_URL:?}"
+    volumes: [n8n:/home/node/.n8n, "../../integrations/n8n/workflows:/workflows:ro"]
+    ports: ["127.0.0.1:5678:5678"]            # chỉ mở trong máy; vào bằng đường hầm SSH
+    mem_limit: 1200m
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { PAPERCLIP_HOST: "${PAPERCLIP_HOST}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", caddy:/data]
+volumes: { pg: {}, pc: {}, n8n: {}, caddy: {} }

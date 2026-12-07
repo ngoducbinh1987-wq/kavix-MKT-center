@@ -1,6 +1,7 @@
 import { a01Economics } from "@/core/economics";
 import { smtpConfigFromEnv } from "@/core/adapters/email";
 import { z } from "zod";
+import { v3Config } from "@/v3/config";
 import { out, saveArtifact, runArtifact, notifyRoles, aiFeatures, nonUrgent, type Handler } from "./ctx";
 import { relevantChunks, similarTopic } from "@/core/ai/context";
 import { safeFetch, type FetchedPage } from "@/core/research/fetch";
@@ -291,7 +292,7 @@ export async function loadSeoSignals(c: PoolClient): Promise<SeoSignals & { targ
   };
 }
 
-type PlannedRun = { workflow_id: "W01" | "W02" | "W03" | "W09"; params: Record<string, unknown>; rationale: string };
+type PlannedRun = { workflow_id: "W01" | "W02" | "W03" | "W09" | "W15" | "W19"; params: Record<string, unknown>; rationale: string };
 type Proposal = { type: string; description: string; owner_role?: string; due_in_hours?: number; payload?: { workflow_id: PlannedRun["workflow_id"]; params: Record<string, unknown> } };
 
 /** Fill what the CEO did not say from real data (GSC queries, approved claims, target provinces) instead of
@@ -348,6 +349,28 @@ export function completePlan(text: string, workflows: PlannedRun[], clarificatio
   return { runs, proposals, notes, clarifications: clar };
 }
 
+const CAT_HINT: [RegExp, string][] = [[/(dai ly|phan phoi) (thiet bi |vat tu )?(pccc|phong chay|bao chay)/, "dai_ly_pccc"], [/nha thau[^.,;]{0,20}(pccc|phong chay|bao chay)/, "nha_thau_pccc"], [/(m&e|co dien)/, "nha_thau_me"], [/(bms|elv|dien nhe)/, "nha_thau_bms"], [/(nha phan phoi|\bnpp\b)(?! (thiet bi |vat tu )?(pccc|phong chay))/, "npp_tinh"], [/dai ly(?! (thiet bi |vat tu )?(pccc|phong chay))/, "dai_ly_vat_tu_dien"]];
+/** V3: CEO chỉ nêu mục tiêu. "Tìm đại lý/nhà thầu" → đi tìm thật trên web (W15) thay vì W02 chỉ lọc CRM đang có (thử 07/12: CRM trống tỉnh đó là kẹt);
+ *  "nghiên cứu thị trường/đối thủ" → W19 tự tìm nguồn thay vì hỏi CEO xin URL. Tối đa 3 lượt tìm mỗi yêu cầu. */
+export function v3Upgrade(text: string, runs: PlannedRun[], clarifications: string[], targetProvinces: string[]): { runs: PlannedRun[]; clarifications: string[] } {
+  const s = stripAccents(text);
+  const out: PlannedRun[] = [];
+  for (const r of runs) {
+    if (r.workflow_id !== "W02" || (r.params.company_urls as string[] | undefined)?.length || r.params.csv_text) { out.push(r); continue; }
+    const named = (r.params.provinces as string[] | undefined)?.length ? (r.params.provinces as string[]) : targetProvinces;
+    const cats = CAT_HINT.filter(([re]) => re.test(s)).map(([, k]) => k);
+    if (!cats.length) cats.push(/nha thau/.test(s) ? "nha_thau_pccc" : "dai_ly_vat_tu_dien");
+    const pairs = named.flatMap((province) => cats.map((category) => ({ province, category }))).slice(0, 3);
+    for (const x of pairs) out.push({ workflow_id: "W15", params: x, rationale: `Tìm ${x.category} tại ${x.province} trên web, có nguồn kiểm chứng` });
+  }
+  let clar = clarifications;
+  if (/(thi truong|doi thu|nghien cuu|goi thau|du an moi)/.test(s) && !out.some((r) => r.workflow_id === "W01")) {
+    out.push({ workflow_id: "W19", params: { request: text.slice(0, 300) }, rationale: "Tự tìm thông tin thị trường có nguồn" });
+    clar = clar.filter((x) => !/danh sách URL nguồn/.test(x));
+  }
+  return { runs: out, clarifications: clar };
+}
+
 /** A01 — W10: turn a CEO request into workflow runs (DAG). LLM may choose templates; validated against allowlist.
  *  Missing inputs are filled from real data or turned into concrete proposals — never run with placeholders. */
 export const a01Plan: Handler = async (h) => {
@@ -364,6 +387,7 @@ export const a01Plan: Handler = async (h) => {
   const plan = gen.mode === "unavailable" ? ruled : gen.output;
   const sig = await h.db(loadSeoSignals);
   const done = completePlan(text, plan.workflows, plan.clarifications, sig, appUrl());
+  if ((await h.db((c) => v3Config(c))).enabled) Object.assign(done, v3Upgrade(text, done.runs, done.clarifications, sig.targetProvinces));
   const created: string[] = [];
   const createdRuns: { rootId: string; workflowId: string; params: Record<string, unknown> }[] = [];
   const sentApprovals: { id: string; description: string; workflowId?: string }[] = [];

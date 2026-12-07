@@ -16,7 +16,7 @@ const W = (orgId: string) => ({ orgId, actor: "system:paperclip", role: "kmc_wor
 export interface PaperclipIssue { id: string; title: string; description: string | null; status: string; identifier?: string | null }
 export interface PaperclipApi {
   getIssue(id: string): Promise<PaperclipIssue>;
-  updateIssue(id: string, patch: { status?: string; comment?: string }, runId?: string): Promise<void>;
+  updateIssue(id: string, patch: { status?: string; comment?: string; unblockDescriptor?: { owner: { agentId: string }; action: string } }, runId?: string): Promise<void>;
   reportCost(companyId: string, e: { agentId: string; provider: string; model: string; inputTokens: number; outputTokens: number; costCents: number; occurredAt: string }, runId?: string): Promise<void>;
 }
 
@@ -70,24 +70,37 @@ export async function openFromIssue(c: PoolClient, orgId: string, pos: Position,
 }
 
 /** Phiếu đã có kết quả bên KMC → cập nhật trạng thái + tóm tắt về Paperclip (mỗi phiếu đúng một lần). */
-export async function syncIssues(orgId: string, pos: Position, api: PaperclipApi, runId: string, engineNote?: string): Promise<number> {
+export async function syncIssues(orgId: string, pos: Position, api: PaperclipApi, runId: string | undefined, engineNote?: string): Promise<number> {
+  const self = await withOrg(W(orgId), async (c) => (await c.query("select external_id from kmc.external_links where system = 'paperclip' and kind = 'agent' and local_ref = $1 order by updated_at desc limit 1", [pos.id])).rows[0]?.external_id as string | undefined);
+  // Paperclip bắt buộc phiếu "blocked" phải ghi ai gỡ; nhân sự chỉ được ghi chính mình.
+  const wait = (action: string) => ({ unblockDescriptor: { owner: { agentId: self ?? "" }, action } });
   const rows = await withOrg(W(orgId), async (c) => (await c.query(
-    "select id, external_id, local_ref, meta from kmc.external_links where system = 'paperclip' and kind = 'issue' and meta->>'position' = $1 and meta->>'state' in ('open','blocked') order by created_at limit 20", [pos.id])).rows);
+    "select id, external_id, local_ref, meta from kmc.external_links where system = 'paperclip' and kind = 'issue' and meta->>'position' = $1 and meta->>'state' in ('open','waiting','blocked') order by created_at limit 20", [pos.id])).rows);
   let n = 0;
   for (const r of rows) {
-    const st = r.local_ref === "ENGINE" ? { state: "done", text: engineNote ?? "Đã chạy vòng lập kế hoạch." } : await withOrg(W(orgId), (c) => rootState(c, r.local_ref));
-    if (st.state === "open" || st.state === r.meta.state) continue;
-    await api.updateIssue(r.external_id, { status: st.state === "done" ? "done" : "blocked", comment: st.text.slice(0, 1500) }, runId);
+    const st = r.local_ref === "ENGINE" ? { state: "done" as const, text: engineNote ?? "Đã chạy vòng lập kế hoạch." } : await withOrg(W(orgId), (c) => rootState(c, r.local_ref));
+    if (st.state === "open") {
+      // Việc nhiều bước (chờ lô AI, chờ nhân sự khác) chưa xong trong nhịp này: báo rõ đang chờ, nếu không Paperclip sẽ gọi lại liên tục rồi tự khóa phiếu
+      // (lỗi thật khi thử 07/12/2026). KMC tự đóng phiếu khi xong (tick → syncPaperclip).
+      if (r.meta.state === "open" && runId) {
+        await api.updateIssue(r.external_id, { status: "blocked", comment: "KMC đang chạy tiếp các bước còn lại. Phiếu tự đóng khi có kết quả; không cần làm gì.", ...wait("Chờ KMC chạy xong (tự động).") }, runId);
+        await withOrg(W(orgId), (c) => c.query("update kmc.external_links set meta = meta || '{\"state\":\"waiting\"}', updated_at = now() where id = $1", [r.id]));
+      }
+      continue;
+    }
+    if (st.state === r.meta.state) continue;
+    await api.updateIssue(r.external_id, { status: st.state, comment: st.text.slice(0, 1500), ...(st.state === "blocked" ? wait("Xem việc vướng trong KMC: trang Phê duyệt hoặc Việc của AI.") : {}) }, runId);
     await withOrg(W(orgId), (c) => c.query("update kmc.external_links set meta = meta || $2, updated_at = now() where id = $1", [r.id, JSON.stringify({ state: st.state })]));
     n++;
   }
   return n;
 }
 
-async function rootState(c: PoolClient, rootId: string): Promise<{ state: "open" | "done" | "blocked"; text: string }> {
-  const t = (await c.query("select title, status, last_error, output_json->>'summary' summary from kmc.tasks where root_id = $1 order by created_at", [rootId])).rows as { title: string; status: string; last_error: string | null; summary: string | null }[];
+async function rootState(c: PoolClient, rootId: string): Promise<{ state: "open" | "done" | "blocked" | "cancelled"; text: string }> {
+  const t = (await c.query("select title, status, last_error, output_json->>'summary' summary from kmc.tasks where root_id = $1 or root_id in (select k.root_id from kmc.tasks k join kmc.tasks p on p.id = k.parent_id where p.root_id = $1) order by created_at", [rootId])).rows as { title: string; status: string; last_error: string | null; summary: string | null }[];
   if (!t.length) return { state: "blocked", text: "Không tìm thấy việc trong KMC." };
   if (t.some((x) => ["queued", "running"].includes(x.status))) return { state: "open", text: "" };
+  if (t.every((x) => x.status === "cancelled")) return { state: "cancelled", text: "Việc đã bị hủy trong KMC." };
   const bad = t.find((x) => ["blocked", "failed"].includes(x.status));
   if (bad) return { state: "blocked", text: `Vướng ở "${bad.title}": ${redactSecretsInText(bad.last_error ?? bad.summary ?? "không rõ").slice(0, 400)}` };
   return { state: "done", text: t.map((x) => `- ${x.title}: ${x.summary ?? x.status}`).join("\n") };
@@ -98,7 +111,7 @@ export async function reportCosts(orgId: string, pos: Position, companyId: strin
   const x = await withOrg(W(orgId), async (c) => {
     const link = (await c.query("select id, meta from kmc.external_links where system = 'paperclip' and kind = 'agent' and external_id = $1", [agentId])).rows[0];
     const since = (link.meta.cost_until as string | undefined) ?? "1970-01-01";
-    const s = (await c.query(`select coalesce(sum(cost_vnd),0)::float vnd, coalesce(sum(input_tokens),0)::int i, coalesce(sum(output_tokens),0)::int o, max(created_at) t,
+    const s = (await c.query(`select coalesce(sum(cost_vnd),0)::float vnd, coalesce(sum(input_tokens),0)::int i, coalesce(sum(output_tokens),0)::int o, max(created_at) t, max(created_at)::text t_exact,
                                      coalesce(max(model),'n/a') model, coalesce(max(provider),'anthropic') provider from kmc.llm_calls where agent_id = any($1) and created_at > $2 and cost_vnd > 0`, [pos.agents, since])).rows[0];
     const rate = Number((await c.query("select coalesce(max(usd_vnd), 26500)::float r from kmc.model_prices")).rows[0].r);
     return { link, s, cents: ((Number(link.meta.cost_rest ?? 0)) + (s.vnd / rate) * 100) };
@@ -106,7 +119,7 @@ export async function reportCosts(orgId: string, pos: Position, companyId: strin
   const whole = Math.floor(x.cents);
   if (!x.s.t) return 0;
   if (whole > 0) await api.reportCost(companyId, { agentId, provider: x.s.provider, model: x.s.model, inputTokens: x.s.i, outputTokens: x.s.o, costCents: whole, occurredAt: new Date(x.s.t).toISOString() }, runId);
-  await withOrg(W(orgId), (c) => c.query("update kmc.external_links set meta = meta || $2, updated_at = now() where id = $1", [x.link.id, JSON.stringify({ cost_until: new Date(x.s.t).toISOString(), cost_rest: x.cents - whole })]));
+  await withOrg(W(orgId), (c) => c.query("update kmc.external_links set meta = meta || $2, updated_at = now() where id = $1", [x.link.id, JSON.stringify({ cost_until: x.s.t_exact, cost_rest: x.cents - whole })]));
   return whole;
 }
 
@@ -130,14 +143,16 @@ export async function handleHeartbeat(orgId: string, h: HeartbeatInput, opts: { 
       const is = await api.getIssue(h.issueId);
       const o = await withOrg(W(orgId), (c) => openFromIssue(c, orgId, pos, is));
       opened = o.opened; notes.push(o.note);
-      if (!o.opened) await api.updateIssue(h.issueId, { status: "blocked", comment: o.note }, h.runId);
+      if (!o.opened) await api.updateIssue(h.issueId, { status: "cancelled", comment: `Không mở được: ${o.note}.` }, h.runId);
       if (o.opened === "ENGINE" && o.note !== "đã mở") {
         const e = await runEngine(orgId, { force: true });
         engineNote = e.ran ? `Vòng lập kế hoạch: ${e.detected} tình huống, ${e.new_events} mới, mở ${e.workflows_created} quy trình, ${e.actions_code} việc xử lý bằng code (0 đ).${e.notes.length ? `\n${e.notes.slice(0, 6).join("\n")}` : ""}` : `Không chạy: ${e.reason}`;
       }
     }
+    // Quy trình nhiều nhân sự (ví dụ W09: QA lập số → CMO viết báo cáo): chạy cả các bước của nhân sự khác trong đúng quy trình vừa mở.
+    const agentsOf = async () => opened && opened !== "ENGINE" ? await withOrg(W(orgId), async (c) => (await c.query("select distinct agent_id a from kmc.tasks where root_id = $1 or root_id in (select k.root_id from kmc.tasks k join kmc.tasks p on p.id = k.parent_id where p.root_id = $1)", [opened])).rows.map((r) => r.a as string)) : [];
     const t0 = Date.now();
-    while (tasks < (opts.maxTasks ?? 10) && Date.now() - t0 < (opts.windowMs ?? 100_000) && (await runOnceFor(pos.agents))) tasks++;
+    while (tasks < (opts.maxTasks ?? 10) && Date.now() - t0 < (opts.windowMs ?? 100_000) && (await runOnceFor([...new Set([...pos.agents, ...(await agentsOf())])]))) tasks++;
     if (api) {
       synced = await syncIssues(orgId, pos, api, h.runId, engineNote);
       if (link.meta.company_id) await reportCosts(orgId, pos, link.meta.company_id, h.agentId, api, h.runId).catch((e) => notes.push(`Chi phí chưa báo được: ${(e as Error).message.slice(0, 120)}`));
@@ -149,4 +164,15 @@ export async function handleHeartbeat(orgId: string, h: HeartbeatInput, opts: { 
     await withOrg(W(orgId), (c) => c.query("update kmc.orchestrator_heartbeats set status = 'failed', tasks_run = $2, detail = $3, ended_at = now() where id = $1", [won, tasks, JSON.stringify({ error: msg, notes })]));
     return { status: "failed", reason: msg, position: pos.id, opened, tasks, synced };
   }
+}
+
+/** Gọi từ tick: đóng các phiếu Paperclip đã có kết quả bên KMC (kể cả khi không có nhịp mới). */
+export async function syncPaperclip(orgId: string): Promise<number> {
+  const open = await withOrg(W(orgId), async (c) => (await c.query("select distinct meta->>'position' p from kmc.external_links where system = 'paperclip' and kind = 'issue' and meta->>'state' in ('waiting','blocked') and updated_at > now() - interval '14 days'")).rows.map((r) => r.p as string));
+  let n = 0;
+  for (const id of open) {
+    const pos = positionById(id), api = pos ? apiFor(id) : null;
+    if (pos && api) n += await syncIssues(orgId, pos, api, undefined);
+  }
+  return n;
 }

@@ -1,0 +1,243 @@
+{
+  "id": "kmcN03workflow",
+  "name": "N03 Xác minh doanh nghiệp theo MST",
+  "nodes": [
+    {
+      "id": "n15",
+      "name": "Lịch",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        120
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "40 10 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n16",
+      "name": "Hàng chờ xác minh",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        120
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/verify-queue",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    },
+    {
+      "id": "n17",
+      "name": "Từng doanh nghiệp",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        120
+      ],
+      "parameters": {
+        "fieldToSplitOut": "companies",
+        "options": {}
+      }
+    },
+    {
+      "id": "n18",
+      "name": "Tra đăng ký",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.VIETQR_URL || 'https://api.vietqr.io') + '/v2/business/' + $json.tax_code }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "KavixMarketBot/1.0 (+https://kavix.vn)"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2500
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "n19",
+      "name": "Gom kết quả",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const src = $('Từng doanh nghiệp').all();\nconst results = $input.all().flatMap((r, i) => { let d; try { d = JSON.parse(r.json.data); } catch { return []; } /* tra lỗi mạng → bỏ qua lượt này, không tính là trượt */\n  const t = src[i].json.tax_code; return [{ company_id: src[i].json.id, tax_code: t, name: d.code === '00' ? (d.data?.name ?? null) : null, url: 'https://api.vietqr.io/v2/business/' + t }]; });\nreturn [{ json: { workflow: 'N03', execution_id: String($execution.id), results } }];"
+      }
+    },
+    {
+      "id": "n20",
+      "name": "Gửi KMC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        240
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/verifications",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 110000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    },
+    {
+      "id": "n21",
+      "name": "Chạy tay",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        660,
+        240
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Lịch": {
+      "main": [
+        [
+          {
+            "node": "Hàng chờ xác minh",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hàng chờ xác minh": {
+      "main": [
+        [
+          {
+            "node": "Từng doanh nghiệp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Từng doanh nghiệp": {
+      "main": [
+        [
+          {
+            "node": "Tra đăng ký",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tra đăng ký": {
+      "main": [
+        [
+          {
+            "node": "Gom kết quả",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gom kết quả": {
+      "main": [
+        [
+          {
+            "node": "Gửi KMC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chạy tay": {
+      "main": [
+        [
+          {
+            "node": "Hàng chờ xác minh",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionTimeout": 600,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "kmcN00workflow"
+  },
+  "tags": []
+}

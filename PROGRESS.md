@@ -53,3 +53,10 @@ Tài liệu cho người kiểm tra độc lập: `docs/kmc-v2/` (01 Audit + GAP
 - Đợt 4 Token: sửa bài theo đoạn thay vì viết lại cả bài; chế độ benchmark không đăng; benchmark thật từ log.
 - Đợt 5: Dashboard kinh doanh `/dashboard`; tự cải tiến `kmc.lessons`.
 - Test: 162/162 (bao gồm test nghiệp vụ, RLS bảng mới, rollback migration trên staging).
+
+## KMC V3.0 — 07/12/2026 (nhánh `v3`, CHƯA lên production)
+Tài liệu: `docs/v3/` (01 kiến trúc, 02 chuyển đổi + rollback, 03 kiểm thử, 04 nghiệm thu 63/100).
+- 7 vị trí trên 11 mã cũ; 11 kỹ năng theo bước; cầu nối Paperclip (`src/v3/paperclip.ts`) và n8n (`src/v3/automation.ts`, `integrations/n8n`); bộ nhớ dùng chung; trần vị trí + trần tự kiểm tra; màn hình CEO mới.
+- Migration 0030 chỉ thêm; V2.3 chạy được trên schema mới. Công tắc `npm run v3 -- on|off|paperclip|kmc`.
+- `vercel.json` tắt deploy cho nhánh `v3` (bản xem trước dùng chung DB production).
+- Test: 260/260.

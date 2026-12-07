@@ -1,0 +1,243 @@
+{
+  "id": "kmcN02workflow",
+  "name": "N02 Theo dõi đối thủ và quy chuẩn",
+  "nodes": [
+    {
+      "id": "n8",
+      "name": "Lịch",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "10 6,18 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n9",
+      "name": "Danh sách trang",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        120
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/watch-list",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    },
+    {
+      "id": "n10",
+      "name": "Từng trang",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        220,
+        120
+      ],
+      "parameters": {
+        "fieldToSplitOut": "pages",
+        "options": {}
+      }
+    },
+    {
+      "id": "n11",
+      "name": "Tải trang",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        120
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "KavixMarketBot/1.0 (+https://kavix.vn)"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "batching": {
+            "batch": {
+              "batchSize": 2,
+              "batchInterval": 1500
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "n12",
+      "name": "Gom kết quả",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        120
+      ],
+      "parameters": {
+        "jsCode": "const src = $('Từng trang').all();\nconst pages = $input.all().map((r, i) => { const j = r.json; const ok = typeof j.data === 'string'; return { id: src[i].json.id, status: ok ? (j.statusCode ?? 200) : Number(j.error?.status ?? j.error?.httpCode ?? 0) || 0, html: ok ? j.data.slice(0, 300000) : null, error: ok ? null : String(j.error?.message ?? 'lỗi tải').slice(0, 280) }; });\nreturn [{ json: { workflow: 'N02', execution_id: String($execution.id), pages } }];"
+      }
+    },
+    {
+      "id": "n13",
+      "name": "Gửi KMC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/pages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 110000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    },
+    {
+      "id": "n14",
+      "name": "Chạy tay",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        120
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Lịch": {
+      "main": [
+        [
+          {
+            "node": "Danh sách trang",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Danh sách trang": {
+      "main": [
+        [
+          {
+            "node": "Từng trang",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Từng trang": {
+      "main": [
+        [
+          {
+            "node": "Tải trang",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tải trang": {
+      "main": [
+        [
+          {
+            "node": "Gom kết quả",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gom kết quả": {
+      "main": [
+        [
+          {
+            "node": "Gửi KMC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chạy tay": {
+      "main": [
+        [
+          {
+            "node": "Danh sách trang",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionTimeout": 600,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "kmcN00workflow"
+  },
+  "tags": []
+}

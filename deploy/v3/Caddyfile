@@ -1,0 +1,3 @@
+{$PAPERCLIP_HOST} {
+	reverse_proxy paperclip:3100
+}

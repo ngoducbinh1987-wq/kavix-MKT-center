@@ -1,0 +1,56 @@
+Nhật ký thử toàn chu kỳ (Paperclip + n8n + KMC, AI và nguồn web mô phỏng). Trích từ cơ sở dữ liệu thử.
+Các nhịp "failed" 23:06–23:09 và phiếu KAV-6, 7, 11, 13, 14, 16 là lúc phát hiện lỗi tích hợp (đã sửa, xem 03_KIEM_THU.md). N98 là workflow cố ý lỗi.
+KAV-19 done | Tìm doanh nghiệp mới, chiều [kmc:W15]
+KAV-18 blocked | Ghi chú vật liệu thứ Hai [kmc:W12]
+KAV-17 done | Tìm nhà thầu PCCC ở Thái Nguyên và nhà phân phối thiết bị điện
+KAV-16 blocked | Ghi chú vật liệu thứ Hai [kmc:W12]
+KAV-15 cancelled | Viết bài quảng cáo [kmc:W03]
+KAV-14 blocked | Viết bài SEO cho KAVIX [kmc:W03]
+KAV-13 done | Tìm thêm nhà thầu PCCC ở Bắc Ninh có công trình khu công nghiệp
+KAV-12 done | Báo cáo CEO 07:00 [kmc:W09]
+KAV-11 done | Báo cáo CEO 07:00 [kmc:W09]
+KAV-10 done | Xác minh doanh nghiệp, sáng [kmc:W21]
+KAV-9 done | Quét thị trường ngày làm việc [kmc:W19]
+KAV-8 done | Vòng lập kế hoạch CMO [kmc:ENGINE]
+KAV-7 blocked | Viết bài SEO [kmc:W03]
+KAV-6 blocked | Tăng số nhà thầu PCCC ở Bắc Ninh, ưu tiên nhà thầu có công trình khu công nghiệp
+KAV-1 done | Tìm doanh nghiệp mới, sáng [kmc:W15]
+   luc    | position_id | status | tasks_run 
+----------+-------------+--------+-----------
+ 23:02:07 | P3          | done   |         1
+ 23:04:03 | P1          | done   |         0
+ 23:04:03 | P2          | done   |         1
+ 23:04:04 | P3          | done   |         1
+ 23:04:05 | P1          | done   |         0
+ 23:04:07 | P1          | done   |         0
+ 23:05:13 | P1          | done   |         0
+ 23:06:35 | P1          | done   |         2
+ 23:06:36 | P3          | failed |         0
+ 23:06:38 | P1          | done   |         1
+ 23:06:38 | P3          | failed |         0
+ 23:07:41 | P3          | failed |         0
+ 23:08:32 | P3          | done   |         1
+ 23:08:33 | P6          | failed |         1
+ 23:08:35 | P6          | failed |         0
+ 23:09:42 | P6          | failed |         0
+ 23:11:13 | P1          | done   |         2
+ 23:11:14 | P6          | done   |         1
+ 23:19:49 | P3          | done   |         1
+(19 rows)
+
+ workflow_key | execution_id | status  | items_in | items_new | items_dup | items_rejected |                       error                        
+--------------+--------------+---------+----------+-----------+-----------+----------------+----------------------------------------------------
+ N02          | 2            | success |        1 |         0 |         0 |              0 | 
+ N03          | 3            | success |        7 |         7 |         0 |              0 | 
+ N04          | 4            | success |        3 |         2 |         0 |              1 | 
+ N05          | 5            | success |        2 |         8 |         0 |              0 | 
+ N06          | 6            | success |        0 |         1 |         0 |              0 | 
+ N02          | 7            | success |        1 |         0 |         0 |              0 | 
+ N04          | 8            | success |        3 |         0 |         2 |              1 | 
+ N02          | 10           | partial |        3 |         0 |         0 |              1 | 
+ N02          | 11           | partial |        3 |         1 |         0 |              1 | 
+ N98          | err-12       | error   |        0 |         0 |         0 |              0 | The resource you are requesting could not be found
+ N98          | err-14       | error   |        0 |         0 |         0 |              0 | The resource you are requesting could not be found
+ N07          | 16           | partial |        2 |         1 |         0 |              1 | 
+(12 rows)
+

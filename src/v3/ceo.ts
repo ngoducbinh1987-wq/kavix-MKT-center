@@ -47,6 +47,9 @@ export interface CeoView {
   next: { task: string; agent: string; role?: string; due: string; auto?: boolean }[]; next_label: string;
 }
 
+/** Bỏ mã kỹ thuật (uuid, mã quy trình, "DAG") khỏi câu chữ cho CEO đọc. */
+const plain = (x: string) => x.replace(/\s*→\s*[0-9a-f-]{36}/g, "").replace(/\bW\d{2}\s*\(([^)]*)\)/g, "$1").replace(/ — Lập kế hoạch DAG/, " — lập kế hoạch").replace(/(\d{4})-(\d{2})-(\d{2})(T[\d:.]+Z?)?/g, "$3/$2/$1");
+
 export async function ceoView(c: PoolClient, now = new Date()): Promise<CeoView> {
   const q = async <T>(sql: string, p: unknown[] = []) => (await c.query(sql, p)).rows as T[];
   const month = "date_trunc('month', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh'", day = "date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh'";
@@ -62,7 +65,7 @@ export async function ceoView(c: PoolClient, now = new Date()): Promise<CeoView>
       (select sum(value)::float from kmc.metrics_daily where channel = 'gsc' and metric_name = 'clicks' and dimension = '' and date > current_date - 30) clicks`);
   const bud = Object.fromEntries((await q<{ scope: string; lim: number; used: number }>("select scope, limit_amount::float lim, (spent + reserved)::float used from kmc.budgets where scope in ('ai:day','ai:month') and period_start = kmc.budget_period(scope)")).map((b) => [b.scope, b]));
   const limits = Object.fromEntries((await q<{ scope: string; lim: number }>("select distinct on (scope) scope, limit_amount::float lim from kmc.budgets where scope in ('ai:day','ai:month') and approved_by is not null order by scope, period_start desc")).map((b) => [b.scope, b.lim]));
-  const plan = (await q<{ s: string; items: CeoView["next"] }>("select period_start::text s, items from kmc.plans where period = 'day' order by period_start desc limit 1"))[0] ?? (await q<{ s: string; items: CeoView["next"] }>("select period_start::text s, items from kmc.plans where period = 'week' order by period_start desc limit 1"))[0];
+  const plan = (await q<{ s: string; items: CeoView["next"] }>("select period_start::text s, items from kmc.plans where period = 'day' and jsonb_array_length(items) > 0 order by period_start desc limit 1"))[0] ?? (await q<{ s: string; items: CeoView["next"] }>("select period_start::text s, items from kmc.plans where period = 'week' order by period_start desc limit 1"))[0];
   return {
     results: [
       { label: "Lead thật (tháng)", value: r.leads, note: "Form kavix.vn + Sales nhập, không tính lead thử", link: "/crm/leads" },
@@ -73,7 +76,7 @@ export async function ceoView(c: PoolClient, now = new Date()): Promise<CeoView>
     ],
     kpi: await weeklyKpi(c, now),
     opportunities: await q("select id, kind, title, province, confidence::float, action, route_agent, source_url, due_at from kmc.market_signals where status in ('new','in_progress') and kind in ('project','tender','contractor','distributor','regulation') and confidence >= 0.5 order by confidence desc, created_at desc limit 5"),
-    today: await q(`select title, agent_id, output_json->>'summary' summary, updated_at at, root_id from kmc.tasks where status = 'succeeded' and updated_at >= ${day} and coalesce(workflow_id,'') not in ('W16','W23') and step_key not in ('qa','kpi') order by updated_at desc limit 8`),
+    today: (await q<CeoView["today"][number]>(`select title, agent_id, output_json->>'summary' summary, updated_at at, root_id from kmc.tasks where status = 'succeeded' and updated_at >= ${day} and coalesce(workflow_id,'') not in ('W16','W23') and step_key not in ('qa','kpi') order by updated_at desc limit 8`)).map((t) => ({ ...t, title: plain(t.title), summary: t.summary ? plain(t.summary) : null })),
     today_count: Number((await q<{ n: number }>(`select count(*) n from kmc.tasks where status = 'succeeded' and updated_at >= ${day} and coalesce(workflow_id,'') not in ('W16','W23')`))[0].n),
     team: (await q<CeoView["team"][number]>("select position_id, name, agents, done_30d, stuck_30d, cost_month::float, waste_month::float, month_cap_vnd::float from kmc.v3_position_performance order by sort")),
     money: { month: bud["ai:month"]?.used ?? 0, month_cap: limits["ai:month"] ?? null, day: bud["ai:day"]?.used ?? 0, day_cap: limits["ai:day"] ?? null, units: await unitCosts(c, 30) },

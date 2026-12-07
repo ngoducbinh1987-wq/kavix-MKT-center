@@ -1,0 +1,243 @@
+{
+  "id": "kmcN04workflow",
+  "name": "N04 Tin dự án và gói thầu",
+  "nodes": [
+    {
+      "id": "n22",
+      "name": "Lịch",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        240
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "25 */6 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n23",
+      "name": "Danh sách nguồn tin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        240
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/feed-list",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    },
+    {
+      "id": "n24",
+      "name": "Từng nguồn",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        240
+      ],
+      "parameters": {
+        "fieldToSplitOut": "feeds",
+        "options": {}
+      }
+    },
+    {
+      "id": "n25",
+      "name": "Tải tin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        240
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "KavixMarketBot/1.0 (+https://kavix.vn)"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 25000,
+          "batching": {
+            "batch": {
+              "batchSize": 2,
+              "batchInterval": 1500
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "n26",
+      "name": "Đọc RSS",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        240
+      ],
+      "parameters": {
+        "jsCode": "const un = (s) => (s ?? '').replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"').replace(/&#39;/g, \"'\").replace(/&amp;/g, '&').trim();\nconst items = [];\nfor (const r of $input.all()) { const xml = typeof r.json.data === 'string' ? r.json.data : ''; for (const m of xml.matchAll(/<item[\\s>]([\\s\\S]*?)<\\/item>/g)) { const g = (t) => un((m[1].match(new RegExp('<' + t + '[^>]*>([\\\\s\\\\S]*?)</' + t + '>')) ?? [])[1]); const link = g('link'); if (!/^https?:/.test(link)) continue; items.push({ title: g('title').replace(/<[^>]+>/g, '').slice(0, 390), link: link.slice(0, 490), date: g('pubDate') || null, summary: g('description').replace(/<[^>]+>/g, ' ').slice(0, 1500) }); } }\nreturn [{ json: { workflow: 'N04', execution_id: String($execution.id), items: items.slice(0, 300) } }];"
+      }
+    },
+    {
+      "id": "n27",
+      "name": "Gửi KMC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        360
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/news",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 110000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    },
+    {
+      "id": "n28",
+      "name": "Chạy tay",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        220,
+        360
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Lịch": {
+      "main": [
+        [
+          {
+            "node": "Danh sách nguồn tin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Danh sách nguồn tin": {
+      "main": [
+        [
+          {
+            "node": "Từng nguồn",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Từng nguồn": {
+      "main": [
+        [
+          {
+            "node": "Tải tin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tải tin": {
+      "main": [
+        [
+          {
+            "node": "Đọc RSS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Đọc RSS": {
+      "main": [
+        [
+          {
+            "node": "Gửi KMC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chạy tay": {
+      "main": [
+        [
+          {
+            "node": "Danh sách nguồn tin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionTimeout": 600,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "kmcN00workflow"
+  },
+  "tags": []
+}

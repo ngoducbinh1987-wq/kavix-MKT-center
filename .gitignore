@@ -6,3 +6,5 @@ node_modules/
 *.tsbuildinfo
 inbox/
 .private/
+integrations/paperclip/*.json
+deploy/v3/.env

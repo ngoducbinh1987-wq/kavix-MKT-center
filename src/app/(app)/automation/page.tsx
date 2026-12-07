@@ -32,7 +32,7 @@ export default async function AutomationPage({ searchParams }: { searchParams: P
       <section className="card">
         <h2>Quy trình n8n (7 ngày)</h2>
         <div className="table-wrap"><table><thead><tr><th>Quy trình</th><th>Lần gần nhất</th><th className="num">Lần chạy</th><th className="num">Mới</th><th className="num">Trùng</th><th className="num">Lỗi</th><th>Trạng thái</th></tr></thead>
-          <tbody>{Object.entries(WORKFLOW_LABEL).map(([k, label]) => { const r = d.wf.find((x) => x.k === k); const [t, cls] = r ? ST[r.st] : ["Chưa chạy", ""]; return (
+          <tbody>{Object.entries(WORKFLOW_LABEL).map(([k, label]) => { const r = d.wf.find((x) => x.k === k); const [t, cls] = r ? ST[r.st] : k === "N00" || k === "N01" ? ["Không có lỗi", "ok"] : ["Chưa chạy", ""]; return (
             <tr key={k}><td>{label} <span className="muted">{k}</span>{r?.st === "error" && r.e && <div className="muted">{r.e}</div>}</td><td>{r ? fmtDateTime(r.last) : "—"}</td><td className="num">{r?.runs ?? 0}</td><td className="num">{r?.fresh ?? 0}</td><td className="num">{r?.dup ?? 0}</td><td className="num">{r?.err ?? 0}</td><td><span className={`chip ${cls}`}>{t}</span></td></tr>); })}</tbody></table></div>
       </section>
       <section className="card">

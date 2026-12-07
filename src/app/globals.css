@@ -191,3 +191,4 @@ details > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .kpi-card.link:hover { border-color: var(--brand); text-decoration: none; }
 .card.attention { border-color: #e0a100; border-left-width: 4px; }
 .bad-text { color: var(--bad); }
+@media (max-width: 640px) { .card > table { display: block; overflow-x: auto; } }

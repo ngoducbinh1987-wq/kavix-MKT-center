@@ -11,6 +11,7 @@ import { syncGoogle, syncMeta } from "@/core/sync";
 import { assignmentSweep } from "@/core/ceo-assignments";
 import { emailNotifications } from "@/core/mailer";
 import { currentPlanner } from "@/v3/orchestrator";
+import { syncPaperclip } from "@/v3/paperclip";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
@@ -57,6 +58,7 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     for (const id of await defaultOrgIds()) { await a01SweepEscalations(id); n += await escalateStaleApprovals(id); n += await assignmentSweep(id); }
     return n;
   }, 0);
+  if (!kmcPlans) await step("paperclip_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await syncPaperclip(id); return n; }, 0);
   // Email last, so a CEO report produced by this tick goes out in the same tick.
   const emailed = await step("email", async () => {
     let n = 0;
