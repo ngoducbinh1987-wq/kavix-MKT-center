@@ -59,6 +59,9 @@ export function calcErrors(calcs: Calc[] | undefined): string[] {
 const REF_HEADING = /\n+#{1,4}\s*(?:\d+[.)]\s*)?(?:tài liệu|nguồn) tham khảo[^\n]*\n[\s\S]*$/i;
 export const stripReferences = (body: string) => body.replace(REF_HEADING, "").trimEnd();
 
+/** CEO 07/12/2026: bài ghi tên Phòng Kỹ thuật KAVIX. */
+export const BYLINE = "*Biên soạn: Phòng Kỹ thuật KAVIX*";
+
 /** Model chỉ ghi [n] trong bài; code bỏ số không có nguồn, đánh lại số theo thứ tự xuất hiện và tự dựng mục "Tài liệu tham khảo".
  *  Nhờ vậy không có nguồn/đường link nào do model tự nghĩ ra. */
 export function applyReferences(body: string, sources: Reference[]): { body: string; references: Reference[] } {
@@ -72,9 +75,10 @@ export function applyReferences(body: string, sources: Reference[]): { body: str
     return `${sp}[${order.indexOf(n) + 1}]`;
   }).replace(/(?:,\s*){2,}(?=\[)/g, ", ").replace(/ ,(?=\s|$)/g, "").replace(/ {2,}/g, " ");
   const references = order.map((n, k) => ({ n: k + 1, title: bySrc.get(n)!.title, url: bySrc.get(n)!.url }));
+  t = t.replace(/\n+\*Biên soạn: [^\n]*\*\s*$/, "");
   if (!references.length) return { body: t.trim(), references };
   const list = references.map((r) => `- [${r.n}] ${r.url ? `[${r.title.replace(/[[\]]/g, "")}](${r.url.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29")})` : r.title}`).join("\n");
-  return { body: `${t.trim()}\n\n## Tài liệu tham khảo\n\n${list}`, references };
+  return { body: `${t.trim()}\n\n## Tài liệu tham khảo\n\n${list}\n\n${BYLINE}`, references };
 }
 
 // ------------------------------------------------------------------ độ sâu
