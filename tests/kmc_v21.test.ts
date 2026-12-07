@@ -159,3 +159,19 @@ describe("A07: kiểm chứng chất lượng hồ sơ (lỗi thấy ở lần c
     expect(r.toSales).toBe(0);
   });
 });
+
+describe("Benchmark KMC vs Claude trực tiếp (W16) — thước đo bằng code", () => {
+  it("tách doanh nghiệp từ bản trực tiếp; rule: số ngoài dữ kiện MES bị trừ điểm; báo cáo phải giữ N/A", async () => {
+    const { parseCompanies, ruleScore } = await import("@/agents/benchmark_direct");
+    const md = "1. **Công ty TNHH PCCC An Khang** — MST 2301234567 — https://trangvangvietnam.com/listings/1.html\n- Ghi chú chung không có link\n- Cty CP Điện Bắc Ninh: https://dienbacninh.vn/gioi-thieu";
+    const cs = parseCompanies(md);
+    expect(cs.map((x) => x.legal_name)).toEqual(["Công ty TNHH PCCC An Khang", "Cty CP Điện Bắc Ninh"]);
+    expect(cs[0].tax_code).toBe("2301234567");
+    const tech = { kind: "tech", data: { question: "Cáp F120-KV15S2LZ chịu lửa bao lâu?", mes_facts: ["Thử IEC 60331-21: 750 °C, 120 phút"] } } as never;
+    expect(ruleScore(tech, "Theo dữ kiện: 750 °C trong 120 phút.").score).toBe(100);
+    expect(ruleScore(tech, "Chịu 950 °C trong 180 phút.").problems.length).toBe(2);
+    const rep = { kind: "report", data: { kpi_snapshot: { kpis: [{ label: "Lead", value: 0 }, { label: "Doanh thu", value: null }] } } } as never;
+    expect(ruleScore(rep, "Lead: 0. Doanh thu: N/A.").score).toBe(100);
+    expect(ruleScore(rep, "Lead: 0. Doanh thu: 50 triệu.").problems).toContain("Không giữ N/A cho chỉ số chưa có");
+  });
+});

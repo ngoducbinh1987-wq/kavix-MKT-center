@@ -74,6 +74,8 @@ export interface GenerateInput<T> {
   deep?: boolean;
   /** Output allowance for this call when it needs more than the agent's max_tokens. */
   maxTokens?: number;
+  /** Input allowance above the agent's max_input_tokens (benchmark "Claude trực tiếp" cần đủ tài liệu). Trần cứng 30.000. */
+  maxInputTokens?: number;
   skipBudget?: never;
 }
 
@@ -407,7 +409,7 @@ async function batchEnabled(c: PoolClient): Promise<boolean> {
 export async function generateStructured<T>(input: GenerateInput<T>): Promise<GenerateResult<T>> {
   const system = [PROFESSIONAL_STANDARD, ROLE_AUTONOMY[input.config.agent_id] ?? "", input.config.system_prompt, INJECTION_GUARD].filter(Boolean).join("\n");
   const staticCtx = input.staticContext ?? "";
-  const maxIn = input.config.max_input_tokens ?? 6000;
+  const maxIn = Math.max(input.config.max_input_tokens ?? 6000, Math.min(30_000, input.maxInputTokens ?? 0));
   const { prompt } = fitContext(input, system, maxIn);
   const inputHash = sha256(system + "\n" + staticCtx + "\n" + prompt);
   const mode = aiMode();
