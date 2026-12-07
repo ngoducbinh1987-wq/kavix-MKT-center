@@ -215,3 +215,15 @@ describe("Tự cải tiến: bài học từ kết quả thật", () => {
     expect(l.status).toBe("candidate");
   });
 });
+
+describe("Quyền: bảng KMC 2.0 cách ly theo tổ chức (RLS)", () => {
+  it("tổ chức khác không đọc/ghi được mục tiêu, sự kiện, báo giá, bài học, kiểm tra năng lực", async () => {
+    const { asDefiner } = await import("./helpers");
+    const other = await asDefiner(async (c) => (await c.query("insert into kmc.organizations (slug, name) values ('other-org','Other') returning id")).rows[0].id as string);
+    for (const t of ["goals", "events", "engine_runs", "quotes", "samples", "lessons", "agent_evals"]) {
+      const n = await withOrg(ctxOf(other), async (c) => Number((await c.query(`select count(*) n from kmc.${t}`)).rows[0].n));
+      expect(n, t).toBe(0);
+    }
+    await expect(withOrg(ctxOf(other), (c) => c.query("insert into kmc.goals (org_id, period, period_start, metric, source, created_by) values ($1,'month','2026-12-01','leads_new','ceo','x')", [orgId]))).rejects.toThrow();
+  });
+});

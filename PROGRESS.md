@@ -35,3 +35,13 @@ Còn mở: benchmark THẬT (cần API key + giá model đã xác minh) → ch�
 - A01 tự duyệt đăng bài kavix.vn; tư duy chi phí – lợi ích (src/core/economics.ts)
 - CEO tạm phụ trách kinh doanh (acting_roles)
 - Chạy thật: A11 trả lời F120-KV15S2LZ từ MES, tự phát hiện lệch màu vỏ RAL 2004/6037, trình CEO phương án thử IEC 60331
+
+
+## KMC 2.0 — 07/12/2026
+- GAP Analysis + kiến trúc: https://claude.ai/artifact/Ag21jntYuNMVCWB9jbdbW1
+- Đợt 1 Autonomous Engine: mục tiêu tháng/tuần (`kmc.goals`), sự kiện (`kmc.events`), nhật ký chạy (`kmc.engine_runs`), tự lập việc W02/W03, chặn theo ngân sách, nhắc Sales (lead quá hạn, báo giá/mẫu chờ phản hồi, hạng A chờ duyệt liên hệ).
+- Đợt 2 CRM 2.0: giai đoạn gửi mẫu/đàm phán, báo giá, mẫu, chấm điểm lead lead-v1, sản phẩm phù hợp, bước tiếp theo; nhóm nhà thầu BMS/điện; 27 doanh nghiệp thật có URL nguồn ở 5 tỉnh (hàng đợi nhập).
+- Đợt 3 Kiểm tra năng lực: 6 chức danh (A01, A03, A07, A09, A10, A11) đều 100/100 sau khi sửa 2 lỗi thật do bộ kiểm tra phát hiện.
+- Đợt 4 Token: sửa bài theo đoạn thay vì viết lại cả bài; chế độ benchmark không đăng; benchmark thật từ log.
+- Đợt 5: Dashboard kinh doanh `/dashboard`; tự cải tiến `kmc.lessons`.
+- Test: 162/162 (bao gồm test nghiệp vụ, RLS bảng mới, rollback migration trên staging).

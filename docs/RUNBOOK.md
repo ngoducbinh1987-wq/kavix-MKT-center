@@ -84,3 +84,12 @@ Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, kh�
 | "credit balance is too low" / HTTP 401 | Tài khoản API hết tiền / khóa sai | Chuyển CEO | Nạp tiền / thay khóa |
 
 Luồng bài viết: CEO **Duyệt** → tự tạo bản nháp WordPress. **Từ chối kèm lý do** → A04 sửa theo lý do → A10 kiểm → gửi duyệt lại. Từ chối ghi "Hủy bài" → dừng hẳn. Ghi chú khi duyệt đề xuất viết bài được chuyển cho A04.
+
+## KMC 2.0 (07/12/2026) — vận hành, tắt khẩn cấp, rollback
+- **Engine tự chủ** chạy trong `/api/cron/tick`, tối đa 1 lần/15 phút (`org_settings.autonomy_engine.interval_min`). Phát hiện sự kiện và lập việc bằng SQL/rule, không gọi AI. Việc dùng AI (W02/W03) chỉ mở khi: có dữ liệu mới, chi AI trong nhịp tháng, chưa quá `max_llm_workflows_per_day` (mặc định 2), chức danh đạt kiểm tra năng lực.
+- **Tắt engine (không cần deploy):** `update kmc.org_settings set value = jsonb_set(value,'{enabled}','false') where key = 'autonomy_engine';`
+- **Nhập doanh nghiệp có nguồn:** thêm lô vào `org_settings.prospect_import_queue` (`{"batches":[{"id","source","rows":[{legal_name, province, category, source_url, …}]}]}`) hoặc CSV ở CRM. Dòng không có URL nguồn bị loại.
+- **Kiểm tra năng lực:** `src/core/evals/suites.ts`, chạy 1 lần/tuần (0 đồng), kết quả ở `kmc.agent_evals`; chức danh dưới 85 không được engine giao việc.
+- **Benchmark thật:** Dashboard → "Token và chất lượng viết bài"; chạy lại chủ đề cũ không đăng bằng W03 `params.benchmark = true`.
+- **Rollback code:** `git revert <commit>` các commit KMC 2.0 (2c40fc5, 792b15f, 829d9ea, 949d58e, 89a3ba3) rồi đẩy `dev`.
+- **Rollback database:** tắt engine trước, export bảng mới nếu cần, rồi chạy `db/rollback/0018_down.sql` (đã thử: migrate → rollback → migrate lại trên staging local).
