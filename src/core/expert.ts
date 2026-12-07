@@ -144,9 +144,13 @@ export const EXPERT_WRITING = `TIÊU CHUẨN CHUYÊN GIA (CEO yêu cầu, bắt 
 - Ít nhất 2 bảng có số liệu: bảng chọn nhanh ở gần đầu bài; bảng nghiệm thu (phép đo – giá trị đạt – nếu không đạt thì kiểm tra gì).
 - Có phần lỗi thi công/chẩn đoán: hiện tượng → nguyên nhân → phép đo xác nhận. Chỉ ra ít nhất một điều người trong nghề hay hiểu sai và giải thích đúng.
 - Nêu rõ giới hạn áp dụng của số liệu (theo hãng nào, điều kiện nào). Nguồn mâu thuẫn thì nói rõ và chọn phía an toàn.
+- Có BẢNG TRA TÍNH SẴN để kỹ sư dùng ngay (ví dụ chiều dài tối đa theo dòng và tiết diện, sai số theo chiều dài và cỡ ruột), kèm giả định; khai vài ô tiêu biểu trong calcs.
+- Khi tính, dùng giá trị BẤT LỢI (ví dụ điện trở ruột tối đa theo tiêu chuẩn ruột dẫn, không dùng giá trị lý thuyết) và nói rõ. Hằng số phổ biến, chắc chắn đúng được dùng không cần [n].
+- Chỉ dùng dữ kiện research phục vụ trực tiếp từ khóa và có ích cho công trình ở Việt Nam. BỎ dữ kiện mơ hồ, mâu thuẫn, hoặc chỉ là quy định riêng của một thành phố/hạt nước ngoài. Không kéo thêm loại mạch, hệ thống khác cho dài. Không dựng chuyện "hay hiểu sai" để lấp chỗ.
+- Tiêu chuẩn có bản mới thì dùng bản mới; không trình bày bản đã bị thay như đang hiệu lực.
 - Mở bài trả lời thẳng bằng 3–4 ý có số. Cấm câu độn, cấm quảng cáo; phần KAVIX tối đa 1 mục ngắn gần cuối.
 - Câu ngắn, dễ hiểu; thuật ngữ giải thích một lần khi xuất hiện.`;
 
 export const EXPERT_REVIEW = `Chấm thêm expert_score 0–100 theo tiêu chuẩn kỹ sư trưởng (mỗi tiêu chí 20): (a) giải thích cơ chế, không chung chung; (b) số liệu đúng, có nguồn, khớp research; (c) ví dụ tính đúng và dẫn đến quyết định; (d) nghiệm thu/chẩn đoán dùng được ngay tại công trình; (e) có điều mà bài phổ thông không có. Chấm nghiêm: 60 = bài SEO thường, 80 = kỹ sư sẽ lưu lại. expert_gaps: tối đa 4 điểm cụ thể còn thiếu (≤25 từ mỗi điểm).
-Thêm lý do "fail": (6) con số hoặc phép tính sai, trái research.facts, hoặc bịa nguồn.`;
+Thêm lý do "fail": (6) con số hoặc phép tính sai, trái research.facts, hoặc bịa nguồn; (7) giá trị thiên về không an toàn, hoặc trình bày tiêu chuẩn đã bị thay thế như đang hiệu lực; (8) dữ kiện vô lý hoặc mâu thuẫn được đưa vào mà không giải quyết. Đoạn lạc đề so với từ khóa: trừ điểm và nêu trong expert_gaps. Thiếu bảng tra tính sẵn: trừ ít nhất 8 điểm.`;
 export const EXPERT_PASS_SCORE = 75;

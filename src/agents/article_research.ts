@@ -48,7 +48,8 @@ export const a02ArticleResearch: Handler = async (h) => {
     webSearch: 5, tier: "strong", batch: nonUrgent(h), timeoutMs: 150_000,
     instructions: `Bạn là kỹ sư trưởng ngành dây cáp, điện nhẹ (ELV), BMS, PCCC. Nghiên cứu tài liệu cho một bài kỹ thuật về "${b.keyword}" để kỹ sư thiết kế, giám sát, nhà thầu Việt Nam dùng làm tài liệu tham khảo.
 Tìm tối đa 5 lượt, chủ yếu bằng tiếng Anh, từ khóa ngắn, mỗi lượt một khía cạnh khác nhau (yêu cầu tiêu chuẩn; hướng dẫn lắp đặt của hãng thiết bị; số liệu, công thức; nghiệm thu, xử lý sự cố; quy chuẩn Việt Nam nếu liên quan).
-Ưu tiên nguồn: tổ chức tiêu chuẩn, cơ quan nhà nước, tài liệu kỹ thuật/application note/installation manual của hãng thiết bị (ví dụ TI, ABB, Siemens, Honeywell, Schneider, Trane), hiệp hội ngành, trường đại học. Không dùng blog bán hàng, hãng cáp Việt Nam, mạng xã hội.
+Ưu tiên nguồn: tổ chức tiêu chuẩn, cơ quan nhà nước, tài liệu kỹ thuật/application note/installation manual của hãng thiết bị (ví dụ TI, ABB, Siemens, Honeywell, Schneider, Trane), hiệp hội ngành, trường đại học. Không dùng blog bán hàng, hãng cáp Việt Nam, mạng xã hội, quy định riêng của một thành phố/hạt nước ngoài.
+Tiêu chuẩn phải là bản ĐANG HIỆU LỰC: chủ đề có tiêu chuẩn/quy chuẩn Việt Nam thì dành ít nhất một lượt tìm bản mới nhất; bản cũ đã bị thay thì không lấy số liệu. Ưu tiên tài liệu của hãng thiết bị đang dùng nhiều ở Việt Nam.
 Trả về:
 - sources: 5–10 nguồn đã thấy trong kết quả tìm kiếm; url chép đúng từng ký tự; title viết gọn kèm tên tổ chức.
 - facts: 15–22 dữ kiện quan trọng nhất, mỗi dữ kiện một câu tiếng Việt ≤35 từ viết bằng lời của bạn, có CON SỐ + đơn vị + điều kiện áp dụng, source = số nguồn. Chỉ ghi điều thật sự có trong kết quả tìm kiếm; không chắc thì bỏ. Nguồn mâu thuẫn thì ghi cả hai.

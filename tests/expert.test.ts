@@ -4,6 +4,7 @@ import { runQaRules, type ApprovedClaim } from "@/core/qa/rules";
 import { buildRequestBody, costVnd, parseProviderResponse, usageOf } from "@/core/ai/gateway";
 import { cleanResearch } from "@/agents/article_research";
 import { renderMarkdownToHtml } from "@/core/content";
+import { claimsMentioned, publicClaim, quotedInText } from "@/agents/content";
 
 const src = (n: number) => ({ n, title: `Nguồn ${n}`, url: `https://ti.com/doc${n}` });
 const deep = [
@@ -80,5 +81,14 @@ describe("tiêu chuẩn bài chuyên gia (CEO 07/12/2026)", () => {
 
   it("markdown có ảnh → figure", () => {
     expect(renderMarkdownToHtml("![Sơ đồ bus](https://kavix.vn/wp-content/uploads/2026/12/a.webp)")).toContain('<img src="https://kavix.vn/wp-content/uploads/2026/12/a.webp" alt="Sơ đồ bus"');
+  });
+
+  it("lần chạy thật 07/12: tự gắn claim theo mã sản phẩm, bỏ ghi chú nội bộ, không chặn vì đoạn trích đã sửa xong", () => {
+    const c = { id: "x", code: "c", claim_type: "test_result", statement: "Cáp F120-KV15S2LZ: vỏ LSZH (thông số thiết kế theo spec v1).", standard_ref: null, status: "approved", valid_until: null, product_sku: null };
+    expect(claimsMentioned("Dùng mã F120-KV15S2LZ cho tuyến này", [c])).toEqual(["x"]);
+    expect(claimsMentioned("Dùng F120-KV15U2LZ", [c])).toEqual([]);
+    expect(publicClaim(c.statement)).toBe("Cáp F120-KV15S2LZ: vỏ LSZH.");
+    expect(quotedInText("theo thông số thiết kế spec v1", "vỏ dày 0,75 mm, theo thông số thiết kế. Xem")).toBe(false);
+    expect(quotedInText("vỏ dày 0,75 mm … Xem", "Vỏ **dày** 0,75 mm, theo")).toBe(true);
   });
 });
