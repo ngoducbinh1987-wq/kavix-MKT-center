@@ -2,7 +2,7 @@ import { stripAccents } from "@/lib/util";
 import { depthProblems, EXPERT_STANDARD, kavixSentences, stripReferences, type DepthProfile, type Reference } from "@/core/expert";
 
 /** A10 rule engine (deterministic). AI review may add findings but can never turn a rule FAIL into PASS. */
-export const QA_RULE_VERSION = "qa-rules-v3-2026-12-07";
+export const QA_RULE_VERSION = "qa-rules-v4-2026-12-07";
 
 export interface ApprovedClaim {
   id: string;
@@ -37,7 +37,7 @@ export interface Finding {
 
 const STANDARD_RE = /\b(IEC|EN|BS|TCVN|QCVN|ISO|UL|IEEE|NFPA|DIN|JIS|ASTM)\s?\d[\d.-]*(?::\d{4})?|\bPH\s?(30|60|90|120)\b|\bFE\s?180\b|\bF(30|60|90|120)\b/gi;
 /** Well-known standards of the trade: an expert article may name them as general knowledge even when A02 did not list them. */
-const TRADE_STANDARD = /^(IEC(60228|60331|60332|60364|60502|60529|60754|61034|61000|61156|62305)|EN(54|50200|50575|50173|50174|50310)|BS(6387|7629|5839|8434|5308)|TCVN(5738|7447|6612|9385|7336|3890)|QCVN(06|12|04)|NFPA(70|72)|UL(864|1424|2196|268)|ISO(11801|16484))/;
+const TRADE_STANDARD = /^(IEC(60228|60331|60332|60364|60502|60529|60754|61034|61000|61156|62305)|EN(54|50200|50575|50173|50174|50310)|BS(6387|7629|5839|8434|5308)|TCVN(7568|7447|6612|9385|7336|3890)|QCVN(06|10|12|04)|NFPA(70|72)|UL(864|1424|2196|268)|ISO(11801|16484))/;
 const CERT_WORDS = /(chứng nhận|chứng chỉ|hợp quy|hợp chuẩn|quatest|kiểm định|thử nghiệm đạt|đạt chuẩn|certified|certificate)/gi;
 const ABSOLUTE = /(tốt nhất|hàng đầu|số\s?1\b|duy nhất|rẻ nhất|tuyệt đối|100% chống cháy|không bao giờ cháy|không thể cháy|\bbest\b|\bleading\b|fireproof|number one)/gi;
 const COMMIT = /(giá chỉ|giá rẻ nhất|chiết khấu\s*\d+\s*%|giảm\s*\d+\s*%|cam kết giao|giao hàng trong\s*\d+|bảo hành\s*\d+\s*(năm|tháng)|đổi trả\s*\d+)/gi;
@@ -47,6 +47,9 @@ const PLACEHOLDER = /(lorem ipsum|\[điền|\[dien|\bTODO\b|\bTBD\b|xxx+|\{\{.*?
 /** Working vocabulary of the AI team that must never reach a customer. */
 const INTERNAL = /(\bclaims?\b|claim_id|is_inference|ghi chú nguồn dữ liệu|dữ kiện lưu ý|(?:là|mang tính) suy luận|thiếu dữ liệu|cần xác minh thêm|theo brief|\(suy luận\)|suy luận:|dữ kiện có nguồn|phân loại thông tin|bộ dữ liệu|\bspec v\d+|ghi chú biên tập|trước khi (?:xuất bản|đăng bài)|không được nêu trong bài|\*\*cần xác minh|cần xác minh(?=\s*(?::|\*\*|với KAVIX|theo hồ sơ|trước khi))|(?:SKU|claim|catalog|catalogue|kết quả thử nghiệm|nội dung|thông tin kỹ thuật|hồ sơ kỹ thuật)(?: \S+){0,3} (?:đã được duyệt|được duyệt|đã duyệt)|những nội dung đã duyệt|bài viết (?:này )?(?:không|chưa) (?:đưa ra|có|nêu) (?:tiêu chuẩn|thông số|giá)[^.\n]{0,40})/gi;
 const CTA_RE = /(báo giá|yêu cầu báo giá|đăng ký (làm )?đại lý|liên hệ|tư vấn kỹ thuật|tải catalogue|tải e-catalogue)/i;
+
+/** Tiêu chuẩn đã bị thay (tra 07/12/2026: QĐ 850/QĐ-BKHCN ngày 12/05/2025 hủy TCVN 5738:2021). Bổ sung khi có văn bản mới. */
+const WITHDRAWN = [{ re: /TCVN\s?5738(?:[:-]\s?\d{4})?/i, name: "TCVN 5738:2021", now: "TCVN 7568-14:2025" }];
 
 const normStd = (s: string) => s.toUpperCase().replace(/\s+/g, "").replace(/[\u2010-\u2015]/g, "-");
 
@@ -175,6 +178,11 @@ export function runQaRules(i: QaInput): { verdict: "pass" | "fail"; findings: Fi
   // R13 trade terms the models get wrong (06/12/2026: an article explained BMS as "quản lý pin")
   const battery = text.match(/quản lý pin|battery management/i);
   if (battery) f.push({ rule: "R13_TERM", severity: "fail", message: `"${battery[0]}": BMS trong ngành của KAVIX là hệ thống quản lý tòa nhà (Building Management System) — viết lại toàn bộ phần liên quan`, excerpt: battery[0] });
+  // R16 (V3) tiêu chuẩn đã bị thay: nêu như đang hiệu lực là sai kỹ thuật. Câu nói rõ "đã thay/hết hiệu lực" thì được.
+  for (const line of text.split(/\n|(?<=[.!?])\s/)) {
+    for (const w of WITHDRAWN) if (w.re.test(line) && !/(thay( thế)?|hủy bỏ|huỷ bỏ|hết hiệu lực|bản cũ|trước đây)/i.test(line))
+      f.push({ rule: "R16_WITHDRAWN", severity: "fail", message: `${w.name} đã bị thay bằng ${w.now}`, excerpt: line.match(w.re)![0] });
+  }
   // R12 internal vocabulary
   for (const m of new Set([...text.matchAll(INTERNAL)].map((x) => x[0]))) {
     f.push({ rule: "R12_INTERNAL", severity: "fail", message: `Câu chữ nội bộ lọt vào bài đăng công khai: "${m}"`, excerpt: m });

@@ -6,7 +6,14 @@ import { PageHead } from "@/components/ui";
 export default async function MorePage() {
   const u = await requirePage();
   const items = [
-    { href: "/director", label: "Điều hành A01", sub: "Chiến lược 90 ngày, kế hoạch ngày, bản đồ thị trường, tín hiệu, mâu thuẫn thông số", show: true },
+    { href: "/goals", label: "Mục tiêu", sub: "KPI tuần, tháng và nhịp thực tế", show: true },
+    { href: "/team", label: "Nhân sự AI", sub: "7 vị trí: việc, kỹ năng, ngân sách, kết quả", show: true },
+    { href: "/automation", label: "Workflow", sub: "n8n, nhịp điều phối, trang theo dõi, kiểm tra website", show: true },
+    { href: "/quality", label: "Chất lượng & hiệu quả", sub: "QA, tiền lãng phí, chi phí trên mỗi kết quả", show: true },
+    { href: "/crm", label: "Đại lý & lead", sub: "Danh sách doanh nghiệp, nhập, xét trùng", show: can(u.role, "crm.read") },
+    { href: "/tasks", label: "Việc của AI", sub: "Hàng đợi và lịch sử", show: true },
+    { href: "/system", label: "Tình trạng hệ thống", sub: "Nguồn dữ liệu, cảnh báo, 11 mã nhân sự cũ", show: true },
+    { href: "/director", label: "Điều hành CMO", sub: "Chiến lược 90 ngày, kế hoạch ngày, bản đồ thị trường, tín hiệu, mâu thuẫn thông số", show: true },
     { href: "/dashboard", label: "Dashboard kinh doanh", sub: "KPI kinh doanh", show: true },
     { href: "/ceo-tasks", label: "Việc CEO giao", sub: "Việc anh giao A01 và báo cáo trả lời", show: true },
     { href: "/content", label: "Content Studio", sub: "Brief, nháp, QA, xuất bản", show: true },

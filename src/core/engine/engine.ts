@@ -19,6 +19,8 @@ import { ensureQuarterPlan, ensureMonthPlan, ensureDayPlan, diagnoseGoal } from 
 import { pickCandidates as pickVerifyCandidates } from "@/agents/verify";
 import { ensureWeeklyPlan } from "./plan";
 import { campaignFunnels, diagnoseCampaign } from "@/core/crm/funnel";
+import { v3Config } from "@/v3/config";
+import { pickTarget, DISCOVER_CATEGORIES } from "@/agents/prospecting";
 
 export interface EngineConfig { enabled: boolean; interval_min: number; max_llm_workflows_per_day: number; max_articles_per_week: number; max_prospect_urls_per_run: number }
 export const ENGINE_DEFAULTS: EngineConfig = { enabled: true, interval_min: 15, max_llm_workflows_per_day: 2, max_articles_per_week: 2, max_prospect_urls_per_run: 10 };
@@ -270,6 +272,29 @@ async function goalAction(c: PoolClient, e: Detection & { id: string }, x: ActCt
     await notifyOwner(c, x.orgId, "sales", "Cần nguồn doanh nghiệp tiềm năng", `${status}. Đã xử lý hết nguồn công khai. Tải CSV doanh nghiệp (tên, tỉnh, URL nguồn) ở CRM → Nhập, hoặc thêm URL danh bạ ở Cài đặt.`, "/crm?tab=import", `goal_src:${e.subject_id}:${e.key.slice(-10, -3)}`);
     return { action: "notify", result: { status, reason: "hết nguồn" } };
   }
+
+  // V3 — KPI tuần: thiếu đại lý/nhà thầu → mở lượt tìm đúng nhóm (W15); thiếu cơ hội → quét thị trường (W19). Có trần lượt/ngày, dừng khi nhóm hết hồ sơ mới.
+  if (p.metric === "dealers_sourced" || p.metric === "contractors_sourced" || p.metric === "opportunities") {
+    const v3 = await v3Config(c);
+    if (!v3.enabled) return { action: "none", result: { status, reason: "V3 chưa bật" } };
+    if (!x.paceOk) return { action: "none", result: { status, reason: "chi AI đang vượt nhịp tháng" }, skipped_budget: true };
+    const wf = p.metric === "opportunities" ? "W19" : "W15", cap = wf === "W19" ? v3.max_scan_per_day : v3.max_discover_per_day;
+    const today = Number((await c.query("select count(*) n from kmc.tasks where workflow_id = $1 and id = root_id and created_by = 'agent:A01' and created_at > now() - interval '24 hours'", [wf])).rows[0].n);
+    if (today >= cap) return { action: "none", result: { status, reason: `đã đủ ${cap} lượt ${wf} hôm nay` } };
+    let params: Record<string, unknown> = { source: `engine:${p.metric}` };
+    if (wf === "W15") {
+      // Hai chu kỳ không ra kết quả thì dừng (không tạo việc chỉ để bận): 3 lượt gần nhất của nhóm đều không có hồ sơ mới → nghỉ 3 ngày.
+      const group = DISCOVER_CATEGORIES.filter((k) => (p.metric === "dealers_sourced" ? /^(npp|dai_ly)/ : /^nha_thau/).test(k));
+      const last = (await c.query(`select coalesce((a.body->'import'->>'created')::int, 0) n from kmc.tasks t join kmc.artifacts a on a.task_id = t.id and a.kind = 'prospect_discovery'
+                                     where t.workflow_id = 'W15' and t.input_json->>'category' = any($1) and t.created_at > now() - interval '3 days' order by t.created_at desc limit 3`, [group])).rows;
+      if (last.length >= 3 && last.every((r) => r.n === 0)) return { action: "none", result: { status, reason: "3 lượt gần nhất không có hồ sơ mới — nghỉ 3 ngày, đổi cách tìm" } };
+      const tgt = await pickTarget(c, ictDate(), group);
+      params = { ...params, province: tgt.province, category: tgt.category };
+    }
+    const run = await createWorkflowRun(c, { orgId: x.orgId, workflowId: wf, params, createdBy: "agent:A01", runKey: `engine:${wf}:${p.metric}:${ictDate()}:${today}`, title: wf === "W15" ? `Tìm khách theo KPI tuần` : "Quét thị trường theo KPI tuần" });
+    return { action: "workflow", task_root_id: run.rootId, result: { status, workflow: wf, ...params, duplicate: run.duplicate } };
+  }
+  if (p.metric === "market_reports") return { action: "none", result: { status, reason: "Báo cáo tuần do n8n N06 lập (0 đ)" } };
 
   if (p.metric === "ai_cost_vnd") return { action: "none", result: { status, reason: "A01 xử lý trong a01Economics (tắt bước AI tùy chọn)" } };
 

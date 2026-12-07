@@ -10,6 +10,7 @@ import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, de
 import { syncGoogle, syncMeta } from "@/core/sync";
 import { assignmentSweep } from "@/core/ceo-assignments";
 import { emailNotifications } from "@/core/mailer";
+import { currentPlanner } from "@/v3/orchestrator";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
@@ -37,7 +38,9 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     try { return await fn(); } catch (e) { errors.push(`${name}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200)); return empty; }
   };
   const reaped = await step("maintenance", maintenance, 0);
-  const schedules = await step("schedules", () => fireSchedules(), 0);
+  // V3: khi Paperclip giữ nhịp, KMC không lập lịch/kế hoạch nữa — chỉ thực thi hàng đợi (không có hai bộ điều phối cùng lúc).
+  const kmcPlans = await step("planner", async () => { for (const id of await defaultOrgIds()) if ((await currentPlanner(id)) === "paperclip") return false; return true; }, true);
+  const schedules = kmcPlans ? await step("schedules", () => fireSchedules(), 0) : 0;
   const outbox = await step("outbox", dispatchAllOutboxes, 0);
   const b = await step("batch", batchWork, { submitted: 0, completed: 0 });
   const synced = await step("google_sync", async () => {
@@ -47,7 +50,7 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   }, 0);
   await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);
   // KMC 2.0: phát hiện sự kiện + lập việc (SQL/rule, không gọi AI). Việc AI nó tạo chạy ngay ở bước dưới.
-  const engine = await step("engine", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await runEngine(id)).new_events; return n; }, 0);
+  const engine = !kmcPlans ? 0 : await step("engine", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await runEngine(id)).new_events; return n; }, 0);
   const tasks = await drainReady(t0, opts.windowMs ?? START_WINDOW_MS, opts.maxTasks ?? MAX_TASKS, errors);
   await step("escalation", async () => {
     let n = 0;

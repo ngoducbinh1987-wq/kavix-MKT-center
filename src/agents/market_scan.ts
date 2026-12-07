@@ -18,7 +18,7 @@ const TOPICS = [
   (p: string) => ({ key: `nha_thau:${p}`, q: `Công ty thi công PCCC, nhà thầu cơ điện M&E, nhà thầu điện nhẹ ELV/BMS có hoạt động tại ${p} (trang công ty, danh bạ doanh nghiệp, thông tin trúng thầu)` }),
   (p: string) => ({ key: `phan_phoi:${p}`, q: `Nhà phân phối, đại lý dây cáp điện và vật tư điện, thiết bị PCCC tại ${p} (trang công ty, danh bạ doanh nghiệp)` }),
   (_p: string) => ({ key: "doi_thu", q: "Tin mới về hãng cáp điện, cáp chống cháy tại Việt Nam (Cadivi, Trần Phú, LS Vina, Cadisun, Goldcup…): sản phẩm mới, chính sách đại lý, giá niêm yết nếu có nguồn chính thức" }),
-  (_p: string) => ({ key: "quy_chuan", q: "Quy chuẩn, tiêu chuẩn PCCC và cáp chống cháy ở Việt Nam (QCVN 06, TCVN 5738, nghị định PCCC) mới có hiệu lực hoặc sắp có hiệu lực" }),
+  (_p: string) => ({ key: "quy_chuan", q: "Quy chuẩn, tiêu chuẩn PCCC và cáp chống cháy ở Việt Nam (QCVN 06, QCVN 10:2025/BCA, TCVN 7568-14:2025, nghị định PCCC) mới có hiệu lực hoặc sắp có hiệu lực" }),
   (_p: string) => ({ key: "nhu_cau", q: "Xu hướng đầu tư nhà xưởng, khu công nghiệp, nhà ở tại miền Bắc Việt Nam quý gần nhất ảnh hưởng nhu cầu dây cáp điện, hệ thống PCCC" }),
 ];
 

@@ -63,15 +63,15 @@ export async function pickCandidates(c: PoolClient, limit = BATCH): Promise<Cand
       order by (tier = 'A') desc, (tier = 'B') desc, fit_score desc nulls last, created_at limit $1`, [limit, MAX_ATTEMPTS])).rows;
 }
 
-export async function applyDecisions(c: PoolClient, orgId: string, ds: Decision[]): Promise<{ verified: number; flagged: number; failed: number }> {
+export async function applyDecisions(c: PoolClient, orgId: string, ds: Decision[], method: "registry_web" | "registry_api" = "registry_web"): Promise<{ verified: number; flagged: number; failed: number }> {
   let verified = 0, flagged = 0, failed = 0;
   for (const d of ds) {
     if (d.verified) {
       const r = await c.query(
-        `update kmc.companies set verified_at = now(), verify_method = 'registry_web', status = case when status in ('new','in_review') then 'verified' else status end,
+        `update kmc.companies set verified_at = now(), verify_method = $3, status = case when status in ('new','in_review') then 'verified' else status end,
                 tax_code = coalesce(tax_code, $2), needs_verification = false, verify_attempts = verify_attempts + 1, verify_last_at = now(),
                 score_breakdown = score_breakdown - 'flags'
-          where id = $1 and verified_at is null`, [d.company_id, d.tax_code]);
+          where id = $1 and verified_at is null`, [d.company_id, d.tax_code, method]);
       if (r.rowCount) {
         verified++;
         await c.query("update kmc.market_signals set status = 'done', outcome = 'Doanh nghiệp đã xác minh đăng ký', updated_at = now() where linked_type = 'company' and linked_id = $1 and status in ('new','in_progress')", [d.company_id]);

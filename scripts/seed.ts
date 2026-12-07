@@ -104,6 +104,8 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
         [org, code, line, name, src],
       );
     }
+    // V3: 7 vị trí + ánh xạ 11 mã nhân sự cũ (hàm có từ migration 0030; bỏ qua khi DB chưa lên 0030).
+    if ((await c.query("select to_regprocedure('kmc.v3_seed_positions(uuid)') f")).rows[0].f) await c.query("select kmc.v3_seed_positions($1)", [org]);
     await c.query("commit");
     log(`seed ok: org kavix (${org})`);
     return org;

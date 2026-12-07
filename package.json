@@ -1,6 +1,6 @@
 {
   "name": "kavix-marketing-center",
-  "version": "0.1.0",
+  "version": "3.0.0",
   "private": true,
   "description": "KAVIX AI Marketing Center",
   "engines": {
@@ -19,7 +19,8 @@
     "test": "vitest run",
     "test:ui": "tsx tests/ui/mobile360.ts",
     "secrets:scan": "tsx scripts/secret-scan.ts",
-    "bench": "tsx scripts/benchmark.ts"
+    "bench": "tsx scripts/benchmark.ts",
+    "v3": "tsx scripts/v3.ts"
   },
   "dependencies": {
     "cron-parser": "^4.9.0",

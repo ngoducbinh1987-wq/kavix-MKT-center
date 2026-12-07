@@ -27,7 +27,7 @@ export const DECISION_RIGHTS: { level: Level; who: string; decides: string[] }[]
 
 const A01_RETRY_DELAYS_MIN = [10, 60];
 const CEO_CODES = /^(BUDGET_EXCEEDED|BUDGET_NOT_APPROVED|BUDGET_MISSING|PRICE_COMMIT)/;
-const WAIT_CODES = /^(KILL_SWITCH|DEFERRED_BATCH)/;
+const WAIT_CODES = /^(KILL_SWITCH|DEFERRED_BATCH|EVAL_CAP)/;
 /** Giới hạn cấu hình (token, lượt gọi, giá model): chạy lại không giúp được → giao Quản trị hệ thống ngay. */
 const CONFIG_CODES = /(AGENT_DISABLED|NO_HANDLER|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|OUTPUT_TRUNCATED|PRICE_UNKNOWN|TASK_COST_CAP|TASK_NO_COST_ALLOWANCE)/;
 
@@ -40,6 +40,7 @@ export function explainError(text: string): string | null {
   if (/BUDGET_COST_UNKNOWN/.test(text)) return "AI đang TẠM DỪNG vì có lượt gọi bị mất kết nối, chưa biết tốn bao nhiêu. Đây KHÔNG phải hết ngân sách. Vào Cài đặt → Ngân sách, nhập chi phí thực tế của lượt đó (xem trong tài khoản Anthropic, thường vài chục đến vài trăm đồng) là mọi việc tự chạy tiếp.";
   if (agent) return `Agent ${agent} đã chạm hạn mức AI của riêng nó trong ngày. Hạn mức mở lại lúc 0 giờ, hoặc CEO tăng tại Cài đặt → Ngân sách.`;
   if (/BUDGET_EXCEEDED:ai:day/.test(text)) return "Đã chạm hạn mức AI của cả phòng trong ngày. Hạn mức mở lại lúc 0 giờ, hoặc CEO tăng tại Cài đặt → Ngân sách.";
+  if (/BUDGET_EXCEEDED:ai:position/.test(text)) return "Một vị trí AI đã dùng hết phần ngân sách tháng của mình. CEO chuyển bớt ngân sách giữa các vị trí tại trang Nhân sự AI.";
   if (/BUDGET_EXCEEDED:ai:month/.test(text)) return "Đã chạm hạn mức AI của cả tháng. CEO tăng hạn mức tại Cài đặt → Ngân sách thì việc mới chạy tiếp.";
   if (/BUDGET_(NOT_APPROVED|MISSING)/.test(text)) return "Chưa có hạn mức AI được duyệt cho phạm vi này. CEO đặt tại Cài đặt → Ngân sách.";
   if (PROVIDER_ACCOUNT.test(text)) return "Nhà cung cấp AI từ chối: tài khoản API hết tiền hoặc khóa API không còn hiệu lực. Cần nạp tiền / thay khóa trong tài khoản nhà cung cấp.";
@@ -72,6 +73,8 @@ const asRunnable = (p: Proposal) => {
 };
 
 async function record(c: PoolClient, t: Stuck, o: Outcome, detail: Record<string, unknown>) {
+  // Lỗi thật 07/12: việc chờ CEO bị quét lại mỗi phút → 477 dòng "escalate_ceo" giống hệt nhau trong 3 giờ. Cùng việc + cùng kết luận → chỉ ghi 1 lần/ngày.
+  if (o.action === "escalate_ceo" && (await c.query("select 1 from kmc.a01_decisions where task_id = $1 and action = $2 and reason = $3 and created_at > now() - interval '24 hours' limit 1", [t.id, o.action, o.reason.slice(0, 1000)])).rowCount) return;
   await c.query(
     "insert into kmc.a01_decisions (org_id, task_id, root_id, agent_id, level, action, owner_role, reason, detail) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
     [t.org_id, t.id, t.root_id, t.agent_id, o.level, o.action, o.ownerRole ?? null, o.reason.slice(0, 1000), JSON.stringify(detail)],
@@ -128,6 +131,16 @@ export async function a01Resolve(c: PoolClient, t: Stuck, status: "blocked" | "n
 
   if (PROVIDER_ACCOUNT.test(summary) && /(HTTP 4\d\d|PROVIDER)/.test(summary)) {
     return done({ handled: false, level: "ceo", action: "escalate_ceo", ownerRole: "ceo", reason: "Tài khoản nhà cung cấp AI hết tiền hoặc khóa API bị từ chối" });
+  }
+
+  // Hạn mức ngày đã sang ngày mới (hoặc việc kẹt từ bản cũ): tự chạy lại sau 0 giờ, không cần CEO.
+  if (/BUDGET_EXCEEDED:ai:(day|agent:A\d\d:day)/.test(summary)) {
+    await c.query(`update kmc.tasks set status = 'queued', attempts = 0, lease_owner = null, last_error = 'Hết hạn mức AI ngày — tự chạy lại sau 0 giờ',
+                     next_run_at = (date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') + interval '1 day 5 minutes') at time zone 'Asia/Ho_Chi_Minh' where id = $1 and status in ('blocked','failed')`, [t.id]);
+    await c.query(`with recursive down(id) as (select task_id from kmc.task_dependencies where depends_on_id = $1
+        union select x.task_id from kmc.task_dependencies x join down on x.depends_on_id = down.id)
+      update kmc.tasks set status = 'queued', last_error = null where id in (select id from down) and status = 'blocked'`, [t.id]);
+    return done({ handled: true, level: "a01", action: "retry", reason: "Hết hạn mức AI ngày — tự chạy lại sau 0 giờ" });
   }
 
   if (CEO_CODES.test(code) || /BUDGET_(EXCEEDED|NOT_APPROVED|MISSING)/.test(summary)) {

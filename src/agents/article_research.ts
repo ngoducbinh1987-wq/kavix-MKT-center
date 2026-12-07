@@ -2,6 +2,8 @@ import { z } from "zod";
 import { out, saveArtifact, runArtifact, nonUrgent, type Handler } from "./ctx";
 import type { ContentBrief } from "./content";
 import { hostOf, normUrl, type ResearchPack } from "@/core/expert";
+import { v3Config } from "@/v3/config";
+import { remember, recall, markUsed } from "@/v3/memory";
 
 /** W03:research (A02) — nghiên cứu tài liệu gốc trước khi A04 viết (CEO 07/12/2026: "bài viết phải có đầu tư nghiên cứu").
  *  Nguồn chỉ được giữ khi đường link nằm trong kết quả tìm kiếm thật của lượt gọi đó. */
@@ -34,6 +36,17 @@ export function cleanResearch(raw: z.infer<typeof Out>): ResearchPack {
 }
 
 export const MIN_SOURCES = 4;
+/** V3: kết quả model rẻ đủ dùng khi có ≥ 5 nguồn kỹ thuật, ≥ 12 dữ kiện và ≥ 8 dữ kiện có con số. Thiếu → chạy lại bằng model mạnh. */
+export const goodResearch = (p: ResearchPack) => p.sources.length >= 5 && p.facts.length >= 12 && p.facts.filter((f) => /\d/.test(f.statement)).length >= 8;
+
+/** V3: ghép lại gói nghiên cứu từ bộ nhớ dùng chung (cùng chủ đề, còn hạn). null = chưa đủ, phải tìm mới. */
+export function packFromMemory(rows: { fact: string; source_url: string; source_title?: string | null }[]): ResearchPack | null {
+  const urls = [...new Map(rows.map((r) => [normUrl(r.source_url), r])).values()].slice(0, 14);
+  const sources = urls.map((r, k) => ({ n: k + 1, title: r.source_title ?? hostOf(r.source_url), url: r.source_url }));
+  const pack: ResearchPack = { sources, facts: rows.flatMap((r) => { const n = sources.find((s) => normUrl(s.url!) === normUrl(r.source_url))?.n; return n ? [{ statement: r.fact, source: n }] : []; }).slice(0, 40),
+    standards: [], formulas: [], acceptance: [], mistakes: [], questions: [] };
+  return goodResearch(pack) ? pack : null;
+}
 
 export const a02ArticleResearch: Handler = async (h) => {
   const prep = await h.db(async (c) => ({
@@ -44,8 +57,17 @@ export const a02ArticleResearch: Handler = async (h) => {
   if (!prep.brief) return out({ status: "blocked", summary: "Không có brief", missing_inputs: ["Content brief từ A03"] });
   const b = prep.brief.body;
   const business = b.audience === "dai_ly";
-  const gen = await h.llm<z.infer<typeof Out>>({
-    webSearch: 5, tier: "strong", batch: nonUrgent(h), timeoutMs: 150_000,
+  const v3 = await h.db((c) => v3Config(c));
+  if (v3.enabled && !b.ceo_note) {
+    const mem = await h.db((c) => recall(c, b.keyword));
+    const reused = packFromMemory(mem);
+    if (reused) {
+      const aid = await h.db(async (c) => { await markUsed(c, mem.map((m) => m.id)); return saveArtifact(c, h, "article_research", `Nghiên cứu (dùng lại): ${b.keyword}`, reused); });
+      return out({ status: "succeeded", summary: `Dùng lại ${reused.facts.length} dữ kiện từ ${reused.sources.length} nguồn đã nghiên cứu cho "${b.keyword}" — không tốn lượt tìm mới.`, artifacts: [{ kind: "article_research", title: b.keyword, ref: aid }] });
+    }
+  }
+  const ask = (tier: "cheap" | "strong") => h.llm<z.infer<typeof Out>>({
+    webSearch: 5, tier, ...(tier === "cheap" ? { maxTokens: 7000 } : {}), batch: nonUrgent(h), timeoutMs: 150_000,
     instructions: `Bạn là kỹ sư trưởng ngành dây cáp, điện nhẹ (ELV), BMS, PCCC. Nghiên cứu tài liệu cho một bài kỹ thuật về "${b.keyword}" để kỹ sư thiết kế, giám sát, nhà thầu Việt Nam dùng làm tài liệu tham khảo.
 Tìm tối đa 5 lượt, chủ yếu bằng tiếng Anh, từ khóa ngắn, mỗi lượt một khía cạnh khác nhau (yêu cầu tiêu chuẩn; hướng dẫn lắp đặt của hãng thiết bị; số liệu, công thức; nghiệm thu, xử lý sự cố; quy chuẩn Việt Nam nếu liên quan).
 Ưu tiên nguồn: tổ chức tiêu chuẩn, cơ quan nhà nước, tài liệu kỹ thuật/application note/installation manual của hãng thiết bị (ví dụ TI, ABB, Siemens, Honeywell, Schneider, Trane), hiệp hội ngành, trường đại học. Không dùng blog bán hàng, hãng cáp Việt Nam, mạng xã hội, quy định riêng của một thành phố/hạt nước ngoài.
@@ -63,12 +85,17 @@ Viết gọn: standards ≤6, formulas ≤5, acceptance ≤8, mistakes ≤6, m�
     schema: Out, toolName: "article_research",
     mock: () => ({ sources: [{ n: 1, title: "Nguồn mô phỏng", url: "https://example.org/mock" }], facts: [{ statement: "Dữ kiện mô phỏng 1 mm²", source: 1 }], search_results: [{ url: "https://example.org/mock", title: "Nguồn mô phỏng" }] }),
   });
+  let gen = await ask(v3.research_cheap_first ? "cheap" : "strong");
+  if (v3.research_cheap_first && gen.mode !== "unavailable" && gen.mode !== "mock" && !goodResearch(cleanResearch(gen.output)) && h.usage.calls < (h.config.max_llm_calls ?? 2)) gen = await ask("strong");
   if (gen.mode === "unavailable") return out({ status: "blocked", summary: `Chưa nghiên cứu được (${gen.reason}) — chưa viết bài (không ghi "xong" khi chưa làm được).`, warnings: [gen.reason] });
   const pack = cleanResearch(gen.output);
   if (gen.mode !== "mock" && pack.sources.length < MIN_SOURCES) {
     return out({ status: "blocked", summary: `Chỉ tìm được ${pack.sources.length} nguồn kỹ thuật tin cậy cho "${b.keyword}" (cần ít nhất ${MIN_SOURCES}) — chưa viết để tránh bài hời hợt.`,
       missing_inputs: ["Tài liệu kỹ thuật tin cậy cho chủ đề này"], proposed_actions: [{ type: "update_brief", owner_role: "marketing", due_in_hours: 48, description: `Đổi từ khóa "${b.keyword}" rõ hơn về kỹ thuật rồi chạy lại.` }] });
   }
-  const aid = await h.db((c) => saveArtifact(c, h, "article_research", `Nghiên cứu: ${b.keyword}`, pack));
+  const aid = await h.db(async (c) => {
+    if (v3.enabled && gen.mode !== "mock") await remember(c, h.orgId, b.keyword, pack.facts.flatMap((f) => { const s = pack.sources.find((x) => x.n === f.source); return s?.url ? [{ fact: f.statement, source_url: s.url, source_title: s.title }] : []; }), h.actor, h.task.id);
+    return saveArtifact(c, h, "article_research", `Nghiên cứu: ${b.keyword}`, pack);
+  });
   return out({ status: "succeeded", summary: `Nghiên cứu "${b.keyword}": ${pack.sources.length} nguồn, ${pack.facts.length} dữ kiện có số liệu, ${pack.formulas.length} công thức.`, artifacts: [{ kind: "article_research", title: b.keyword, ref: aid }] });
 };

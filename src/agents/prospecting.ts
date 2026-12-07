@@ -45,13 +45,13 @@ const Out = z.object({
 export type DiscoverOutput = z.infer<typeof Out>;
 
 /** Chọn (tỉnh, nhóm) đang có ít hồ sơ nhất trong 5 tỉnh mục tiêu; hòa thì luân phiên theo ngày. */
-export async function pickTarget(c: PoolClient, day: string): Promise<{ province: string; category: string; existing: string[]; reason?: string }> {
+export async function pickTarget(c: PoolClient, day: string, only: readonly string[] = DISCOVER_CATEGORIES): Promise<{ province: string; category: string; existing: string[]; reason?: string }> {
   const t = await getScoreTargets(c);
   const provinces = t.primary.length ? t.primary : ["Hà Nội"];
   const existingIn = async (p: string) => (await c.query(`select legal_name from kmc.companies where province = $1 and status not in ('merged','rejected') order by created_at desc limit 40`, [p])).rows.map((r) => r.legal_name as string);
   // V2.2: 1) gợi ý thị trường của A02 (dự án/gói thầu có nguồn) được ưu tiên trước.
   const hints = ((await c.query("select value from kmc.org_settings where key = 'discover_hints' for update")).rows[0]?.value ?? []) as { province: string; category: string; why: string }[];
-  const hi = hints.findIndex((x) => provinces.includes(x.province) && (DISCOVER_CATEGORIES as readonly string[]).includes(x.category));
+  const hi = hints.findIndex((x) => provinces.includes(x.province) && only.includes(x.category));
   if (hi >= 0) {
     const h = hints[hi];
     await c.query("update kmc.org_settings set value = $1, updated_at = now() where key = 'discover_hints'", [JSON.stringify(hints.filter((_, i) => i !== hi))]);
@@ -66,7 +66,7 @@ export async function pickTarget(c: PoolClient, day: string): Promise<{ province
   const used = (await c.query(`select input_json->>'province' p, input_json->>'category' k from kmc.tasks where workflow_id = 'W15' and created_at > now() - interval '7 days'`)).rows as { p: string; k: string }[];
   const seed = Number(day.replace(/-/g, "")) % 97;
   let best: { province: string; category: string; score: number } | null = null;
-  provinces.forEach((p, i) => DISCOVER_CATEGORIES.forEach((k, j) => {
+  provinces.forEach((p, i) => only.forEach((k, j) => {
     const have = counts.find((x) => x.province === p && x.category === k)?.n ?? 0;
     const recent = used.filter((u) => u.p === p && u.k === k).length;
     const score = have + recent * 5 + (weak.has(k) ? 15 : 0) + ((i * 7 + j * 3 + seed) % 11) / 100;   // ít hồ sơ + chưa tìm gần đây; nhóm tỉ lệ đạt thấp xếp sau

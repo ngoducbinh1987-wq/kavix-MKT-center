@@ -1,6 +1,8 @@
 /* Mục tiêu tháng / tuần / ngày. Số thực tế tính bằng SQL từ dữ liệu thật (không AI).
    Ngày tính theo giờ Việt Nam (UTC+7). */
 import type { PoolClient } from "pg";
+import { V3_METRIC_SQL } from "@/v3/metrics";
+import { v3Config } from "@/v3/config";
 
 export const METRICS = {
   companies_verified: "Doanh nghiệp đã xác minh",
@@ -12,6 +14,10 @@ export const METRICS = {
   revenue_vnd: "Doanh thu (đ)",
   articles_published: "Bài đã đăng",
   ai_cost_vnd: "Chi phí AI (đ)",
+  dealers_sourced: "Đại lý, nhà phân phối mới có nguồn",
+  contractors_sourced: "Nhà thầu mới có nguồn",
+  opportunities: "Cơ hội kinh doanh đáng chú ý",
+  market_reports: "Báo cáo thị trường",
 } as const;
 export type Metric = keyof typeof METRICS;
 
@@ -57,6 +63,7 @@ const ACTUAL_SQL: Record<Metric, string> = {
   revenue_vnd: `select coalesce(sum(actual_revenue),0)::float v from kmc.orders where status = 'confirmed' and confirmed_at >= $1 and confirmed_at < $2`,
   articles_published: `select count(distinct content_item_id)::float v from kmc.publications where environment = 'production' and status = 'published' and coalesce(published_at, created_at) >= $1 and coalesce(published_at, created_at) < $2`,
   ai_cost_vnd: `select coalesce(sum(cost_vnd),0)::float v from kmc.llm_calls where created_at >= $1 and created_at < $2`,
+  ...V3_METRIC_SQL,
 };
 
 export async function actual(c: PoolClient, metric: Metric, startIso: string, endIso: string): Promise<number> {
@@ -90,6 +97,14 @@ export async function ensureGoals(c: PoolClient, orgId: string, now = new Date()
     await c.query(`insert into kmc.goals (org_id, period, period_start, metric, target, direction, source, parent_id, note, created_by)
                    values ($1,'week',$2,$3,$4,$5,'a01_split',$6,'A01 chia từ mục tiêu tháng theo số ngày','agent:A01') on conflict do nothing`,
       [orgId, w, g.metric, splitWeek(Number(g.target), m, w), g.direction, g.id]);
+  }
+  // V3: KPI thử nghiệm tuần CEO giao (chỉ tiêu tuần, không chia từ tháng). CEO tự sửa ở trang Mục tiêu thì giữ số của CEO.
+  const v3 = await v3Config(c);
+  if (v3.enabled) for (const [metric, target] of Object.entries(v3.weekly_targets)) {
+    await c.query(`insert into kmc.goals (org_id, period, period_start, metric, target, direction, source, note, created_by)
+                   values ($1,'week',$2,$3,$4,'min','plan','CEO — KPI thử nghiệm V3','agent:A01')
+                   on conflict (org_id, period, period_start, metric) do update set target = excluded.target, source = 'plan', note = excluded.note, updated_at = now()
+                     where kmc.goals.source = 'a01_split' and kmc.goals.target is distinct from excluded.target`, [orgId, w, metric, target]);
   }
   return (await c.query("select * from kmc.goals where (period = 'month' and period_start = $1) or (period = 'week' and period_start = $2)", [m, w])).rows as Goal[];
 }

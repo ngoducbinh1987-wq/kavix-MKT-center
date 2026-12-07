@@ -126,7 +126,7 @@ export const ROLE_AUTONOMY: Record<string, string> = {
  *  Đưa vào system prompt sau system_prompt của chức danh (gateway). Viết gọn để tiết kiệm token; số liệu sản phẩm vẫn chỉ lấy từ claim/catalogue. */
 export const INDUSTRY_BASICS = `KIẾN THỨC NGÀNH (dùng khi phù hợp, không bịa điều khoản cụ thể):
 - Chuỗi phân phối vật tư điện: hãng → nhà phân phối cấp tỉnh → đại lý/cửa hàng → thợ, nhà thầu nhỏ; dự án lớn: tư vấn thiết kế chỉ định thông số ("hoặc tương đương") → nhà thầu M&E/PCCC chào giá theo BOQ → trình duyệt vật liệu (catalogue, phiếu thử, CO/CQ) cho tư vấn giám sát/chủ đầu tư → nghiệm thu PCCC.
-- Văn bản thường gặp: QCVN 06:2022/BXD (an toàn cháy cho nhà và công trình), TCVN 5738:2021 (hệ thống báo cháy tự động), luật/nghị định PCCC; trích điều khoản chỉ khi có văn bản gốc.
+- Văn bản thường gặp: QCVN 06:2022/BXD (an toàn cháy cho nhà và công trình), TCVN 7568-14:2025 (hệ thống báo cháy — thay TCVN 5738:2021 từ 12/05/2025), QCVN 10:2025/BCA (trang bị phương tiện PCCC, hiệu lực 30/12/2025), luật/nghị định PCCC; trích điều khoản chỉ khi có văn bản gốc.
 - Tiêu chuẩn cáp: IEC 60331-21 = duy trì tính toàn vẹn mạch khi cháy (cáp ≤ 0,6/1 kV); IEC 60332-1 = lan truyền ngọn lửa (cáp đơn); IEC 60332-3 = cháy lan theo bó; IEC 61034 = mật độ khói; IEC 60754 = khí axit halogen; BS 6387 CWZ = bộ thử lửa + phun nước + va đập. LSZH = ít khói, không halogen (vẫn sinh CO/CO2 khi cháy).
 - Mạch cần duy trì khi cháy: báo cháy, đèn/biển thoát nạn, loa thông báo khẩn (PA/VA), điều khiển thiết bị an toàn; khả năng duy trì phụ thuộc cả hệ thống (giá đỡ, kẹp, hộp nối chịu lửa).
 - Cáp điều khiển/ELV: chống nhiễu bằng màn chắn + dây thoát nhiễu, nối đất thường một đầu, tách tuyến khỏi cáp động lực; cỡ AWG theo yêu cầu thiết bị.

@@ -20,7 +20,14 @@ const TASK_TIMEOUT_MS = Number(process.env.TASK_TIMEOUT_MS ?? 5 * 60_000);
 class CancelledError extends Error {}
 
 /** Errors that must not be retried: they need a human (budget, price, config, permissions). */
-const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|OUTPUT_TRUNCATED|USAGE_MISSING|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE)/;
+const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|OUTPUT_TRUNCATED|USAGE_MISSING|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|EVAL_CAP)/;
+/** Hạn mức NGÀY (cả phòng hoặc một nhân sự) tự mở lại lúc 0 giờ: chờ rồi chạy tiếp, không báo CEO từng việc. */
+export const DAY_CAP = /BUDGET_EXCEEDED:ai:(day|agent:A\d\d:day)/;
+/** 00:02–00:22 giờ Việt Nam kế tiếp (rải ra để không dồn cùng lúc). */
+export function nextBudgetDay(now = new Date(), jitterMin = Math.floor(Math.random() * 20)): Date {
+  const ict = new Date(now.getTime() + 7 * 3600_000);
+  return new Date(Date.UTC(ict.getUTCFullYear(), ict.getUTCMonth(), ict.getUTCDate() + 1) - 7 * 3600_000 + (2 + jitterMin) * 60_000);
+}
 const BATCH_POLL_SEC = Number(process.env.BATCH_POLL_SEC ?? 600);
 
 function errCode(e: unknown): string {
@@ -30,6 +37,14 @@ function errCode(e: unknown): string {
   if (b) return b[1].split(":")[0];
   if (e instanceof ProviderRejected) return (e as ProviderRejected & { retryable?: boolean }).retryable ? "PROVIDER_RETRYABLE" : "PROVIDER_REJECTED";
   return "ERROR";
+}
+
+/** V3: nhận việc của một vị trí (nhóm mã nhân sự). Cùng khóa với runOnce nên không bao giờ chạy trùng một việc. */
+export async function runOnceFor(agents: string[]): Promise<TaskRow | null> {
+  const task: TaskRow | undefined = await withSystem("kmc_worker", async (c) => (await c.query("select * from kmc.claim_next_task_for($1, $2, $3)", [WORKER_ID, LEASE_SEC, agents])).rows[0]);
+  if (!task) return null;
+  await runTask(task);
+  return task;
 }
 
 /** Claim and run one task. Returns false when the queue is empty. */
@@ -147,6 +162,13 @@ export async function runTask(task: TaskRow) {
       // waiting for the provider Batch API: not a failure, does not consume an attempt
       await finalize(async (c) => { await c.query("update kmc.tasks set status = 'queued', attempts = greatest(0, attempts - 1), lease_owner = null, last_error = $2, next_run_at = now() + make_interval(secs => $3) where id = $1", [task.id, "Đang chờ kết quả Batch API (rẻ hơn, không gấp)", BATCH_POLL_SEC]); });
       await finishRun("blocked", "DEFERRED_BATCH", msg);
+    } else if (DAY_CAP.test(msg)) {
+      const at = nextBudgetDay();
+      await finalize(async (c) => {
+        await c.query("update kmc.tasks set status = 'queued', attempts = greatest(0, attempts - 1), lease_owner = null, last_error = $2, next_run_at = $3 where id = $1", [task.id, "Hết hạn mức AI ngày — tự chạy lại sau 0 giờ", at]);
+        await notifyRoles(c, task.org_id, ["ceo", "admin"], "budget_day", "Đã dùng hết hạn mức AI hôm nay", "Các việc dùng AI còn lại tự chạy tiếp sau 0 giờ. Anh không cần làm gì.", "/analytics/cost", `budget_day:${at.toISOString().slice(0, 10)}`);
+      });
+      await finishRun("blocked", "BUDGET_DAY", msg);
     } else if (e instanceof CancelledError) {
       await finalize(async (c) => { await c.query("update kmc.tasks set status = 'cancelled', lease_owner = null, last_error = $2 where id = $1", [task.id, msg]); await propagateBlocked(c, task.id, "Bước trước bị hủy"); });
       await finishRun("cancelled", "CANCELLED", msg);

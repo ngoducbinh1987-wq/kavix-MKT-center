@@ -34,8 +34,10 @@ export async function buildWeeklyPlan(c: PoolClient, goals: GoalStatus[], now: D
       items.push({ role: "marketing", agent: "A03/A04", task: remaining ? `Viết và đăng ${remaining} bài SEO (từ khóa từ Search Console, chỉ claim đã duyệt)` : done, metric: g.metric, target: Number(g.target), due: fri, ai_budget_vnd: remaining * ARTICLE_COST_VND, auto: remaining > 0 });
     else if (g.metric === "companies_verified")
       items.push({ role: "sales", agent: "A07", task: remaining ? `Bổ sung ${remaining} doanh nghiệp tiềm năng có nguồn ở 5 tỉnh mục tiêu` : done, metric: g.metric, target: Number(g.target), due: fri, ai_budget_vnd: 0, auto: remaining > 0 });
-    else if (g.metric === "ai_cost_vnd")
+    else if (g.metric === "ai_cost_vnd" || g.metric === "market_reports")
       continue;
+    else if (g.metric === "dealers_sourced" || g.metric === "contractors_sourced" || g.metric === "opportunities")
+      items.push({ role: "marketing", agent: g.metric === "opportunities" ? "A02" : "A07", task: remaining ? `${label}: tìm thêm ${remaining} (có nguồn kiểm chứng)` : done, metric: g.metric, target: Number(g.target), due: fri, ai_budget_vnd: remaining * 250, auto: remaining > 0 });
     else
       items.push({ role: g.metric === "leads_new" ? "marketing" : "sales", agent: g.metric === "leads_new" ? "A03" : "A09", task: `${label}: đạt ${Number(g.target).toLocaleString("vi-VN")} (hiện ${Math.round(g.actual).toLocaleString("vi-VN")})`, metric: g.metric, target: Number(g.target), due: addDays(week, 6), ai_budget_vnd: 0, auto: false });
   }
