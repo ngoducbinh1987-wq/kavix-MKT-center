@@ -170,3 +170,13 @@ describe("Hàng đợi nhập doanh nghiệp có nguồn", () => {
     expect(co.next_action).toBeTruthy();
   });
 });
+
+describe("Tối ưu token: sửa bài theo đoạn", () => {
+  it("áp đúng các đoạn; một đoạn không khớp → không áp gì (quay về viết lại cả bài)", async () => {
+    const { applyEdits } = await import("@/agents/content");
+    const body = "Cáp KAVIX là tốt nhất thị trường. Dùng cho hệ thống báo cháy.\n\nLiên hệ báo giá.";
+    expect(applyEdits(body, [{ find: "là tốt nhất thị trường", replace: "phù hợp hệ thống báo cháy" }])).toEqual({ ok: true, text: "Cáp KAVIX phù hợp hệ thống báo cháy. Dùng cho hệ thống báo cháy.\n\nLiên hệ báo giá." });
+    expect(applyEdits(body, [{ find: "là tốt nhất thị trường", replace: "" }, { find: "không có trong bài", replace: "x" }]).ok).toBe(false);
+    expect(applyEdits(body, []).ok).toBe(false);
+  });
+});

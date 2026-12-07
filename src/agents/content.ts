@@ -224,7 +224,9 @@ export const a04Draft: Handler = async (h) => {
     knowledge: await retrieveKnowledge(c, b.keyword, b.product_sku, 3, 900),
     inv: (await c.query("select value from kmc.org_settings where key = 'site_inventory'")).rows[0]?.value ?? {},
   }));
-  const newsType = await h.db(async (c) => (await c.query("select input_json->>'news_type' as t from kmc.tasks where root_id = $1 and step_key = 'brief' order by created_at limit 1", [h.task.root_id])).rows[0]?.t ?? null) as string | null;
+  const briefIn = await h.db(async (c) => (await c.query("select input_json->>'news_type' as t, input_json->>'benchmark' as b from kmc.tasks where root_id = $1 and step_key = 'brief' order by created_at limit 1", [h.task.root_id])).rows[0] ?? {}) as { t?: string | null; b?: string | null };
+  const newsType = briefIn.t ?? null;
+  const benchmark = briefIn.b === "true";
   const internal = newsType === "noi_bo";
   const claimsBlock = usable.map((x) => `- [${x.id}] ${x.statement}${x.standard_ref ? ` (${x.standard_ref})` : ""}`).join("\n");
   const allowedLinks = [...new Set([b.cta.url, b.target_url, ...(b.internal_links ?? []).map((l) => l.url)].filter(Boolean) as string[])];
@@ -268,7 +270,7 @@ ${internal ? `- ĐÂY LÀ TIN NỘI BỘ KAVIX (chuyên mục "Tin nội bộ Ka
 
   const res = await h.db(async (c) => {
     let item = await contentItemForRun(c, h);
-    if (!item) item = await createContentItem(c, h.orgId, { channel: "website", keyword: b.keyword, target_url: b.target_url, title: d.title, task_id: h.task.id, campaign_id: h.task.campaign_id, created_by: h.actor, content_type: internal ? "internal_news" : "seo_article" });
+    if (!item) item = await createContentItem(c, h.orgId, { channel: "website", keyword: b.keyword, target_url: b.target_url, title: d.title, task_id: h.task.id, campaign_id: h.task.campaign_id, created_by: h.actor, content_type: benchmark ? "benchmark" : internal ? "internal_news" : "seo_article" });
     const v = await addVersion(c, h.orgId, item.id, {
       title: d.title, body: d.body_markdown,
       meta: { meta_title: d.meta_title, meta_description: d.meta_description, slug: d.slug, cta: b.cta.text, sku: b.product_sku, generated_by: gen.mode === "unavailable" ? "rules" : gen.mode },
@@ -312,6 +314,18 @@ export function autoFix(body: string, findings: Finding[], cta: { text: string; 
   return s.replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/** Áp danh sách sửa theo đoạn. Mọi đoạn find phải có đúng trong bài; thiếu một đoạn → không áp gì (để viết lại cả bài). */
+export function applyEdits(body: string, edits: { find: string; replace: string }[]): { ok: boolean; text: string } {
+  if (!edits.length) return { ok: false, text: body };
+  let t = body;
+  for (const e of edits) {
+    const i = t.indexOf(e.find);
+    if (i < 0) return { ok: false, text: body };
+    t = t.slice(0, i) + e.replace + t.slice(i + e.find.length);
+  }
+  return { ok: true, text: t.replace(/ {2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim() };
+}
+
 /** A04 — revise after QA findings (W03 loop, max 2 rounds). */
 export const a04Revise: Handler = async (h) => {
   const findings = (h.task.input_json.qa_findings ?? []) as Finding[];
@@ -328,6 +342,26 @@ export const a04Revise: Handler = async (h) => {
   // and the same text gets the same verdict until the article is blocked.
   const remaining = [...ruleFails, ...findings.filter((f) => f.severity === "fail" && (f.rule === "AI_REVIEW" || f.rule === "CEO_NOTE"))];
   const mine = claims.filter((x) => v.claim_ids.includes(x.id) && isClaimUsable(x, v.meta?.sku));
+  // KMC 2.0 (tối ưu token): lỗi nào cũng chỉ ra đúng đoạn (excerpt có trong bài) và không phải ý kiến CEO → model chỉ trả các
+  // đoạn thay thế (vài trăm token ra) thay vì viết lại toàn bài (~5.000 token ra). Đoạn thay không khớp → mới viết lại cả bài.
+  const local = remaining.length > 0 && remaining.length <= 8 && remaining.every((f) => f.rule !== "CEO_NOTE" && !!f.excerpt && fixed.includes(f.excerpt));
+  if (local) {
+    const ed = await h.llm({
+      staticContext: `CLAIM ĐÃ DUYỆT (chỉ được nêu kết quả thử nghiệm/tiêu chuẩn theo các câu này):\n${mine.map((x) => `- ${x.statement}`).join("\n") || "(không có)"}`,
+      instructions: `Sửa đúng các đoạn bị nêu trong findings. Với mỗi finding trả 1 edit: find = nguyên văn một đoạn ngắn trong bài chứa excerpt (chép đúng từng ký tự, tối đa 300 ký tự), replace = đoạn đã sửa (có thể rỗng để xóa). Không đổi phần khác của bài, không thêm thông số mới.\n${PUBLIC_WRITING}`,
+      data: { findings: remaining.map((f) => ({ rule: f.rule, message: f.message, excerpt: f.excerpt })), body: fixed },
+      schema: z.object({ edits: z.array(z.object({ find: z.string().min(3).max(400), replace: z.string().max(1200) })).max(12) }), toolName: "content_edits",
+      mock: () => ({ edits: [] as { find: string; replace: string }[] }),
+    });
+    if (ed.mode !== "unavailable") {
+      const r = applyEdits(fixed, ed.output.edits);
+      if (r.ok) {
+        const body2 = autoFix(r.text, findings.filter((f) => f.rule !== "R6_CTA_MISSING"), cta);
+        const nv = await h.db((c) => addVersion(c, h.orgId, prep.item!.id, { title: v.title, body: body2, meta: { ...v.meta, revised_round: h.task.qa_rounds, revision_mode: "edits" }, claim_ids: v.claim_ids }, h.actor));
+        return out({ status: "succeeded", summary: `Đã sửa ${ed.output.edits.length} đoạn thành v${nv.version} (vòng ${h.task.qa_rounds}, sửa theo đoạn)`, artifacts: [{ kind: "content_version", title: v.title, ref: nv.id }] });
+      }
+    }
+  }
   const gen = !remaining.length ? ({ mode: "unavailable", reason: "auto-fix đủ", inputHash: "" } as const) : await h.llm({
     staticContext: `CLAIM ĐÃ DUYỆT (chỉ được nêu kết quả thử nghiệm/tiêu chuẩn theo các câu này):\n${mine.map((x) => `- ${x.statement}`).join("\n") || "(không có)"}`,
     instructions: `Sửa bài theo findings. CEO_NOTE là ý kiến của người duyệt: phải làm theo. AI_REVIEW: sửa đúng câu bị nêu. Giữ các phần không có lỗi, xóa câu chứa tiêu chuẩn/chứng nhận không có claim, bỏ từ tuyệt đối, chỉ giữ link đang có trong bài, giữ CTA. Trả lại title và TOÀN BỘ bài đã sửa.\n${PUBLIC_WRITING}`,
@@ -423,6 +457,8 @@ export const a01RequestApproval: Handler = async (h) =>
     const item = await contentItemForRun(c, h);
     const v = item ? await latestVersion(c, item.id) : null;
     if (!v) return out({ status: "blocked", summary: "Không có nội dung để đăng" });
+    // Benchmark (KMC 2.0): chạy đủ quy trình viết + QA bằng model thật để đo token/chất lượng, KHÔNG đăng, không xin duyệt.
+    if (item.content_type === "benchmark") return out({ status: "succeeded", summary: `Benchmark: "${v.title}" v${v.version} — không đăng (chỉ đo token và chất lượng).` });
     const gate = await liveGate(c, v);
     // A person rejected an earlier version of this article → the rewrite goes back to that person, A01 does not overrule.
     const rejectedBy = (await c.query(
