@@ -135,3 +135,27 @@ describe("Prompt caching chỉ khi có khả năng đọc lại", () => {
     expect(await withOrg(ctxOf(orgId), (c) => cacheLikelyReused(c, null, "content_draft", "claude-haiku-5-5"))).toBe(false);
   });
 });
+
+describe("A07: kiểm chứng chất lượng hồ sơ (lỗi thấy ở lần chạy thật 07/12)", () => {
+  it("MST là đuôi SĐT → bỏ; nhà sản xuất cáp → loại; tên không có ở trang nguồn → bắt xác minh, không chuyển Sales", async () => {
+    const { validTaxCode, looksLikeCableMaker, nameMatchesSource } = await import("@/agents/prospecting");
+    expect(validTaxCode("0439955256", "02439955256")).toBeNull();
+    expect(validTaxCode("0106568297", null)).toBe("0106568297");
+    expect(validTaxCode("12345", null)).toBeNull();
+    expect(looksLikeCableMaker("Công ty TNHH Dây và Cáp điện Lucky Sun", "Nhà sản xuất dây cáp điện dân dụng")).toBe(true);
+    expect(looksLikeCableMaker("Công ty CP Thương mại Thiết bị điện Hà Nội", "Phân phối dây cáp điện của nhiều hãng sản xuất")).toBe(false);
+    expect(nameMatchesSource("FPT Trading Complex Co., Ltd", "Cáp điện Hà Nội - Nhà phân phối", "https://capdienhn.com/")).toBe(false);
+    expect(nameMatchesSource("Công Ty Cổ Phần Thương Mại Thiết Bị Điện Hà Nội", "Công Ty Cổ Phần Thương Mại Thiết Bị Điện Hà Nội - Trang Vàng",
+      "https://www.trangvangvietnam.com/listings/1187923239/cong-ty-co-phan-thuong-mai-thiet-bi-dien-ha-noi.html")).toBe(true);
+
+    const o = { search_results: [{ url: "https://capdienhn.com/", title: "Cáp điện Hà Nội - Nhà phân phối" }],
+      companies: [{ legal_name: "FPT Trading Complex Co., Ltd", province: "Hà Nội", category: "npp_tinh", tax_code: "0101234567", evidence: "Phân phối thiết bị điện", source_url: "https://capdienhn.com/", approach: "x" }] };
+    const k = keepVerifiable(o as never, "Hà Nội");
+    expect(k.rows[0].flags).toContain("Tên không thấy trên trang nguồn");
+    const r = await withOrg(ctxOf(orgId), (c) => ingestDiscovered(c, orgId, k.rows));
+    const co = (await q<{ needs_verification: boolean; next_action: string }>(orgId, "select needs_verification, next_action from kmc.companies where legal_name like 'FPT%'"))[0];
+    expect(co.needs_verification).toBe(true);
+    expect(co.next_action).toMatch(/Cần xác minh: Tên không thấy trên trang nguồn/);
+    expect(r.toSales).toBe(0);
+  });
+});

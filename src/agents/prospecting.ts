@@ -63,10 +63,35 @@ export async function pickTarget(c: PoolClient, day: string): Promise<{ province
   return { province: b.province, category: b.category, existing };
 }
 
+/** Mã số thuế VN: 10 số hoặc 10 số + "-" + 3 số; không được là đuôi số điện thoại (lần chạy thật 07/12: AI lấy SĐT 024 3995 5256 làm MST). */
+export function validTaxCode(t: string | null | undefined, phone: string | null | undefined): string | null {
+  const v = (t ?? "").replace(/\s/g, "");
+  if (!/^\d{10}(-\d{3})?$/.test(v)) return null;
+  const pd = (phone ?? "").replace(/\D/g, "");
+  if (pd && (pd.endsWith(v.slice(0, 10)) || pd.endsWith(v.slice(1, 10)))) return null;
+  return v;
+}
+/** Nhà sản xuất dây cáp = đối thủ, không phải khách/đại lý (lần chạy thật 07/12: Lucky Sun, Chung Anh Phát lọt vào). */
+export function looksLikeCableMaker(name: string, evidence: string): boolean {
+  return /(sản xuất|nhà máy|manufactur)/i.test(evidence) && /(dây|cáp|cable|wire)/i.test(`${name} ${evidence}`)
+    && !/(phân phối|đại lý|thương mại|thi công|lắp đặt|nhà thầu)/i.test(evidence.split(/[.;]/)[0] ?? "");
+}
+const fold = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
+/** Tên doanh nghiệp có xuất hiện ở trang nguồn (tiêu đề hoặc đường link) không — không khớp thì phải xác minh tay. */
+export function nameMatchesSource(name: string, title: string, url: string): boolean {
+  const n = normalizeCompany({ legal_name: name, source_url: url }).normalized_name.split(" ").filter((w) => w.length >= 3);
+  if (!n.length) return false;
+  const hay = fold(`${title} ${decodeURIComponent(url)}`).replace(/[^a-z0-9]+/g, " ");
+  const hit = n.filter((w) => hay.includes(w)).length;
+  return hit / n.length >= 0.5;
+}
+
 /** Chỉ giữ doanh nghiệp có URL nguồn nằm trong kết quả tìm kiếm thật, không phải trang bị loại, có đủ tên + tỉnh; bỏ trùng trong lô. */
-export function keepVerifiable(o: DiscoverOutput, province: string): { rows: (RawCompany & { approach: string })[]; dropped: { name: string; why: string }[] } {
+export type DiscoveredRow = RawCompany & { approach: string; flags: string[] };
+export function keepVerifiable(o: DiscoverOutput, province: string): { rows: DiscoveredRow[]; dropped: { name: string; why: string }[] } {
   const real = new Set((o.search_results ?? []).map((s) => normUrl(s.url)));
-  const rows: (RawCompany & { approach: string })[] = [];
+  const titles = new Map((o.search_results ?? []).map((s) => [normUrl(s.url), s.title]));
+  const rows: DiscoveredRow[] = [];
   const dropped: { name: string; why: string }[] = [];
   const seen = new Set<string>();
   for (const x of o.companies) {
@@ -76,26 +101,38 @@ export function keepVerifiable(o: DiscoverOutput, province: string): { rows: (Ra
     const key = normalizeCompany({ legal_name: x.legal_name, source_url: x.source_url }).normalized_name;
     if (seen.has(key)) { dropped.push({ name: x.legal_name, why: "Trùng trong lô" }); continue; }
     seen.add(key);
+    if (looksLikeCableMaker(x.legal_name, x.evidence)) { dropped.push({ name: x.legal_name, why: "Nhà sản xuất dây cáp (đối thủ), không phải khách" }); continue; }
     if (/^0?(3|5|7|8|9)\d{8}$/.test((x.business_phone ?? "").replace(/\D/g, "").replace(/^84/, "0"))) x.business_phone = null; // số di động: có thể là số cá nhân → không lưu
+    const flags: string[] = [];
+    const tax = validTaxCode(x.tax_code, x.business_phone);
+    if (x.tax_code && !tax) flags.push("Mã số thuế không hợp lệ (bỏ)");
+    if (!nameMatchesSource(x.legal_name, titles.get(u) ?? "", x.source_url)) flags.push("Tên không thấy trên trang nguồn");
+    if (/(blog|bai-viet|top-|danh-sach)/i.test(x.source_url)) flags.push("Nguồn là bài tổng hợp");
     rows.push({ legal_name: x.legal_name, province: x.province || province, category: x.category, website: x.website ?? null, business_phone: x.business_phone ?? null,
-      tax_code: x.tax_code ?? null, address: x.address ?? null, description: x.evidence, source_url: x.source_url, source_name: hostOf(x.source_url), approach: x.approach });
+      tax_code: tax, address: x.address ?? null, description: x.evidence, source_url: x.source_url, source_name: hostOf(x.source_url), approach: x.approach, flags });
   }
   return { rows, dropped };
 }
 
 /** Nhập doanh nghiệp đã kiểm chứng nguồn: gộp trùng + chấm điểm (A07), gắn sản phẩm phù hợp, phương án tiếp cận, Sales phụ trách tỉnh.
  *  "Cơ hội đủ điều kiện chuyển Sales" = hạng A/B, đủ thông tin, đã có Sales phụ trách. Không liên hệ khách. */
-export async function ingestDiscovered(c: PoolClient, orgId: string, rows: (RawCompany & { approach: string })[]) {
+export async function ingestDiscovered(c: PoolClient, orgId: string, rows: (RawCompany & { approach: string; flags?: string[] })[]) {
   const stats = await importCompanies(c, orgId, rows, "agent:A07");
   let toSales = 0;
   for (const id of stats.company_ids) {
     const co = (await c.query("select * from kmc.companies where id = $1", [id])).rows[0];
     if (!co) continue;
     const row = rows.find((r) => normalizeCompany(r).normalized_name === co.normalized_name);
+    // Cờ kiểm chứng (tên không khớp nguồn, MST sai, nguồn tổng hợp) → bắt buộc xác minh tay trước khi chuyển Sales.
+    if (row?.flags?.length && !co.verified_at) {
+      await c.query(`update kmc.companies set needs_verification = true,
+                       score_breakdown = jsonb_set(score_breakdown, '{flags}', (select to_jsonb(array(select distinct x from unnest(coalesce(array(select jsonb_array_elements_text(score_breakdown->'flags')), '{}') || $2::text[]) x)))) where id = $1`, [id, row.flags]);
+      co.needs_verification = true;
+    }
     const fit = productFit(co.category, `${co.legal_name} ${co.description ?? ""}`);
     const na = companyNextAction({ tier: co.tier, needs_verification: co.needs_verification, outreach_approved: co.outreach_approved, has_lead: false }, fit);
     const owner = co.owner_user_id ? { userId: co.owner_user_id as string, reason: co.owner_reason as string } : await pickSalesOwner(c, co.province, co.category);
-    const approach = row?.approach ? `Đề xuất tiếp cận (A07): ${row.approach}` : null;
+    const approach = [row?.flags?.length ? `Cần xác minh: ${row.flags.join("; ")}` : null, row?.approach ? `Đề xuất tiếp cận (A07): ${row.approach}` : null].filter(Boolean).join(" — ") || null;
     await c.query(`update kmc.companies set product_fit = $2, next_action = $3, next_action_at = now() + make_interval(hours => $4),
                           owner_user_id = coalesce(owner_user_id, $5), owner_reason = coalesce(owner_reason, $6) where id = $1`,
       [id, fit, [na?.action, approach].filter(Boolean).join(" — ") || null, na?.dueHours ?? 72, owner.userId, owner.reason]);

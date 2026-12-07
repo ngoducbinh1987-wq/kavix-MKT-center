@@ -21,8 +21,10 @@ export async function rescoreCompany(c: PoolClient, companyId: string, targets: 
   const co = (await c.query("select * from kmc.companies where id = $1", [companyId])).rows[0];
   const ev = (await c.query("select fact from kmc.company_evidence where company_id = $1", [companyId])).rows.map((r) => r.fact as string);
   const s = scoreCompany(co, ev, targets);
+  // Cờ kiểm chứng từ A07 (tên không khớp nguồn, MST sai…) giữ nguyên cho tới khi người xác minh (verified_at).
+  const flags: string[] = co.verified_at ? [] : (co.score_breakdown?.flags ?? []);
   await c.query("update kmc.companies set fit_score = $2, tier = $3, score_breakdown = $4, needs_verification = $5 where id = $1", [
-    companyId, s.score, s.tier, JSON.stringify({ parts: s.parts, missing: s.missing, rule_version: s.rule_version }), s.needs_verification,
+    companyId, s.score, s.tier, JSON.stringify({ parts: s.parts, missing: s.missing, rule_version: s.rule_version, ...(flags.length ? { flags } : {}) }), s.needs_verification || flags.length > 0,
   ]);
   return s;
 }
