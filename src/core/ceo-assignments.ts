@@ -111,7 +111,7 @@ async function channelNumbers(c: PoolClient, now: Date): Promise<string[]> {
       group by 1,2`, [from])).rows as { channel: string; metric_name: string; v: string; last: Date }[];
   const val = (ch: string, m: string) => rows.find((r) => r.channel === ch && r.metric_name === m);
   const cnt = (ch: string, m: string, label: string) => { const r = val(ch, m); return r ? `${Math.round(Number(r.v)).toLocaleString("vi-VN")} ${label}` : null; };
-  const line = (name: string, parts: (string | null)[]) => `- ${name}: ${parts.every((x) => x === null) ? "chưa có số liệu (nguồn chưa đồng bộ)" : parts.map((x) => x ?? "N/A").join(", ")}`;
+  const line = (name: string, parts: (string | null)[]) => `- ${name}: ${parts.every((x) => x === null) ? "chưa có số liệu" : parts.map((x) => x ?? "N/A").join(", ")}`;
   // Ads integrations that are connected but had no delivery report 0 đ (true), not "no data".
   const adsOn = (await c.query("select provider from kmc.integrations where provider in ('google_ads','meta_ads') and health = 'ok'")).rows.map((r) => r.provider as string);
   const spend = (ch: string) => { const r = val(ch, "ad_spend_vnd"); return r ? fmtVnd(r.v) : adsOn.includes(ch) ? "0 đ" : "chưa kết nối"; };
@@ -152,6 +152,16 @@ async function activity(c: PoolClient, since: Date): Promise<string[]> {
       ...rep.kpis.map((k) => `- ${k.label}: ${k.value === null ? `N/A${k.note ? ` — ${q(k.note, 120)}` : ""}` : k.unit === "vnd" ? fmtVnd(k.value) : k.value.toLocaleString("vi-VN")}`));
   }
   return L;
+}
+
+/** Kế hoạch tuần đang chạy (kmc.plans, do engine lập theo mục tiêu đã duyệt). */
+async function weekPlan(c: PoolClient): Promise<string[]> {
+  const p = (await c.query("select period_start, items from kmc.plans where status = 'active' order by period_start desc limit 1")).rows[0] as
+    { period_start: Date | string; items: { task: string; role?: string; agent?: string; due?: string }[] } | undefined;
+  if (!p?.items?.length) return ["ĐỊNH HƯỚNG TUẦN NÀY", "- Chưa có kế hoạch tuần (cần mục tiêu tuần được duyệt ở trang Tổng quan)."];
+  const start = typeof p.period_start === "string" ? p.period_start.slice(0, 10) : ictDate(p.period_start);
+  return [`ĐỊNH HƯỚNG TUẦN NÀY (kế hoạch tuần từ ${start})`,
+    ...p.items.map((x) => `- ${q(x.task, 200)}${x.agent ? ` — ${x.agent}` : ""}${x.role ? `, phụ trách: ${x.role}` : ""}${x.due ? `, hạn ${x.due}` : ""}`)];
 }
 
 function lastSummary(ts: T[]): string {
@@ -242,6 +252,7 @@ async function reportOne(c: PoolClient, a: Row, now: Date): Promise<boolean> {
       const since = new Date(`${ictDate(new Date(a.created_at))}T00:00:00+07:00`);
       L.push("", ...(await activity(c, since)));
     }
+    if (/(tuần|định hướng|kế hoạch)/i.test(a.request)) L.push("", ...(await weekPlan(c)));
     L.push("", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", ...(await channelNumbers(c, now)));
     if (needCeo.length) L.push("", "CẦN ANH", ...needCeo);
     await send(c, a.org_id, a.task_id, a.report_count, "final", `Kết quả việc anh giao: ${q(a.request, 60)}`, L.join("\n"));

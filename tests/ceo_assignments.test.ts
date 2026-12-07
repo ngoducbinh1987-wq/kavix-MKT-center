@@ -25,7 +25,7 @@ afterAll(async () => { await closePool(); });
 describe("A01 báo cáo việc CEO giao", () => {
   it("nhận việc → báo phương án/hành động/tình trạng/dự kiến xong; quá hẹn → báo tiến độ + giờ mới; xong → báo cáo tổng hợp số liệu", async () => {
     const run = await withOrg(ctxOf(org, `user:${ceo}`), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W10",
-      params: { request: "Hôm nay phòng marketing làm được gì rồi? Báo cáo kết quả cho tôi" }, createdBy: `user:${ceo}`, ownerUserId: ceo, runKey: "assign-1" }));
+      params: { request: "Hôm nay phòng marketing làm được gì rồi? Báo cáo kết quả cho tôi, định hướng tuần này" }, createdBy: `user:${ceo}`, ownerUserId: ceo, runKey: "assign-1" }));
     await drain(1); // only A01's plan step
     const plan = run.rootId;
 
@@ -62,7 +62,7 @@ describe("A01 báo cáo việc CEO giao", () => {
     r = await reports(plan);
     expect(r).toHaveLength(3);
     const fin = r[2].body;
-    for (const part of ["BÁO CÁO KẾT QUẢ", "TÌNH TRẠNG: Hoàn thành", "KẾT QUẢ TỪNG VIỆC", "SỐ LIỆU", "- Bước việc: 2/2 xong", "Chi phí AI cho việc này:", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", "Lead mới vào CRM:"]) expect(fin).toContain(part);
+    for (const part of ["BÁO CÁO KẾT QUẢ", "TÌNH TRẠNG: Hoàn thành", "KẾT QUẢ TỪNG VIỆC", "SỐ LIỆU", "- Bước việc: 2/2 xong", "Chi phí AI cho việc này:", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", "Lead mới vào CRM:", "VIỆC ĐỘI AI ĐÃ LÀM", "ĐỊNH HƯỚNG TUẦN NÀY"]) expect(fin).toContain(part);
     expect(fin).toContain("chưa có số liệu"); // no synced data in the test DB → says so, never invents a number
     expect(await assignment(plan)).toMatchObject({ status: "done", report_count: 3 });
     expect(await assignmentSweep(org, new Date(Date.now() + 48 * H))).toBe(0);

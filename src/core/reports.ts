@@ -56,7 +56,8 @@ export async function buildKpiSnapshot(c: PoolClient, now = new Date()): Promise
   // Orders come from Sales confirming them in the CRM. The source can be connected (health ok) before the first order exists;
   // revenue stays N/A until then so the report never shows a 0 that only means "nobody has entered anything yet".
   const ordersLive = ordersAny.n > 0;
-  const adsKnown = (ads.n ?? 0) > 0;
+  // Ads are "known" once spend rows exist, or once both ad accounts are connected and syncing (no rows = nothing ran = 0 đ).
+  const adsKnown = (ads.n ?? 0) > 0 || (live("google_ads") && live("meta_ads"));
 
   const kpis: Kpi[] = [
     { key: "qualified_leads", label: "Lead đủ điều kiện (tháng)", value: crmLive ? qualified.n : null, unit: "count", source: "CRM nội bộ — Sales xác nhận", note: crmLive ? undefined : "CRM chưa được Sales đưa vào sử dụng" },
