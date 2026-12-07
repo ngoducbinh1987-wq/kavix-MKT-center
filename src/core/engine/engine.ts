@@ -14,6 +14,9 @@ import { scoreLead, productFit, nextActionFor, companyNextAction, LEAD_RULE_VERS
 import { ensureGoals, goalStatus, METRICS, type GoalStatus } from "./goals";
 import { runAllEvals, failingAgents, SUITE_VERSION } from "@/core/evals/suites";
 import { collectLessons, promoteLessons } from "./learning";
+import { checkHealth } from "./health";
+import { ensureWeeklyPlan } from "./plan";
+import { campaignFunnels, diagnoseCampaign } from "@/core/crm/funnel";
 
 export interface EngineConfig { enabled: boolean; interval_min: number; max_llm_workflows_per_day: number; max_articles_per_week: number; max_prospect_urls_per_run: number }
 export const ENGINE_DEFAULTS: EngineConfig = { enabled: true, interval_min: 15, max_llm_workflows_per_day: 2, max_articles_per_week: 2, max_prospect_urls_per_run: 10 };
@@ -136,6 +139,15 @@ async function detect(c: PoolClient, goals: GoalStatus[], today: string): Promis
                                    and not exists (select 1 from kmc.leads l where l.company_id = co.id) order by co.fit_score desc limit 10) x`)).rows[0];
   if (hot.n > 0) d.push({ kind: "prospects_to_approve", key: `prospects_to_approve:${today.slice(0, 4)}-w${isoWeek(today)}`, priority: 65, stateful: false, payload: { count: hot.n, names: hot.names } });
 
+  // Chiến dịch đang chạy không đạt KPI (1 sự kiện/vấn đề/chiến dịch/tuần).
+  const now = new Date(today + "T12:00:00+07:00");
+  for (const f of await campaignFunnels(c, true)) {
+    for (const i of diagnoseCampaign(f, now)) {
+      d.push({ kind: "campaign_underperforming", key: `campaign:${f.campaign_id}:${i.reason}:${today.slice(0, 4)}-w${isoWeek(today)}`, subject_type: "campaign", subject_id: f.campaign_id,
+        priority: i.reason === "spend_no_leads" ? 88 : i.reason === "spend_missing" ? 60 : 75, stateful: false, payload: { name: f.name, reason: i.reason, text: i.text } });
+    }
+  }
+
   for (const g of goals.filter((x) => x.behind)) {
     d.push({ kind: "goal_behind", key: `goal_behind:${g.id}:${today}`, subject_type: "goal", subject_id: g.id, priority: g.metric === "ai_cost_vnd" ? 95 : 70, stateful: false,
       payload: { metric: g.metric, period: g.period, target: g.target, actual: g.actual, expected: g.expected } });
@@ -175,6 +187,16 @@ async function act(c: PoolClient, e: Detection & { id: string }, x: ActCtx): Pro
       return { action: "notify", result: { to: "sales", count: p.count } };
     case "goal_behind":
       return goalAction(c, e, x);
+    case "campaign_underperforming": {
+      // Chẩn đoán + giao việc bằng code (W13, 0 đồng AI). Một lần chạy W13/chiến dịch/tuần dù có nhiều vấn đề.
+      const run = await createWorkflowRun(c, { orgId: x.orgId, workflowId: "W13", params: { campaign_id: e.subject_id, reason: p.reason, source: "engine:campaign_underperforming" },
+        createdBy: "agent:A01", runKey: `engine:W13:${e.subject_id}:${e.key.slice(e.key.lastIndexOf(":") + 1)}`, title: `Tối ưu chiến dịch: ${p.name}`, campaignId: e.subject_id });
+      return { action: "workflow", task_root_id: run.rootId, result: { status: p.text, workflow: "W13", duplicate: run.duplicate } };
+    }
+    case "health_issue": {
+      if (p.needs_ceo) await notifyOwner(c, x.orgId, "ceo", "Cảnh báo vận hành KMC", String(p.text), "/settings?tab=health", e.key, "ceo_decision");
+      return { action: p.needs_ceo ? "notify" : "none", result: { text: p.text, fixed: p.fixed }, needs_ceo: Boolean(p.needs_ceo) };
+    }
     default:
       return { action: "none", result: {} };
   }
@@ -270,13 +292,21 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     const goals = await Promise.all((await ensureGoals(c, orgId, now)).map((g) => goalStatus(c, g, now)));
     const today = new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
     const found = await detect(c, goals, today);
+    // Giám sát sức khỏe + tự phục hồi (code). Việc tự sửa được tính vào actions_code; không sửa được → sự kiện cần CEO.
+    for (const h of await checkHealth(c, now)) {
+      res.actions_code += h.fixed;
+      found.push({ kind: "health_issue", key: h.key, priority: h.needs_ceo ? 92 : 40, stateful: false, payload: { check: h.check, text: h.text, fixed: h.fixed, needs_ceo: h.needs_ceo } });
+    }
+    // Kế hoạch tuần (lượt đầu tiên của tuần), không gọi AI.
+    const planned = await ensureWeeklyPlan(c, orgId, goals, now, (role, t, body, link, key) => notifyOwner(c, orgId, role, t, body, link, key, "weekly_plan"));
+    if (planned) { res.actions_code += 1; res.notes.push(`Lập kế hoạch tuần: ${planned} việc`); }
     res.detected = found.length;
 
     const b = (await c.query("select limit_amount::float lim, (spent + reserved)::float used from kmc.budgets where scope = 'ai:month' and period_start = kmc.budget_period('ai:month') and approved_by is not null")).rows[0];
     const pace = b ? aiPace(Number(b.used), Number(b.lim), now) : null;
     const x: ActCtx = {
       orgId, cfg, notes: res.notes, paceOk: pace === null || pace <= 1.0, failing: await failingAgents(c),
-      llmRunsToday: Number((await c.query("select count(*) n from kmc.events where action = 'workflow' and acted_at > now() - interval '24 hours'")).rows[0].n),
+      llmRunsToday: Number((await c.query("select count(*) n from kmc.events where action = 'workflow' and kind <> 'campaign_underperforming' and acted_at > now() - interval '24 hours'")).rows[0].n),
       articlesThisWeek: Number((await c.query("select count(*) n from kmc.tasks where workflow_id = 'W03' and step_key = 'brief' and created_at > date_trunc('week', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh' and status <> 'cancelled'")).rows[0].n),
     };
 

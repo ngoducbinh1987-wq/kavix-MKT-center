@@ -61,7 +61,7 @@ export default async function Dashboard() {
           <table className="table"><tbody>
             <tr><td>Doanh nghiệp tiềm năng (có nguồn)</td><td>{d.prospects.reduce((s, r) => s + r.n, 0)} — {d.prospects.map((r) => `hạng ${r.tier}: ${r.n}`).join(", ") || "0"}</td></tr>
             <tr><td>Đã xác minh / được duyệt liên hệ</td><td>{d.prospects.reduce((s, r) => s + r.verified, 0)} / {d.prospects.reduce((s, r) => s + r.approved, 0)}</td></tr>
-            {["new", "qualified", "assigned", "quoted", "sample", "negotiating", "won", "lost"].map((s) => <tr key={s}><td>Lead: {STAGE_LABEL[s] ?? (s === "sample" ? "Đã gửi mẫu" : s === "negotiating" ? "Đàm phán" : s)}</td><td>{fn[s] ?? 0}</td></tr>)}
+            {["new", "qualified", "assigned", "rfq", "quoted", "sample", "negotiating", "won", "lost"].map((s) => <tr key={s}><td>Lead: {STAGE_LABEL[s] ?? s}</td><td>{fn[s] ?? 0}</td></tr>)}
             <tr><td>Báo giá đang chờ / mẫu đang chờ phản hồi</td><td>{d.money.quotes_open} / {d.money.samples_open}</td></tr>
           </tbody></table>
           <p className="muted">Theo tỉnh: {d.byProv.map((r) => `${r.p} ${r.n}${r.a ? ` (A: ${r.a})` : ""}`).join(" · ") || "chưa có"}</p>

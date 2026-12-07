@@ -43,6 +43,7 @@ export const PERMISSIONS = {
   "order.confirm": ["ceo", "sales"],
   "metrics.read": ALL,
   "metrics.import": ["ceo", "admin", "marketing"],
+  "campaign.manage": ["ceo", "marketing"],
   "report.read": ALL,
   "settings.read": ["ceo", "admin"],
   "budget.set": ["ceo"],

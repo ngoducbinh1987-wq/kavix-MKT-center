@@ -297,6 +297,75 @@ export async function confirmOrderAction(f: FormData) {
   }, u);
 }
 
+const SPEND_COLUMNS = ["spend", "cost", "spend_vnd", "chi_phi", "chi phí"];
+
+/** KMC V2: tạo chiến dịch (khóa UTM + KPI mục tiêu). Ngân sách trả phí > 0 chỉ CEO đặt được (budget_approved_by). */
+export async function createCampaignAction(f: FormData) {
+  const u = await requireAction("campaign.manage");
+  return runAction("/analytics", async () => {
+    const name = str(f, "name", 160), objective = str(f, "objective", 300), channel = str(f, "channel", 30);
+    const utm = str(f, "utm_campaign", 100).toLowerCase();
+    if (!name || !objective) throw new AppError("EMPTY", "Nhập tên và mục tiêu chiến dịch");
+    if (utm && !/^[a-z0-9][a-z0-9_.-]{1,99}$/.test(utm)) throw new AppError("BAD", "Mã UTM chỉ gồm chữ thường không dấu, số, -, _, .");
+    const nn = (k: string) => { const v = num(f, k); if (v !== null && (Number.isNaN(v) || v < 0)) throw new AppError("BAD", `Giá trị không hợp lệ: ${k}`); return v; };
+    const budget = nn("budget_vnd") ?? 0;
+    if (budget > 0 && u.role !== "ceo") throw new AppError("FORBIDDEN", "Ngân sách quảng cáo trả phí chỉ CEO đặt được", 403);
+    const start = str(f, "start_date", 10) || null, end = str(f, "end_date", 10) || null;
+    await db(u, async (c) => {
+      const r = await c.query(
+        `insert into kmc.campaigns (org_id, name, objective, channel, utm_campaign, product_line, start_date, end_date, target_leads, target_cpl_vnd, target_revenue_vnd, budget_vnd, budget_approved_by, status, created_by)
+         values ($1,$2,$3,$4,nullif($5,''),nullif($6,''),$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id`,
+        [u.orgId, name, objective, channel || null, utm, str(f, "product_line", 20), start, end, nn("target_leads"), nn("target_cpl_vnd"), nn("target_revenue_vnd"),
+          budget, budget > 0 ? u.userId : null, str(f, "status", 10) === "active" ? "active" : "draft", `user:${u.userId}`]);
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'campaign.create','campaign',$3,$4)",
+        [u.orgId, `user:${u.userId}`, r.rows[0].id, JSON.stringify({ name, utm, budget })]);
+    });
+    return `Đã tạo chiến dịch "${name}"${utm ? ` — gắn link bằng ?utm_campaign=${utm}` : ""}`;
+  }, u);
+}
+
+export async function campaignStatusAction(f: FormData) {
+  const u = await requireAction("campaign.manage");
+  return runAction("/analytics", async () => {
+    const id = str(f, "id", 40), to = str(f, "status", 12);
+    if (!["active", "paused", "done", "cancelled"].includes(to)) throw new AppError("BAD", "Trạng thái không hợp lệ");
+    await db(u, async (c) => {
+      const cur = (await c.query("select status, budget_vnd from kmc.campaigns where id = $1 for update", [id])).rows[0];
+      if (!cur) throw new AppError("NOT_FOUND", "Không tìm thấy chiến dịch", 404);
+      // Bật lại/chạy chiến dịch trả phí là chi tiền → chỉ CEO.
+      if (Number(cur.budget_vnd) > 0 && to === "active" && u.role !== "ceo") throw new AppError("FORBIDDEN", "Chạy chiến dịch trả phí cần CEO", 403);
+      await c.query("update kmc.campaigns set status = $2, updated_at = now() where id = $1", [id, to]);
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'campaign.status','campaign',$3,$4)",
+        [u.orgId, `user:${u.userId}`, id, JSON.stringify({ from: cur.status, to })]);
+    });
+    return "Đã cập nhật trạng thái chiến dịch";
+  }, u);
+}
+
+/** Nhập tay chi tiêu một ngày cho chiến dịch (bắt buộc ghi nguồn). */
+export async function campaignSpendAction(f: FormData) {
+  const u = await requireAction("metrics.import");
+  return runAction("/analytics", async () => {
+    const id = str(f, "id", 40), date = str(f, "date", 10), source = str(f, "source_ref", 300);
+    const amount = num(f, "amount_vnd");
+    if (!date || isNaN(Date.parse(date))) throw new AppError("BAD", "Chọn ngày");
+    if (amount === null || Number.isNaN(amount) || amount < 0) throw new AppError("BAD", "Nhập số tiền ≥ 0");
+    if (!source) throw new AppError("EMPTY", "Ghi rõ nguồn (hóa đơn, báo cáo tài khoản QC, người nhập)");
+    await db(u, async (c) => {
+      const camp = (await c.query("select channel from kmc.campaigns where id = $1", [id])).rows[0];
+      if (!camp) throw new AppError("NOT_FOUND", "Không tìm thấy chiến dịch", 404);
+      await c.query(
+        `insert into kmc.metrics_daily (org_id, date, channel, campaign_id, metric_name, dimension, value, source_ref, synced_at, coverage) values ($1,$2,$3,$4,$7,'',$5,$6, now(),'full')
+         on conflict (org_id, date, channel, coalesce(campaign_id, '00000000-0000-0000-0000-000000000000'::uuid), metric_name, dimension) do update set value = excluded.value, source_ref = excluded.source_ref, synced_at = now()`,
+        [u.orgId, date, camp.channel || "manual", id, amount, `${source} (nhập tay: user ${u.userId})`,
+          ["google_ads", "meta_ads", "zalo", "tiktok"].includes(camp.channel) ? "ad_spend_vnd" : "spend"]);
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'campaign.spend','campaign',$3,$4)",
+        [u.orgId, `user:${u.userId}`, id, JSON.stringify({ date, amount, source })]);
+    });
+    return "Đã ghi chi tiêu";
+  }, u);
+}
+
 export async function importMetricsAction(f: FormData) {
   const u = await requireAction("metrics.import");
   return runAction("/analytics", async () => {
@@ -312,14 +381,18 @@ export async function importMetricsAction(f: FormData) {
       for (const r of rows.slice(0, 20000)) {
         const date = r.date ?? r["ngày"] ?? r.ngay;
         if (!date || isNaN(Date.parse(date))) continue;
-        for (const [k, v] of Object.entries(r)) {
-          if (["date", "ngày", "ngay", "dimension"].includes(k)) continue;
+        // Cột chiến dịch (utm_campaign / campaign) → gắn chi phí vào chiến dịch theo khóa UTM. Không khớp → để trống, không đoán.
+        const campKey = (r.utm_campaign ?? r.campaign ?? "").trim().toLowerCase();
+        const campaignId = campKey ? ((await c.query("select id from kmc.campaigns where lower(utm_campaign) = $1", [campKey])).rows[0]?.id ?? null) : null;
+        for (const [k0, v] of Object.entries(r)) {
+          if (["date", "ngày", "ngay", "dimension", "utm_campaign", "campaign"].includes(k0)) continue;
+          const k = SPEND_COLUMNS.includes(k0.toLowerCase()) ? "ad_spend_vnd" : k0;
           const val = v === "" ? null : Number(String(v).replace(/[%,]/g, ""));
           if (val !== null && Number.isNaN(val)) continue;
           await c.query(
-            `insert into kmc.metrics_daily (org_id, date, channel, metric_name, dimension, value, source_ref, synced_at, coverage) values ($1,$2,$3,$4,$5,$6,$7, now(), $8)
+            `insert into kmc.metrics_daily (org_id, date, channel, campaign_id, metric_name, dimension, value, source_ref, synced_at, coverage) values ($1,$2,$3,$9,$4,$5,$6,$7, now(), $8)
              on conflict (org_id, date, channel, coalesce(campaign_id, '00000000-0000-0000-0000-000000000000'::uuid), metric_name, dimension) do update set value = excluded.value, source_ref = excluded.source_ref, synced_at = now(), coverage = excluded.coverage`,
-            [u.orgId, date, channel, k, r.dimension ?? "", val, source, val === null ? "missing" : "full"],
+            [u.orgId, date, channel, k, r.dimension ?? "", val, source, val === null ? "missing" : "full", campaignId],
           );
           n++;
         }

@@ -5,16 +5,20 @@ import { can, type Role } from "@/lib/rbac";
 import { normalizePhone } from "./dealer/normalize";
 import { normalizeProvince } from "./dealer/provinces";
 
-export const STAGES = ["new", "qualifying", "qualified", "assigned", "quoted", "won", "lost", "opted_out"] as const;
+export const STAGES = ["new", "qualifying", "qualified", "assigned", "rfq", "quoted", "sample", "negotiating", "won", "lost", "opted_out"] as const;
 export const STAGE_LABEL: Record<string, string> = {
-  new: "Mới", qualifying: "Đang xác minh", qualified: "Đủ điều kiện", assigned: "Đã giao Sales", quoted: "Đã báo giá", won: "Thắng", lost: "Thua", opted_out: "Từ chối liên hệ",
+  new: "Mới", qualifying: "Đang xác minh", qualified: "Đủ điều kiện", assigned: "Đã giao Sales", rfq: "Yêu cầu báo giá", quoted: "Đã báo giá",
+  sample: "Đã gửi mẫu", negotiating: "Đàm phán", won: "Thắng", lost: "Thua", opted_out: "Từ chối liên hệ",
 };
 const ALLOWED: Record<string, string[]> = {
-  new: ["qualifying", "qualified", "assigned", "lost", "opted_out"],
-  qualifying: ["qualified", "lost", "opted_out"],
-  qualified: ["assigned", "quoted", "lost", "opted_out"],
-  assigned: ["qualifying", "qualified", "quoted", "lost", "opted_out"],
-  quoted: ["won", "lost", "opted_out"],
+  new: ["qualifying", "qualified", "assigned", "rfq", "lost", "opted_out"],
+  qualifying: ["qualified", "rfq", "lost", "opted_out"],
+  qualified: ["assigned", "rfq", "quoted", "lost", "opted_out"],
+  assigned: ["qualifying", "qualified", "rfq", "quoted", "lost", "opted_out"],
+  rfq: ["quoted", "lost", "opted_out"],
+  quoted: ["sample", "negotiating", "won", "lost", "opted_out"],
+  sample: ["negotiating", "quoted", "won", "lost", "opted_out"],
+  negotiating: ["won", "lost", "opted_out"],
   won: [], lost: ["qualifying"], opted_out: [],
 };
 

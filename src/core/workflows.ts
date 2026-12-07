@@ -70,6 +70,12 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
       { key: "materials", agent: "A11", title: "Ghi chú vật liệu chế tạo cáp", objective: "Giải thích vật liệu dùng trong spec KAVIX bằng lời dễ hiểu, gắn số liệu MES", deps: [], acceptance: ["Chỉ vật liệu có trong spec KAVIX", "Tách số liệu MES và kiến thức chung"], maxCostVnd: 15000, dueHours: 48 },
     ],
   },
+  W13: {
+    id: "W13", name: "Tối ưu chiến dịch không đạt KPI", phase: "P0",
+    steps: [
+      { key: "optimize", agent: "A01", title: "Chẩn đoán và giao việc tối ưu", objective: "Chẩn đoán bước phễu rơi bằng số liệu thật; giao việc trong quyền; việc vượt quyền trình CEO", deps: [], acceptance: ["Chẩn đoán có số liệu từ v_campaign_funnel", "Việc ngân sách/quảng cáo/giá → approval CEO", "Không gọi AI"], maxCostVnd: 0, dueHours: 4 },
+    ],
+  },
 };
 
 export interface CreateRunInput {

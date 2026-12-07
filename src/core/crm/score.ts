@@ -55,7 +55,7 @@ export interface ScorePart { part: string; points: number; max: number; reason: 
 export interface LeadScore { score: number; band: "nóng" | "ấm" | "lạnh"; parts: ScorePart[]; product_fit: ProductLine[]; input_hash: string; rule_version: string }
 
 const INTENT: Record<string, number> = { rfq: 30, project: 25, dealer_application: 25, manual: 15, contact: 10 };
-const STAGE_BONUS: Record<string, number> = { quoted: 10, sample: 15, negotiating: 20 };
+const STAGE_BONUS: Record<string, number> = { rfq: 8, quoted: 10, sample: 15, negotiating: 20 };
 
 export function scoreLead(l: LeadInput, targets: string[], now = new Date()): LeadScore {
   const parts: ScorePart[] = [];
@@ -95,6 +95,7 @@ export function nextActionFor(stage: string, products: ProductLine[], hasPhone: 
     case "new": return { action: hasPhone ? `Gọi xác minh nhu cầu (${p})` : "Bổ sung số điện thoại / email để liên hệ", dueHours: 4 };
     case "qualifying": return { action: `Chốt nhu cầu, số lượng, công trình (${p})`, dueHours: 24 };
     case "qualified": case "assigned": return { action: `Lập và gửi báo giá ${p}`, dueHours: 48 };
+    case "rfq": return { action: `Lập báo giá ${p} theo yêu cầu khách (giá theo bảng đã duyệt)`, dueHours: 24 };
     case "quoted": return { action: "Gọi theo dõi báo giá, hỏi phản hồi về giá", dueHours: 72 };
     case "sample": return { action: "Hỏi phản hồi mẫu (chất lượng, đóng gói, giá)", dueHours: 168 };
     case "negotiating": return { action: "Chốt điều kiện và đơn hàng", dueHours: 120 };
