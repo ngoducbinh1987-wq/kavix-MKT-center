@@ -109,6 +109,9 @@ describe("A02 tín hiệu thị trường → giao việc (code)", () => {
     expect(co[0].flags.join()).toMatch(/tín hiệu thị trường A02/);
     const again = await db((c) => saveSignals(c, orgId, null, kept as never, "2026-12-08", NOW));
     expect(again.signals).toBe(0);
+    const old = await db((c) => saveSignals(c, orgId, null, [{ type: "project", title: "KCN Y khởi công", province: "Thái Nguyên", summary: "Khởi công KCN Y 675 ha", source_url: "https://vietnambiz.vn/kcn-y", date: "2026-01-01", action: "Sales tìm nhà thầu" }] as never, "2026-12-08", NOW));
+    expect(old.signals).toBe(0);   // tin dự án 341 ngày trước: ghi lại nhưng không giao việc
+    expect((await q<{ status: string; confidence: string }>(orgId, "select status, confidence from kmc.market_signals where source_url = 'https://vietnambiz.vn/kcn-y'"))[0].status).toBe("expired");
   });
 });
 

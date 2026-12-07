@@ -44,7 +44,7 @@ export function confidenceOf(url: string, date: string | null | undefined, kind:
   const h = hostOf(url);
   let v: number, src: string;
   if (/\.gov\.vn$|muasamcong|dauthau\.mpi/.test(h)) { v = 0.9; src = "cơ quan nhà nước"; }
-  else if (/(vnexpress|tuoitre|thanhnien|baodautu|vneconomy|cafef|baoxaydung|nhandan|vietnamplus|vtv|^bao[a-z]+\.(vn|com\.vn)|dantri|tienphong|laodong|congthuong|kinhtedothi)/.test(h)) { v = 0.75; src = "báo chí"; }
+  else if (/(vnexpress|tuoitre|thanhnien|baodautu|vneconomy|cafef|baoxaydung|nhandan|vietnamplus|vtv|^bao[a-z]+\.(vn|com\.vn)|dantri|tienphong|laodong|congthuong|kinhtedothi|vietnambiz|baochinhphu|thanhtra|giaoducthoidai|znews|zingnews|vov|vtc|^vietnam\\.vn|vneconomy|tapchixaydung)/.test(h)) { v = 0.75; src = "báo chí"; }
   else if (/(masothue|hosocongty|thongtindoanhnghiep|infodoanhnghiep|trangvang|yellowpages)/.test(h)) { v = 0.65; src = "danh bạ doanh nghiệp"; }
   else if (/(blog|forum|diendan|webtretho|reddit)/.test(h)) { v = 0.35; src = "diễn đàn/blog"; }
   else { v = 0.55; src = "trang doanh nghiệp/khác"; }
@@ -119,6 +119,8 @@ export async function saveSignals(c: PoolClient, orgId: string, taskId: string |
     const conf = confidenceOf(x.source_url, x.date, kind, now);
     const r = routeOf(kind);
     const date = x.date && /^\d{4}-\d{2}-\d{2}$/.test(x.date) ? x.date : null;
+    // Dự án/gói thầu cũ hơn 180 ngày: vẫn ghi để tra cứu nhưng không giao việc (lần chạy thật 07/12: tin khởi công KCN 344 ngày trước thành việc của Sales).
+    const stale = (kind === "project" || kind === "tender") && date !== null && now.getTime() - Date.parse(date + "T00:00:00Z") > 180 * 86_400_000;
     let linked: string | null = null;
     if ((kind === "contractor" || kind === "distributor") && x.company_name && x.province && conf.value >= 0.5) {
       const res = await ingestDiscovered(c, orgId, [{ legal_name: x.company_name, province: x.province, category: x.customer_category ?? (kind === "distributor" ? "dai_ly_vat_tu_dien" : "nha_thau_pccc"),
@@ -132,9 +134,9 @@ export async function saveSignals(c: PoolClient, orgId: string, taskId: string |
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now() + make_interval(days => $15), $16, $17, $18, $19, $20, $21)
        on conflict (org_id, hash) do nothing returning id`,
       [orgId, kind, x.title.slice(0, 240), x.summary.length >= 10 ? x.summary : `${x.summary} (${x.title})`, x.province ?? null, x.customer_category ?? null, x.product_line ?? null,
-        x.source_url, hostOf(x.source_url), date, conf.value, conf.basis, x.action, r.agent, r.days, linked ? "in_progress" : "new", linked ? "company" : null, linked, taskId,
+        x.source_url, hostOf(x.source_url), date, conf.value, conf.basis, x.action, r.agent, r.days, stale ? "expired" : linked ? "in_progress" : "new", linked ? "company" : null, linked, taskId,
         SCAN_RULE_VERSION, sha256(normUrl(x.source_url) + "|" + x.title)]);
-    if (ins.rowCount) { signals++; routed[r.agent] = (routed[r.agent] ?? 0) + 1; }
+    if (ins.rowCount && !stale) { signals++; routed[r.agent] = (routed[r.agent] ?? 0) + 1; }
     if (kind === "competitor" || kind === "regulation") {
       const body = `${x.summary}\n\nNguồn: ${x.source_url}${x.date ? ` (${x.date})` : ""}\nĐộ tin cậy: ${conf.value} — ${conf.basis}\nĐề xuất: ${x.action}\n(A02 tự tìm ${day}, CHƯA XÁC MINH — cần người duyệt trước khi dùng làm căn cứ công bố)`;
       const n = await c.query(
@@ -146,7 +148,8 @@ export async function saveSignals(c: PoolClient, orgId: string, taskId: string |
     }
   }
   // Gợi ý cho A07 (tỉnh × nhóm khách) từ dự án/gói thầu: A07 tìm nhà thầu/đại lý quanh dự án ở lượt tới.
-  const hints = kept.filter((x) => ["project", "tender"].includes(kindOf(x)) && x.province && x.customer_category).map((x) => ({ province: x.province, category: x.customer_category, why: x.title.slice(0, 120), url: x.source_url }));
+  const fresh = (x: ScanItem) => !x.date || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || now.getTime() - Date.parse(x.date + "T00:00:00Z") <= 180 * 86_400_000;
+  const hints = kept.filter((x) => ["project", "tender"].includes(kindOf(x)) && x.province && x.customer_category && fresh(x)).map((x) => ({ province: x.province, category: x.customer_category, why: x.title.slice(0, 120), url: x.source_url }));
   if (hints.length) await c.query(
     `insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'discover_hints',$2,'approved','agent:A02')
      on conflict (org_id, key) do update set value = (coalesce(kmc.org_settings.value,'[]'::jsonb) || excluded.value), updated_by = 'agent:A02', updated_at = now()`,
