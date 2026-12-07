@@ -5,6 +5,7 @@
    not killed mid-call. If it is anyway, the lease expires and the reaper re-queues the task (at-least-once, idempotent steps). */
 import { escalateStaleApprovals, a01SweepEscalations } from "@/core/escalation";
 import { syncMes } from "@/core/mes";
+import { runEngine } from "@/core/engine/engine";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds } from "./runner";
 import { syncGoogle } from "@/core/sync";
 import { emailNotifications } from "@/core/mailer";
@@ -12,7 +13,7 @@ import { emailNotifications } from "@/core/mailer";
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
 
-export interface TickResult { reaped: number; schedules: number; outbox: number; batch_submitted: number; batch_done: number; tasks: number; synced: number; emailed: number; ms: number; errors: string[] }
+export interface TickResult { engine: number; reaped: number; schedules: number; outbox: number; batch_submitted: number; batch_done: number; tasks: number; synced: number; emailed: number; ms: number; errors: string[] }
 
 async function drainReady(t0: number, windowMs: number, max: number, errors: string[]): Promise<number> {
   let n = 0;
@@ -44,6 +45,8 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     return n;
   }, 0);
   await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);
+  // KMC 2.0: phát hiện sự kiện + lập việc (SQL/rule, không gọi AI). Việc AI nó tạo chạy ngay ở bước dưới.
+  const engine = await step("engine", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await runEngine(id)).new_events; return n; }, 0);
   const tasks = await drainReady(t0, opts.windowMs ?? START_WINDOW_MS, opts.maxTasks ?? MAX_TASKS, errors);
   await step("escalation", async () => {
     let n = 0;
@@ -56,7 +59,7 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     for (const id of await defaultOrgIds()) n += await emailNotifications(id);
     return n;
   }, 0);
-  return { reaped, schedules, outbox, batch_submitted: b.submitted, batch_done: b.completed, tasks, synced, emailed, ms: Date.now() - t0, errors };
+  return { engine, reaped, schedules, outbox, batch_submitted: b.submitted, batch_done: b.completed, tasks, synced, emailed, ms: Date.now() - t0, errors };
 }
 
 /** Fast path after an event: only run ready tasks (no maintenance), short window. Never throws. */

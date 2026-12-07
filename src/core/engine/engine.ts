@@ -1,0 +1,287 @@
+/* KMC 2.0 Autonomous Engine.
+   Chạy trong worker (mỗi 15 phút, cấu hình được). Toàn bộ phát hiện + lập việc bằng SQL/rule: KHÔNG gọi AI.
+   AI chỉ chạy khi engine tạo workflow (W02/W03) — và chỉ khi có dữ liệu mới, còn ngân sách, chưa vượt trần ngày.
+   Không liên hệ khách hàng: mọi hành động với khách là việc của người (Sales), engine chỉ nhắc.
+   Tắt: org_settings.autonomy_engine.enabled = false. */
+import type { PoolClient } from "pg";
+import { withOrg } from "@/lib/db";
+import { createWorkflowRun } from "@/core/workflows";
+import { aiPace } from "@/core/economics";
+import { proposeSeoKeywords, loadSeoSignals } from "@/agents/research_director";
+import { getScoreTargets } from "@/core/dealer/import";
+import { scoreLead, productFit, nextActionFor, companyNextAction, LEAD_RULE_VERSION, type ProductLine } from "@/core/crm/score";
+import { ensureGoals, goalStatus, METRICS, type GoalStatus } from "./goals";
+
+export interface EngineConfig { enabled: boolean; interval_min: number; max_llm_workflows_per_day: number; max_articles_per_week: number; max_prospect_urls_per_run: number }
+export const ENGINE_DEFAULTS: EngineConfig = { enabled: true, interval_min: 15, max_llm_workflows_per_day: 2, max_articles_per_week: 2, max_prospect_urls_per_run: 10 };
+
+export interface Detection { kind: string; key: string; subject_type?: string; subject_id?: string | null; priority: number; payload: Record<string, unknown>; stateful: boolean }
+
+export interface EngineResult {
+  ran: boolean; reason?: string; run_id?: string;
+  detected: number; new_events: number; actions_code: number; actions_notify: number; workflows_created: number; resolved: number; skipped_budget: number;
+  notes: string[];
+}
+
+async function loadConfig(c: PoolClient): Promise<EngineConfig> {
+  const v = (await c.query("select value from kmc.org_settings where key = 'autonomy_engine'")).rows[0]?.value ?? {};
+  return { ...ENGINE_DEFAULTS, ...v };
+}
+
+/** Gửi thông báo trong ứng dụng cho vai trò phụ trách (theo acting_roles; thiếu người → CEO trong ứng dụng, không email). */
+export async function notifyOwner(c: PoolClient, orgId: string, roleIn: string, title: string, body: string, link: string, key: string, kind = "engine_action"): Promise<number> {
+  const acting = (await c.query("select value from kmc.org_settings where key = 'acting_roles'")).rows[0]?.value as Record<string, string> | undefined;
+  const role = acting?.[roleIn] ?? roleIn;
+  const ins = (r: string, k: string) => c.query(
+    `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+     select $1, u.id, $2, $3, $4, $5, $6 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = $7 on conflict do nothing`,
+    [orgId, kind, title.slice(0, 200), body.slice(0, 3000), link, k, r]);
+  let n = (await ins(role, key)).rowCount ?? 0;
+  if (!n && role !== "ceo") n = (await ins("ceo", `${key}:ceo`)).rowCount ?? 0;
+  return n;
+}
+
+// ---------------------------------------------------------------- 1. Hành động bằng code (không tạo việc, không AI)
+
+/** Chấm điểm lại lead khi dữ liệu đầu vào đổi (so input_hash) + điền sản phẩm phù hợp + hành động tiếp theo nếu trống. */
+export async function rescoreLeads(c: PoolClient): Promise<number> {
+  const targets = (await getScoreTargets(c)).primary;
+  const rows = (await c.query(`
+    select l.*, co.legal_name company_name, co.fit_score company_fit, co.category company_category,
+           greatest(l.created_at, (select max(e.created_at) from kmc.lead_events e where e.lead_id = l.id and e.event_type in ('stage_change','note','rfq','created'))) as last_act
+      from kmc.leads l left join kmc.companies co on co.id = l.company_id
+     where l.stage not in ('won','lost','opted_out') order by l.updated_at desc limit 300`)).rows;
+  let n = 0;
+  for (const l of rows) {
+    const s = scoreLead({ ...l, last_activity_at: l.last_act }, targets);
+    const na = !l.next_action ? nextActionFor(l.stage, s.product_fit, !!l.contact_phone) : null;
+    if (l.score_breakdown?.input_hash === s.input_hash && !na) continue;
+    await c.query(
+      `update kmc.leads set lead_score = $2, score_breakdown = $3, product_fit = $4, last_activity_at = $5,
+              next_action = coalesce(next_action, $6), next_action_at = coalesce(next_action_at, case when $6::text is null then null else now() + make_interval(hours => $7) end)
+        where id = $1`,
+      [l.id, s.score, JSON.stringify({ parts: s.parts, band: s.band, input_hash: s.input_hash, rule_version: LEAD_RULE_VERSION, scored_at: new Date().toISOString() }),
+        s.product_fit, l.last_act, na?.action ?? null, na?.dueHours ?? 0]);
+    n++;
+  }
+  return n;
+}
+
+/** Doanh nghiệp tiềm năng: sản phẩm phù hợp + hành động tiếp theo cho Sales (chỉ khi còn trống). */
+export async function enrichCompanies(c: PoolClient): Promise<number> {
+  const rows = (await c.query(`
+    select co.*, exists (select 1 from kmc.leads l where l.company_id = co.id) has_lead,
+           (select string_agg(e.fact, ' ') from kmc.company_evidence e where e.company_id = co.id) facts
+      from kmc.companies co where co.status not in ('rejected','merged') and (co.product_fit = '{}' or co.next_action is null) limit 500`)).rows;
+  let n = 0;
+  for (const co of rows) {
+    const fit = productFit(co.category, `${co.legal_name} ${co.description ?? ""} ${co.facts ?? ""}`);
+    const na = companyNextAction({ tier: co.tier, needs_verification: co.needs_verification, outreach_approved: co.outreach_approved, has_lead: co.has_lead }, fit);
+    await c.query(`update kmc.companies set product_fit = $2, next_action = coalesce(next_action, $3),
+                     next_action_at = coalesce(next_action_at, case when $3::text is null then null else now() + make_interval(hours => $4) end) where id = $1`,
+      [co.id, fit, na?.action ?? null, na?.dueHours ?? 0]);
+    n++;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- 2. Bộ phát hiện sự kiện (SQL)
+
+async function detect(c: PoolClient, goals: GoalStatus[], today: string): Promise<Detection[]> {
+  const d: Detection[] = [];
+  for (const r of (await c.query(`select id, coalesce(contact_name, need, 'lead') label, province, sla_due_at from kmc.leads
+                                    where stage in ('new','qualifying') and sla_due_at < now()`)).rows)
+    d.push({ kind: "lead_sla_overdue", key: `lead_sla:${r.id}`, subject_type: "lead", subject_id: r.id, priority: 90, stateful: true,
+      payload: { label: r.label, province: r.province, due: r.sla_due_at } });
+
+  for (const r of (await c.query(`select id, coalesce(contact_name, need, 'lead') label, next_action, next_action_at, lead_score from kmc.leads
+                                    where stage not in ('won','lost','opted_out') and next_action_at < now() and not (stage in ('new','qualifying') and sla_due_at < now())`)).rows)
+    d.push({ kind: "lead_action_due", key: `lead_action:${r.id}:${new Date(r.next_action_at).toISOString().slice(0, 13)}`, subject_type: "lead", subject_id: r.id,
+      priority: 60 + Math.round((r.lead_score ?? 0) / 5), stateful: true, payload: { label: r.label, action: r.next_action, due: r.next_action_at } });
+
+  for (const r of (await c.query(`select q.id, q.quote_ref, q.lead_id, q.sent_at from kmc.quotes q
+                                    where q.status = 'sent' and q.sent_at < now() - interval '3 days'
+                                      and not exists (select 1 from kmc.lead_events e where e.lead_id = q.lead_id and e.created_at > q.sent_at)`)).rows)
+    d.push({ kind: "quote_followup", key: `quote_followup:${r.id}`, subject_type: "lead", subject_id: r.lead_id, priority: 85, stateful: true, payload: { quote_ref: r.quote_ref, sent_at: r.sent_at } });
+
+  for (const r of (await c.query(`select s.id, s.lead_id, s.product_code, s.sent_at from kmc.samples s
+                                    where s.status = 'sent' and s.sent_at < now() - interval '7 days' and s.result is null`)).rows)
+    d.push({ kind: "sample_feedback", key: `sample_feedback:${r.id}`, subject_type: "lead", subject_id: r.lead_id, priority: 80, stateful: true, payload: { product: r.product_code, sent_at: r.sent_at } });
+
+  const hot = (await c.query(`select count(*)::int n, string_agg(legal_name, '; ' order by fit_score desc) names from (
+                                select co.legal_name, co.fit_score from kmc.companies co
+                                 where co.tier = 'A' and not co.outreach_approved and not co.needs_verification and co.status not in ('rejected','merged')
+                                   and not exists (select 1 from kmc.leads l where l.company_id = co.id) order by co.fit_score desc limit 10) x`)).rows[0];
+  if (hot.n > 0) d.push({ kind: "prospects_to_approve", key: `prospects_to_approve:${today.slice(0, 4)}-w${isoWeek(today)}`, priority: 65, stateful: false, payload: { count: hot.n, names: hot.names } });
+
+  for (const g of goals.filter((x) => x.behind)) {
+    d.push({ kind: "goal_behind", key: `goal_behind:${g.id}:${today}`, subject_type: "goal", subject_id: g.id, priority: g.metric === "ai_cost_vnd" ? 95 : 70, stateful: false,
+      payload: { metric: g.metric, period: g.period, target: g.target, actual: g.actual, expected: g.expected } });
+  }
+  return d;
+}
+
+function isoWeek(iso: string): number {
+  const d = new Date(iso + "T00:00:00Z"); const day = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - day + 3);
+  const first = new Date(Date.UTC(d.getUTCFullYear(), 0, 4));
+  return 1 + Math.round(((d.getTime() - first.getTime()) / 86_400_000 - 3 + ((first.getUTCDay() + 6) % 7)) / 7);
+}
+
+// ---------------------------------------------------------------- 3. Lập việc / hành động cho từng sự kiện
+
+interface ActCtx { orgId: string; cfg: EngineConfig; llmRunsToday: number; articlesThisWeek: number; paceOk: boolean; notes: string[] }
+type Act = { action: "notify" | "workflow" | "none"; result: Record<string, unknown>; task_root_id?: string | null; needs_ceo?: boolean; skipped_budget?: boolean };
+
+async function act(c: PoolClient, e: Detection & { id: string }, x: ActCtx): Promise<Act> {
+  const link = e.subject_type === "lead" && e.subject_id ? `/crm/leads/${e.subject_id}` : "/crm";
+  const p = e.payload as Record<string, unknown>;
+  switch (e.kind) {
+    case "lead_sla_overdue":
+      await notifyOwner(c, x.orgId, "sales", `Lead quá hạn phản hồi: ${p.label}`, `Lead ${p.label}${p.province ? ` (${p.province})` : ""} đã quá hạn liên hệ đầu tiên. Gọi ngay hoặc cập nhật trạng thái.`, link, e.key, "lead_unassigned");
+      return { action: "notify", result: { to: "sales" } };
+    case "lead_action_due":
+      await notifyOwner(c, x.orgId, "sales", `Đến hạn: ${p.action}`, `Lead ${p.label}: ${p.action}. Làm xong thì cập nhật giai đoạn để hệ thống đặt bước tiếp theo.`, link, e.key);
+      return { action: "notify", result: { to: "sales" } };
+    case "quote_followup":
+      await notifyOwner(c, x.orgId, "sales", `Theo dõi báo giá ${p.quote_ref}`, `Báo giá ${p.quote_ref} gửi hơn 3 ngày chưa có phản hồi. Gọi hỏi khách và ghi phản hồi vào lead.`, link, e.key);
+      return { action: "notify", result: { to: "sales" } };
+    case "sample_feedback":
+      await notifyOwner(c, x.orgId, "sales", `Hỏi phản hồi mẫu ${p.product}`, `Mẫu ${p.product} gửi hơn 7 ngày chưa có phản hồi. Ghi kết quả (tốt / trung bình / không đạt) để hệ thống học.`, link, e.key);
+      return { action: "notify", result: { to: "sales" } };
+    case "prospects_to_approve":
+      await notifyOwner(c, x.orgId, "sales", `${p.count} doanh nghiệp hạng A chờ duyệt liên hệ`, `Hạng A, đã xác minh, chưa liên hệ: ${p.names}. Duyệt ở CRM để Sales gọi giới thiệu.`, "/crm?tier=A", e.key);
+      return { action: "notify", result: { to: "sales", count: p.count } };
+    case "goal_behind":
+      return goalAction(c, e, x);
+    default:
+      return { action: "none", result: {} };
+  }
+}
+
+async function goalAction(c: PoolClient, e: Detection & { id: string }, x: ActCtx): Promise<Act> {
+  const p = e.payload as { metric: keyof typeof METRICS; period: string; target: number; actual: number; expected: number };
+  const label = METRICS[p.metric];
+  const status = `${label}: ${Math.round(p.actual).toLocaleString("vi-VN")} / ${Math.round(p.target).toLocaleString("vi-VN")} (lẽ ra ~${Math.round(p.expected).toLocaleString("vi-VN")} theo nhịp ${p.period === "week" ? "tuần" : "tháng"})`;
+  const llmBlocked = !x.paceOk ? "chi AI đang vượt nhịp tháng" : x.llmRunsToday >= x.cfg.max_llm_workflows_per_day ? `đã đủ ${x.cfg.max_llm_workflows_per_day} việc dùng AI hôm nay` : null;
+
+  if (p.metric === "articles_published") {
+    if (x.articlesThisWeek >= x.cfg.max_articles_per_week) return { action: "none", result: { status, reason: "đã đủ số bài/tuần" } };
+    if (llmBlocked) return { action: "none", result: { status, reason: llmBlocked }, skipped_budget: true };
+    const sig = await loadSeoSignals(c);
+    const pr = proposeSeoKeywords("", sig);
+    const prop = pr.run;
+    if (!prop) {
+      await notifyOwner(c, x.orgId, "marketing", "Chưa có từ khóa viết được", `${status}. ${pr.notes.join(" ") || "Chưa có từ khóa mới từ Search Console."}`, "/knowledge", `${e.key}:nokw`);
+      return { action: "notify", result: { status, reason: "không có từ khóa" } };
+    }
+    const run = await createWorkflowRun(c, { orgId: x.orgId, workflowId: "W03", params: { keyword: prop.keyword, audience: prop.audience, source: "engine:goal_behind" },
+      createdBy: "agent:A01", runKey: `engine:W03:${prop.keyword}`, title: `Bài theo mục tiêu: ${prop.keyword}` });
+    if (!run.duplicate) { x.llmRunsToday++; x.articlesThisWeek++; }
+    return { action: "workflow", task_root_id: run.rootId, result: { status, workflow: "W03", keyword: prop.keyword, source: prop.source, duplicate: run.duplicate } };
+  }
+
+  if (p.metric === "companies_verified") {
+    const urls = await unprocessedProspectUrls(c, x.cfg.max_prospect_urls_per_run);
+    if (urls.length) {
+      if (llmBlocked) return { action: "none", result: { status, reason: llmBlocked }, skipped_budget: true };
+      const run = await createWorkflowRun(c, { orgId: x.orgId, workflowId: "W02", params: { company_urls: urls, source_name: "engine:prospect_sources" },
+        createdBy: "agent:A01", runKey: `engine:W02:${urls.join("|").slice(0, 400)}`, title: `Lập hồ sơ ${urls.length} doanh nghiệp từ nguồn công khai` });
+      if (!run.duplicate) x.llmRunsToday++;
+      return { action: "workflow", task_root_id: run.rootId, result: { status, workflow: "W02", urls: urls.length } };
+    }
+    await notifyOwner(c, x.orgId, "sales", "Cần nguồn doanh nghiệp tiềm năng", `${status}. Đã xử lý hết nguồn công khai. Tải CSV doanh nghiệp (tên, tỉnh, URL nguồn) ở CRM → Nhập, hoặc thêm URL danh bạ ở Cài đặt.`, "/crm?tab=import", `goal_src:${e.subject_id}:${e.key.slice(-10, -3)}`);
+    return { action: "notify", result: { status, reason: "hết nguồn" } };
+  }
+
+  if (p.metric === "ai_cost_vnd") return { action: "none", result: { status, reason: "A01 xử lý trong a01Economics (tắt bước AI tùy chọn)" } };
+
+  // Chỉ số bán hàng chậm: nhắc Sales (trong ứng dụng), có trong báo cáo ngày. Không tự liên hệ khách.
+  const role = ["leads_new"].includes(p.metric) ? "marketing" : "sales";
+  await notifyOwner(c, x.orgId, role, `Chậm nhịp: ${label}`, status, "/dashboard", e.key);
+  return { action: "notify", result: { status, to: role } };
+}
+
+/** URL danh bạ/doanh nghiệp công khai (org_settings.prospect_sources) chưa có trong company_evidence. */
+export async function unprocessedProspectUrls(c: PoolClient, limit: number): Promise<string[]> {
+  const v = (await c.query("select value from kmc.org_settings where key = 'prospect_sources'")).rows[0]?.value;
+  const urls: string[] = (Array.isArray(v?.urls) ? v.urls : []).map((u: unknown) => (typeof u === "string" ? u : (u as { url?: string })?.url)).filter((u: unknown): u is string => typeof u === "string" && /^https?:\/\//.test(u));
+  if (!urls.length) return [];
+  const done = new Set((await c.query(`select distinct source_url from kmc.company_evidence where source_url = any($1)
+                                        union select distinct jsonb_array_elements_text(input_json->'company_urls') from kmc.tasks where workflow_id = 'W02' and step_key = 'prospect' and status in ('queued','running','succeeded','needs_review')`, [urls])).rows.map((r) => r.source_url as string));
+  return urls.filter((u) => !done.has(u)).slice(0, limit);
+}
+
+// ---------------------------------------------------------------- 4. Vòng chạy
+
+export async function runEngine(orgId: string, opts: { force?: boolean; now?: Date } = {}): Promise<EngineResult> {
+  const now = opts.now ?? new Date();
+  const ctx = { orgId, actor: "agent:A01", role: "kmc_worker" as const };
+  return withOrg(ctx, async (c) => {
+    const empty: EngineResult = { ran: false, detected: 0, new_events: 0, actions_code: 0, actions_notify: 0, workflows_created: 0, resolved: 0, skipped_budget: 0, notes: [] };
+    const cfg = await loadConfig(c);
+    if (!cfg.enabled) return { ...empty, reason: "tắt (autonomy_engine.enabled = false)" };
+    if (!opts.force) {
+      const last = (await c.query("select started_at from kmc.engine_runs order by started_at desc limit 1")).rows[0];
+      if (last && now.getTime() - new Date(last.started_at).getTime() < cfg.interval_min * 60_000) return { ...empty, reason: "chưa đến lượt" };
+    }
+    // Khóa theo org: hai tick song song không chạy engine cùng lúc.
+    const lock = await c.query("select pg_try_advisory_xact_lock(hashtext('kmc_engine:' || $1)) ok", [orgId]);
+    if (!lock.rows[0].ok) return { ...empty, reason: "đang chạy ở tiến trình khác" };
+    const llmBefore = Number((await c.query("select count(*) n from kmc.llm_calls")).rows[0].n);
+    const runId = (await c.query("insert into kmc.engine_runs (org_id, started_at) values ($1, $2) returning id", [orgId, now])).rows[0].id as string;
+    const res: EngineResult = { ...empty, ran: true, run_id: runId };
+
+    res.actions_code += await rescoreLeads(c);
+    res.actions_code += await enrichCompanies(c);
+
+    const goals = await Promise.all((await ensureGoals(c, orgId, now)).map((g) => goalStatus(c, g, now)));
+    const today = new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+    const found = await detect(c, goals, today);
+    res.detected = found.length;
+
+    const b = (await c.query("select limit_amount::float lim, (spent + reserved)::float used from kmc.budgets where scope = 'ai:month' and period_start = kmc.budget_period('ai:month') and approved_by is not null")).rows[0];
+    const pace = b ? aiPace(Number(b.used), Number(b.lim), now) : null;
+    const x: ActCtx = {
+      orgId, cfg, notes: res.notes, paceOk: pace === null || pace <= 1.0,
+      llmRunsToday: Number((await c.query("select count(*) n from kmc.events where action = 'workflow' and acted_at > now() - interval '24 hours'")).rows[0].n),
+      articlesThisWeek: Number((await c.query("select count(*) n from kmc.tasks where workflow_id = 'W03' and step_key = 'brief' and created_at > date_trunc('week', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh' and status <> 'cancelled'")).rows[0].n),
+    };
+
+    // Sự kiện mới (chống trùng bằng dedupe_key), ưu tiên cao làm trước.
+    for (const e of found.sort((a, b2) => b2.priority - a.priority)) {
+      const ins = await c.query(
+        `insert into kmc.events (org_id, kind, dedupe_key, subject_type, subject_id, priority, payload) values ($1,$2,$3,$4,$5,$6,$7)
+         on conflict (org_id, dedupe_key) do nothing returning id`,
+        [orgId, e.kind, e.key, e.subject_type ?? null, e.subject_id ?? null, e.priority, JSON.stringify(e.payload)]);
+      if (!ins.rowCount) continue;
+      res.new_events++;
+      const id = ins.rows[0].id as string;
+      const a = await act(c, { ...e, id }, x);
+      if (a.action === "notify") res.actions_notify++;
+      if (a.action === "workflow" && !a.result.duplicate) res.workflows_created++;
+      if (a.skipped_budget) res.skipped_budget++;
+      await c.query(`update kmc.events set status = $2, action = $3, result = $4, task_root_id = $5, needs_ceo = $6, acted_at = now(),
+                       resolved_at = case when $2 = 'done' then now() end where id = $1`,
+        [id, e.stateful ? "acted" : "done", a.action, JSON.stringify(a.result), a.task_root_id ?? null, a.needs_ceo ?? false]);
+      if (a.action === "workflow") {
+        await c.query("insert into kmc.a01_decisions (org_id, root_id, agent_id, level, action, reason, detail) values ($1,$2,'A01','a01','launch',$3,$4)",
+          [orgId, a.task_root_id, `Engine: ${String(a.result.status ?? e.kind)} → tự mở ${a.result.workflow}`, JSON.stringify({ event: e.key, ...a.result })]);
+      }
+    }
+
+    // Sự kiện có trạng thái (lead quá hạn, báo giá chờ…) mà điều kiện đã hết → đóng.
+    const live = found.filter((f) => f.stateful).map((f) => f.key);
+    res.resolved = (await c.query(`update kmc.events set status = 'done', resolved_at = now()
+                                    where status in ('open','acted') and kind = any($1) and not (dedupe_key = any($2))`,
+      [["lead_sla_overdue", "lead_action_due", "quote_followup", "sample_feedback"], live])).rowCount ?? 0;
+
+    const llmAfter = Number((await c.query("select count(*) n from kmc.llm_calls")).rows[0].n);
+    await c.query(`update kmc.engine_runs set finished_at = clock_timestamp(), detected = $2, new_events = $3, actions_code = $4, actions_notify = $5,
+                     workflows_created = $6, resolved = $7, skipped_budget = $8, llm_calls = $9, detail = $10 where id = $1`,
+      [runId, res.detected, res.new_events, res.actions_code, res.actions_notify, res.workflows_created, res.resolved, res.skipped_budget, llmAfter - llmBefore,
+        JSON.stringify({ goals: goals.map((g) => ({ metric: g.metric, period: g.period, target: g.target, actual: g.actual, behind: g.behind })), pace, notes: res.notes })]);
+    return res;
+  });
+}
+
+export type { ProductLine };

@@ -6,7 +6,7 @@ import type { Category, NormalizedCompany } from "./normalize";
 export const SCORING_RULE_VERSION = "fit-v1-2026-12-06";
 
 const CATEGORY_POINTS: Record<Category, number> = {
-  dai_ly_pccc: 30, npp_tinh: 30, dai_ly_vat_tu_dien: 27, nha_thau_pccc: 24, nha_thau_me: 20, tu_van_thiet_ke: 12, doi_thi_cong: 12, khac: 0,
+  dai_ly_pccc: 30, npp_tinh: 30, dai_ly_vat_tu_dien: 27, nha_thau_pccc: 24, nha_thau_me: 20, nha_thau_bms: 22, nha_thau_dien: 18, tu_van_thiet_ke: 12, doi_thi_cong: 12, khac: 0,
 };
 
 const EVIDENCE_GROUPS: [string, RegExp][] = [
