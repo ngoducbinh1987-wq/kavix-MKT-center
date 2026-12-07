@@ -67,7 +67,8 @@ Không ghi thông tin cá nhân (tên, số di động của cá nhân). Giữa 
       const body = `${x.summary}\n\nNguồn: ${x.source_url}${x.date ? ` (${x.date})` : ""}\nĐề xuất cho ${x.for_agent}: ${x.action}\n(A02 tự tìm ${day}, CHƯA XÁC MINH — cần người duyệt trước khi dùng làm căn cứ công bố)`;
       const r = await c.query(
         `insert into kmc.knowledge_docs (org_id, doc_type, title, body_text, source_ref, status, hash, uploaded_by)
-         select $1,$2,$3,$4,$5,'pending',$6,'agent:A02' where not exists (select 1 from kmc.knowledge_docs where hash = $6)`,
+         select $1,$2,$3,$4,$5,'pending',$6,'agent:A02' where not exists (select 1 from kmc.knowledge_docs where hash = $6 or source_ref = $5)
+         on conflict do nothing`,   // nhiều mục cùng một trang nguồn → chỉ ghi mục đầu (lỗi thật lần chạy đầu 07/12)
         [h.orgId, x.type === "competitor" ? "competitor_note" : "market_note", `[A02] ${x.title}`.slice(0, 200), body, x.source_url, sha256(normUrl(x.source_url) + x.title)]);
       notes += r.rowCount ?? 0;
     }
