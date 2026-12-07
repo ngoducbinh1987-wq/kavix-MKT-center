@@ -154,7 +154,7 @@ describe("Chất lượng bài viết", () => {
   });
   it("markdown → HTML: bảng, danh sách số, trích dẫn, link an toàn", () => {
     const h = renderMarkdownToHtml('## A\n| M | N |\n|---|---|\n| 1 | **2** |\n\n1. x\n\n2. y\n\n> q\n\n[a](https://kavix.vn/"onx) <script>');
-    expect(h).toContain("<table><thead><tr><th>M</th><th>N</th></tr></thead><tbody>\n<tr><td>1</td><td><strong>2</strong></td></tr>\n</tbody></table>");
+    expect(h).toContain("<figure class=\"wp-block-table\" style=\"overflow-x:auto\"><table><thead><tr><th>M</th><th>N</th></tr></thead><tbody>\n<tr><td>1</td><td><strong>2</strong></td></tr>\n</tbody></table></figure>");
     expect(h).toContain("<ol>\n<li>x</li>\n<li>y</li>\n</ol>");
     expect(h).toContain("<blockquote>\n<p>q</p>\n</blockquote>");
     expect(h).not.toContain('"onx');

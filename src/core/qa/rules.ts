@@ -1,7 +1,8 @@
 import { stripAccents } from "@/lib/util";
+import { depthProblems, EXPERT_STANDARD, kavixSentences, stripReferences, type DepthProfile, type Reference } from "@/core/expert";
 
 /** A10 rule engine (deterministic). AI review may add findings but can never turn a rule FAIL into PASS. */
-export const QA_RULE_VERSION = "qa-rules-v2-2026-12-06";
+export const QA_RULE_VERSION = "qa-rules-v3-2026-12-07";
 
 export interface ApprovedClaim {
   id: string;
@@ -17,7 +18,9 @@ export interface ApprovedClaim {
 export interface QaInput {
   title: string;
   body: string;
-  meta: { meta_title?: string; meta_description?: string; cta?: string; sku?: string | null; target_url?: string | null };
+  meta: { meta_title?: string; meta_description?: string; cta?: string; sku?: string | null; target_url?: string | null;
+    /** Bài theo tiêu chuẩn chuyên gia (core/expert.ts): nguồn do code dựng, tiêu chuẩn ngành có trong nghiên cứu, độ sâu bắt buộc. */
+    standard?: string; references?: Reference[]; cited_standards?: string[]; depth_profile?: DepthProfile; calc_errors?: string[] };
   claim_ids: string[];
   claims: ApprovedClaim[];           // all claims referenced + all approved claims of the org (lookup)
   knownUrls: string[];               // verified URLs (kavix.vn inventory + evidence)
@@ -101,19 +104,27 @@ export function runQaRules(i: QaInput): { verdict: "pass" | "fail"; findings: Fi
   const usable = referenced.filter((c): c is ApprovedClaim => !!c && isClaimUsable(c, i.meta.sku));
 
   // R1 every standard / test class mentioned must be covered by an approved referenced claim
-  const stds = new Set([...text.matchAll(STANDARD_RE)].map((m) => m[0].trim().replace(/[.-]+$/, "")));
-  for (const s of stds) {
+  // Expert articles: a standard cited as industry knowledge (in the research) is fine; anything said about KAVIX still needs a claim.
+  const expert = i.meta.standard === EXPERT_STANDARD;
+  const aboutKavix = expert ? kavixSentences(i.title, i.body, `${i.meta.meta_title ?? ""}\n${i.meta.meta_description ?? ""}`) : text;
+  const tokens = (t: string) => new Set([...t.matchAll(STANDARD_RE)].map((m) => m[0].trim().replace(/[.-]+$/, "")));
+  const stdText = expert ? `${i.title}\n${stripReferences(i.body)}\n${i.meta.meta_title ?? ""}\n${i.meta.meta_description ?? ""}` : text;
+  const strict = tokens(aboutKavix);
+  const cited = (i.meta.cited_standards ?? []).concat((i.meta.references ?? []).map((r) => r.title)).map(normStd);
+  for (const s of tokens(stdText)) {
+    if (expert && !strict.has(s) && cited.some((c) => c.includes(normStd(s).replace(/:\d{4}$/, "")))) continue;
     if (!usable.some((c) => claimCovers(c, s))) {
       f.push({ rule: "R1_STANDARD_NO_CLAIM", severity: "fail", message: `Nêu "${s}" nhưng không có claim đã duyệt cho đúng tiêu chuẩn/SKU`, excerpt: s });
     }
   }
-  const certHits = [...new Set([...text.matchAll(CERT_WORDS)].map((m) => m[0].toLowerCase()))];
+  const certHits = [...new Set([...aboutKavix.matchAll(CERT_WORDS)].map((m) => m[0].toLowerCase()))];
   if (certHits.length && !usable.some((c) => ["certificate", "test_result", "standard"].includes(c.claim_type))) {
     f.push({ rule: "R1_CERT_NO_CLAIM", severity: "fail", message: `Nêu chứng nhận/thử nghiệm (${certHits.join(", ")}) nhưng không có claim chứng nhận/kết quả thử nghiệm đã duyệt` });
   }
 
   // R3 absolute words
-  for (const m of new Set([...text.matchAll(ABSOLUTE)].map((x) => x[0]))) {
+  // (in an expert article "sai số tuyệt đối", "nối đất một điểm duy nhất" are plain engineering; only boasting about KAVIX is banned)
+  for (const m of new Set([...aboutKavix.matchAll(ABSOLUTE)].map((x) => x[0]))) {
     f.push({ rule: "R3_ABSOLUTE", severity: "fail", message: `Từ tuyệt đối không được phép: "${m}"`, excerpt: m });
   }
   // R4 price / delivery / warranty commitments need an approved policy claim
@@ -122,10 +133,11 @@ export function runQaRules(i: QaInput): { verdict: "pass" | "fail"; findings: Fi
     f.push({ rule: "R4_COMMITMENT", severity: "fail", message: `Cam kết giá/giao hàng/bảo hành chưa có chính sách duyệt: ${commits.join("; ")}` });
   }
   // R5 URLs must be verified
-  const known = new Set(i.knownUrls.map((u) => u.replace(/\/+$/, "")));
+  const known = new Set([...i.knownUrls, ...(i.meta.references ?? []).flatMap((r) => (r.url ? [r.url, r.url.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29")] : []))].map((u) => u.replace(/\/+$/, "")));
   for (const u of extractUrls(text)) {
     let host = "";
     try { host = new URL(u).hostname.replace(/^www\./, ""); } catch { /* invalid */ }
+    if (i.allowedHosts.includes(host) && /\/wp-content\/uploads\//.test(u)) continue; // image in our own media library
     if (!known.has(u.replace(/\/+$/, ""))) {
       f.push({ rule: "R5_URL_UNVERIFIED", severity: "fail", message: i.allowedHosts.includes(host) ? `URL nội bộ không có trong danh mục trang đã xác minh: ${u}` : `URL ngoài chưa xác minh: ${u}`, excerpt: u });
     }
@@ -162,6 +174,12 @@ export function runQaRules(i: QaInput): { verdict: "pass" | "fail"; findings: Fi
   // R12 internal vocabulary
   for (const m of new Set([...text.matchAll(INTERNAL)].map((x) => x[0]))) {
     f.push({ rule: "R12_INTERNAL", severity: "fail", message: `Câu chữ nội bộ lọt vào bài đăng công khai: "${m}"`, excerpt: m });
+  }
+  // R14 depth, R15 arithmetic — expert articles
+  if (expert) {
+    const gaps = depthProblems(i.body, i.meta.references ?? [], i.meta.depth_profile ?? "technical");
+    if (gaps.length) f.push({ rule: "R14_DEPTH", severity: "fail", message: `Chưa đủ chiều sâu chuyên gia: ${gaps.join("; ")}` });
+    for (const e of i.meta.calc_errors ?? []) f.push({ rule: "R15_CALC", severity: "fail", message: e });
   }
   if (i.body.trim().length < 300) f.push({ rule: "R11_TOO_SHORT", severity: "fail", message: "Bài quá ngắn (< 300 ký tự)" });
 

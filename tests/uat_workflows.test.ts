@@ -83,8 +83,8 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W03", params: { keyword: "cáp chống cháy PH60 cho báo cháy", audience: "nha_thau" }, createdBy: "test", runKey: "w03-noclaim" }));
     await drain();
     const s = await tree(run.rootId);
-    expect(s.map((x) => x.status)).toEqual(["succeeded", "blocked", "blocked", "blocked"]);
-    expect(s[1].output_json?.missing_inputs.join(" ")).toContain("Claim kỹ thuật đã duyệt");
+    expect(s.map((x) => x.status)).toEqual(["succeeded", "succeeded", "blocked", "blocked", "blocked"]);
+    expect(s[2].output_json?.missing_inputs.join(" ")).toContain("Claim kỹ thuật đã duyệt");
   });
 
   it("with an approved claim: full chain to approval; edit-free publish to WP staging is idempotent after timeout", async () => {
@@ -103,7 +103,7 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W03", params: { keyword: "cáp tín hiệu chống cháy cho hệ thống báo cháy", audience: "nha_thau", product_sku: "LINE-KAVIX-F120" }, createdBy: "test", runKey: "w03-ok" }));
     await drain();
     const s = await tree(run.rootId);
-    expect(s.map((x) => `${x.step_key}:${x.status}`)).toEqual(["brief:succeeded", "draft:succeeded", "qa:succeeded", "approval:succeeded"]);
+    expect(s.map((x) => `${x.step_key}:${x.status}`)).toEqual(["brief:succeeded", "research:succeeded", "draft:succeeded", "qa:succeeded", "approval:succeeded"]);
     const item = (await q<{ id: string; status: string }>(org, "select i.id, i.status from kmc.content_items i join kmc.tasks t on t.id = i.task_id where t.root_id = $1", [run.rootId]))[0];
     expect(item.status).toBe("qa_pass");
     const v = await withOrg(ctxOf(org), (c) => latestVersion(c, item.id));
@@ -203,7 +203,7 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
     await drain();
     const s = await tree(run.rootId);
     expect(s.map((x) => `${x.step_key}:${x.status}`)).toEqual([
-      "brief:succeeded", "draft:succeeded", "qa:succeeded", "approval:blocked", "revise:succeeded", "qa:succeeded", "revise:succeeded", "qa:blocked",
+      "brief:succeeded", "research:succeeded", "draft:succeeded", "qa:succeeded", "approval:blocked", "revise:succeeded", "qa:succeeded", "revise:succeeded", "qa:blocked",
     ]);
     const runs = await q<{ mode: string; cost_vnd: string }>(org, "select mode, cost_vnd from kmc.agent_runs a join kmc.tasks t on t.id = a.task_id where t.root_id = $1", [run.rootId]);
     expect(runs.some((r) => r.mode === "real" && Number(r.cost_vnd) > 0)).toBe(true);

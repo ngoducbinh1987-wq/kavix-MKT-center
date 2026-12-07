@@ -56,6 +56,11 @@ beforeAll(async () => {
 });
 afterAll(async () => { await llm.close(); delete process.env.ANTHROPIC_API_KEY; await closePool(); });
 
+/** These tests are about the draft step; W03 research is covered by expert.test.ts. */
+const skipResearch = async (id: string) => {
+  await q(org, "delete from kmc.task_dependencies where depends_on_id = $1", [id]);
+  await q(org, "update kmc.tasks set status = 'cancelled' where id = $1", [id]);
+};
 const reply = (input: unknown, usage: Record<string, number> = { input_tokens: 1000, output_tokens: 200 }) => () => ({ id: "m", content: [{ type: "tool_use", input }], usage });
 
 describe("Routing & escalation (cheap first)", () => {
@@ -169,6 +174,7 @@ describe("Batch API + event-driven", () => {
     process.env.ANTHROPIC_API_BASE = ab.url;
     await newVersion("A04", { batch_allowed: true });
     const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W03", params: { keyword: "hồ sơ kỹ thuật cáp tín hiệu cho nhà thầu", audience: "nha_thau" }, createdBy: "test", runKey: "batch-a" }));
+    await skipResearch(run.taskIds.research); // research has its own test (expert.test.ts)
     await drain();
     let draft = (await q<{ status: string; attempts: number; last_error: string }>(org, "select status, attempts, last_error from kmc.tasks where id = $1", [run.taskIds.draft]))[0];
     expect(draft.status).toBe("queued");
@@ -222,6 +228,7 @@ describe("Batch API + event-driven", () => {
 
   it("event: approving a technical claim re-queues W03 drafts that were blocked for missing claims", async () => {
     const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W03", params: { keyword: "cáp chống cháy PH60 cho báo cháy", product_sku: "LINE-KAVIX-F120" }, createdBy: "test", runKey: "evt" }));
+    await skipResearch(run.taskIds.research);
     process.env.ANTHROPIC_API_KEY = "";
     await drain();
     expect((await q<{ status: string }>(org, "select status from kmc.tasks where id = $1", [run.taskIds.draft]))[0].status).toBe("blocked");
@@ -232,7 +239,7 @@ describe("Batch API + event-driven", () => {
       await decideApproval(c, { userId: tech, role: "technical", orgId: org }, ap, "approved", "ok", "h");
     });
     const st = await q<{ step_key: string; status: string }>(org, "select step_key, status from kmc.tasks where root_id = $1 order by created_at", [run.rootId]);
-    expect(st.map((x) => `${x.step_key}:${x.status}`)).toEqual(["brief:succeeded", "draft:queued", "qa:queued", "approval:queued"]);
+    expect(st.map((x) => `${x.step_key}:${x.status}`)).toEqual(["brief:succeeded", "research:cancelled", "draft:queued", "qa:queued", "approval:queued"]);
     process.env.ANTHROPIC_API_KEY = "sk-ant-test-0000000000000000";
   });
 });

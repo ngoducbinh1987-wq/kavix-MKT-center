@@ -8,6 +8,7 @@ import { isClaimUsable, extractUrls, type ApprovedClaim, type Finding } from "@/
 import { a01Publish, liveEnabled, liveGate, requestPublish } from "@/core/publish";
 import { stripAccents } from "@/lib/util";
 import { appUrl } from "@/core/mailer";
+import { applyReferences, calcErrors, EXPERT_PASS_SCORE, EXPERT_REVIEW, EXPERT_STANDARD, EXPERT_WRITING, stripReferences, type DepthProfile, type ResearchPack } from "@/core/expert";
 import { loadSeoSignals, proposeSeoKeywords } from "./research_director";
 import { activeLessons } from "@/core/engine/learning";
 
@@ -127,6 +128,7 @@ export const a03Brief: Handler = async (h) => {
   });
 };
 
+const CalcList = z.array(z.object({ label: z.string().optional(), expression: z.string(), result: z.number() }));
 const Draft = z.object({
   // Lengths are tidied in code (cleanDraft): a meta title 3 characters too long must not throw away a paid article.
   title: z.string().min(10),
@@ -135,6 +137,7 @@ const Draft = z.object({
   slug: z.string().optional(),
   body_markdown: z.string().min(300),
   claim_ids: z.array(z.string()).optional(),
+  calcs: CalcList.optional(),
 });
 
 const cutAt = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n + 1).replace(/\s+\S*$/, "").replace(/[\s,;:–-]+$/, ""));
@@ -185,7 +188,8 @@ export const a04Draft: Handler = async (h) => {
   const prep = await h.db(async (c) => {
     const brief = await runArtifact<ContentBrief>(c, h, "content_brief");
     const claims = await loadClaims(c);
-    return { brief, claims };
+    const research = await runArtifact<ResearchPack>(c, h, "article_research");
+    return { brief, claims, research: research?.body ?? null };
   });
   if (!prep.brief) return out({ status: "blocked", summary: "Không có brief", missing_inputs: ["Content brief từ A03"] });
   const b = prep.brief.body;
@@ -232,10 +236,22 @@ export const a04Draft: Handler = async (h) => {
   const internal = newsType === "noi_bo";
   const claimsBlock = usable.map((x) => `- [${x.id}] ${x.statement}${x.standard_ref ? ` (${x.standard_ref})` : ""}`).join("\n");
   const allowedLinks = [...new Set([b.cta.url, b.target_url, ...(b.internal_links ?? []).map((l) => l.url)].filter(Boolean) as string[])];
+  // Every article except internal news is written to the expert standard (CEO 07/12/2026), from A02's research.
+  const pack = prep.research;
+  const expert = !internal && !!pack?.sources.length;
+  const profile: DepthProfile = b.audience === "dai_ly" ? "business" : "technical";
+  const expertMeta = (body: string, refs: { n: number; title: string; url: string | null }[], calcs: z.infer<typeof CalcList> | undefined) => (expert && body
+    ? { standard: EXPERT_STANDARD, depth_profile: profile, references: refs, cited_standards: pack!.standards.map((s) => s.code), calc_errors: calcErrors(calcs) } : {});
+  const finish = (raw: z.infer<typeof Draft>) => {
+    const d = cleanDraft(raw, b.keyword);
+    if (!expert) return { ...d, references: [] as { n: number; title: string; url: string | null }[] };
+    const r = applyReferences(d.body_markdown, pack!.sources);
+    return { ...d, body_markdown: r.body, references: r.references };
+  };
   const gen = await h.llm({
     staticContext: `CLAIM ĐÃ DUYỆT (chỉ được dùng các câu này, ghi đúng id):\n${claimsBlock || "(không có)"}`,
-    instructions: `Viết bài tiếng Việt (markdown, 800–1200 từ) theo brief. Chỉ dùng claim đã duyệt ở trên, ghi đúng id vào claim_ids (id chỉ nằm ở claim_ids, không viết trong bài). Không nêu tiêu chuẩn/chứng nhận nào khác. Không nêu giá/chiết khấu/thời gian giao hàng. Không dùng từ tuyệt đối. Chỉ dùng link trong allowed_links. Kết thúc bằng CTA.
-${PUBLIC_WRITING}
+    instructions: `Viết bài tiếng Việt (markdown, ${expert ? (profile === "technical" ? "1.800–2.600 từ" : "1.200–1.800 từ") : "800–1200 từ"}) theo brief. Thông tin sản phẩm KAVIX chỉ dùng claim đã duyệt ở trên, ghi đúng id vào claim_ids (id chỉ nằm ở claim_ids, không viết trong bài).${expert ? "" : " Không nêu tiêu chuẩn/chứng nhận nào khác."} Không nêu giá/chiết khấu/thời gian giao hàng. Không dùng từ tuyệt đối. Chỉ dùng link trong allowed_links. Kết thúc bằng CTA.
+${PUBLIC_WRITING}${expert ? `\n${EXPERT_WRITING}` : ""}
 Chất lượng:
 - outline chỉ là gợi ý. Tự lập dàn ý riêng cho đúng câu hỏi của người tìm; không dùng khuôn "Nhu cầu – Dòng sản phẩm – Hồ sơ – Quy trình báo giá" lặp giữa các bài.
 - Kiến thức ngành phổ thông, đúng và ổn định (ví dụ PVC cháy sinh khí HCl, cách đi tuyến cáp) được viết thẳng, không cần claim. Chỉ thông số, kết quả thử nghiệm, chứng nhận của sản phẩm KAVIX mới phải lấy từ claim hoặc knowledge.
@@ -246,23 +262,25 @@ Chất lượng:
 - Có ít nhất một bảng hoặc danh sách so sánh, và mục "Câu hỏi thường gặp" 3–4 câu.
 - Gắn 2–3 link nội bộ phù hợp từ allowed_links (internal_links có tiêu đề trang).
 ${lessons.length ? `- BÀI HỌC TỪ LỖI QA TRƯỚC ĐÂY (bắt buộc tránh): ${lessons.join("; ")}.\n` : ""}${internal ? `- ĐÂY LÀ TIN NỘI BỘ KAVIX (chuyên mục "Tin nội bộ Kavix"): 300–600 từ, giọng tin tức. Chỉ viết sự kiện, thời gian, địa điểm, tên người, con số có trong YÊU CẦU CỦA CEO; không thêm chi tiết nào khác, không bịa trích dẫn. Bỏ qua yêu cầu về độ sâu kỹ thuật, bảng so sánh và mục câu hỏi thường gặp ở trên.\n` : ""}${b.related?.length ? `- Đã có các nội dung gần chủ đề (related): chọn góc khác, không lặp lại.\n` : ""}- meta_title 50–65 ký tự; meta_description 120–155 ký tự.${b.ceo_note ? `\nYÊU CẦU CỦA CEO cho bài này (làm theo, trừ khi trái quy tắc claim): ${b.ceo_note}` : ""}`,
-    data: { keyword: b.keyword, intent: b.intent, audience: b.audience, outline: b.outline, cta: b.cta, target_url: b.target_url, allowed_links: allowedLinks, internal_links: b.internal_links ?? [], related: b.related ?? [], knowledge: ctx.knowledge.map((k) => ({ source: k.source_ref, text: k.text })) },
-    schema: Draft, toolName: "content_draft", batch: nonUrgent(h), noCache: benchmark || undefined, // benchmark đo thật, không lấy cache
+    data: { keyword: b.keyword, intent: b.intent, audience: b.audience, outline: b.outline, cta: b.cta, target_url: b.target_url, allowed_links: allowedLinks, internal_links: b.internal_links ?? [], related: b.related ?? [], knowledge: ctx.knowledge.map((k) => ({ source: k.source_ref, text: k.text })), ...(expert ? { research: pack } : {}) },
+    // a 2.000-word article takes longer than a synchronous call may wait → Batch (no timeout, half price)
+    schema: Draft, toolName: "content_draft", batch: expert || nonUrgent(h), noCache: benchmark || undefined, // benchmark đo thật, không lấy cache
     // escalate cheap → strong only when the draft breaks a hard rule (technical accuracy first)
-    quality: (raw) => { const d = cleanDraft(raw, b.keyword); return runQaRules({ title: d.title, body: d.body_markdown, meta: { meta_title: d.meta_title, meta_description: d.meta_description, cta: b.cta.text, sku: b.product_sku },
+    quality: (raw) => { const d = finish(raw); return runQaRules({ title: d.title, body: d.body_markdown, meta: { meta_title: d.meta_title, meta_description: d.meta_description, cta: b.cta.text, sku: b.product_sku, ...expertMeta(d.body_markdown, d.references, raw.calcs) },
       claim_ids: d.claim_ids.filter((id) => usable.some((x) => x.id === id)), claims: usable, knownUrls: [...(ctx.inv.urls ?? []), ...allowedLinks], allowedHosts: ctx.inv.hosts ?? ["kavix.vn"], otherBodies: [] })
       // what A04's free auto-fix can repair by itself is not worth a 20× dearer model
       .findings.filter((f) => f.severity === "fail" && !AUTO_FIXABLE.has(f.rule)).map((f) => f.message); },
     mock: () => ({ ...skeletonDraft(b, usable), body_markdown: skeletonDraft(b, usable).body_markdown.replace("Bản khung do hệ thống lập (chế độ không dùng AI). Marketing cần viết thêm nội dung chi tiết trước khi gửi duyệt.", "[MOCK] Nội dung mô phỏng để kiểm thử luồng — không dùng để đăng.") + "\n\nNội dung mô phỏng này dùng để kiểm thử luồng phê duyệt và QA của hệ thống, mô tả các bước lựa chọn sản phẩm phù hợp cho công trình và cách liên hệ để nhận hồ sơ kỹ thuật." }),
   });
   const warnings: string[] = [];
-  const d = gen.mode === "unavailable" ? skeletonDraft(b, usable) : cleanDraft(gen.output, b.keyword);
+  const d = gen.mode === "unavailable" ? { ...skeletonDraft(b, usable), references: [] } : finish(gen.output);
+  const xMeta = gen.mode === "unavailable" || gen.mode === "mock" ? {} : expertMeta(d.body_markdown, d.references, gen.output.calcs);
   if (gen.mode === "unavailable") warnings.push(`Không dùng AI (${gen.reason}) — tạo bản khung, cần Marketing viết tiếp`);
   if (gen.mode !== "unavailable" && gen.escalated) warnings.push(`Đã nâng lên model ${gen.tier} vì bản của model rẻ không đạt luật QA`);
   if (gen.mode !== "unavailable" && gen.qualityProblems.length) warnings.push(...gen.qualityProblems.map((p) => "Còn lỗi sau AI: " + p));
   if (gen.mode !== "unavailable") {
     // free clean-up of what rules can repair (internal wording, unknown links, absolute words…) before QA sees the draft
-    const f = runQaRules({ title: d.title, body: d.body_markdown, meta: { meta_title: d.meta_title, meta_description: d.meta_description, cta: b.cta.text, sku: b.product_sku }, claim_ids: [], claims: usable,
+    const f = runQaRules({ title: d.title, body: d.body_markdown, meta: { meta_title: d.meta_title, meta_description: d.meta_description, cta: b.cta.text, sku: b.product_sku, ...xMeta }, claim_ids: [], claims: usable,
       knownUrls: [...(ctx.inv.urls ?? []), ...allowedLinks], allowedHosts: ctx.inv.hosts ?? ["kavix.vn"], otherBodies: [] }).findings.filter((x) => AUTO_FIXABLE.has(x.rule));
     if (f.length) d.body_markdown = autoFix(d.body_markdown, f, b.cta);
   }
@@ -275,7 +293,7 @@ ${lessons.length ? `- BÀI HỌC TỪ LỖI QA TRƯỚC ĐÂY (bắt buộc trá
     if (!item) item = await createContentItem(c, h.orgId, { channel: "website", keyword: b.keyword, target_url: b.target_url, title: d.title, task_id: h.task.id, campaign_id: h.task.campaign_id, created_by: h.actor, content_type: benchmark ? "benchmark" : internal ? "internal_news" : "seo_article" });
     const v = await addVersion(c, h.orgId, item.id, {
       title: d.title, body: d.body_markdown,
-      meta: { meta_title: d.meta_title, meta_description: d.meta_description, slug: d.slug, cta: b.cta.text, sku: b.product_sku, generated_by: gen.mode === "unavailable" ? "rules" : gen.mode },
+      meta: { meta_title: d.meta_title, meta_description: d.meta_description, slug: d.slug, cta: b.cta.text, sku: b.product_sku, generated_by: gen.mode === "unavailable" ? "rules" : gen.mode, ...xMeta },
       claim_ids: claimIds,
     }, h.actor);
     return { item, v };
@@ -364,20 +382,31 @@ export const a04Revise: Handler = async (h) => {
       }
     }
   }
+  const isExpert = v.meta?.standard === EXPERT_STANDARD;
+  // Numbers [n] in this version follow meta.references; sources A04 has not used yet continue after them.
+  const used = (v.meta?.references ?? []) as { n: number; title: string; url: string | null }[];
+  const pack = isExpert ? (await h.db((c) => runArtifact<ResearchPack>(c, h, "article_research")))?.body ?? null : null;
+  const spare = (pack?.sources ?? []).filter((s) => !used.some((u) => u.url === s.url)).map((s, k) => ({ ...s, was: s.n, n: used.length + k + 1 }));
+  const numOf = new Map([...(pack?.sources ?? []).map((s) => [s.n, used.find((u) => u.url === s.url)?.n ?? spare.find((x) => x.was === s.n)!.n] as const)]);
+  const sources = [...used, ...spare.map(({ n, title, url }) => ({ n, title, url }))];
   const gen = !remaining.length ? ({ mode: "unavailable", reason: "auto-fix đủ", inputHash: "" } as const) : await h.llm({
+    batch: isExpert || undefined,
     staticContext: `CLAIM ĐÃ DUYỆT (chỉ được nêu kết quả thử nghiệm/tiêu chuẩn theo các câu này):\n${mine.map((x) => `- ${x.statement}`).join("\n") || "(không có)"}`,
-    instructions: `Sửa bài theo findings. CEO_NOTE là ý kiến của người duyệt: phải làm theo. AI_REVIEW: sửa đúng câu bị nêu. Giữ các phần không có lỗi, xóa câu chứa tiêu chuẩn/chứng nhận không có claim, bỏ từ tuyệt đối, chỉ giữ link đang có trong bài, giữ CTA. Trả lại title và TOÀN BỘ bài đã sửa.\n${PUBLIC_WRITING}`,
-    data: { findings: remaining.map((f) => ({ rule: f.rule, message: f.message, excerpt: f.excerpt })), title: v.title, body: fixed },
-    schema: z.object({ title: z.string().optional(), body_markdown: z.string().min(300) }), toolName: "content_revision",
-    mock: (): { title?: string; body_markdown: string } => ({ body_markdown: autoFix(v.body, findings, cta) }),
+    instructions: `Sửa bài theo findings. CEO_NOTE là ý kiến của người duyệt: phải làm theo. AI_REVIEW: sửa đúng câu bị nêu. Giữ các phần không có lỗi, xóa câu chứa tiêu chuẩn/chứng nhận không có claim, bỏ từ tuyệt đối, chỉ giữ link đang có trong bài, giữ CTA. Trả lại title và TOÀN BỘ bài đã sửa.\n${PUBLIC_WRITING}${isExpert ? `\n${EXPERT_WRITING}\nKhi bổ sung chiều sâu, dùng research; số [n] đang có trong bài giữ nguyên ý nghĩa theo research.sources.` : ""}`,
+    data: { findings: remaining.map((f) => ({ rule: f.rule, message: f.message, excerpt: f.excerpt })), title: v.title, body: isExpert ? stripReferences(fixed) : fixed,
+      ...(pack ? { research: { ...pack, sources, facts: pack.facts.map((x) => ({ ...x, source: numOf.get(x.source) })), acceptance: pack.acceptance.map((x) => ({ ...x, source: x.source ? numOf.get(x.source) : undefined })) } } : {}) },
+    schema: z.object({ title: z.string().optional(), body_markdown: z.string().min(300), calcs: CalcList.optional() }), toolName: "content_revision",
+    mock: (): { title?: string; body_markdown: string; calcs?: z.infer<typeof CalcList> } => ({ body_markdown: autoFix(v.body, findings, cta) }),
   });
-  const body = gen.mode === "unavailable" ? fixed : autoFix(gen.output.body_markdown.trim().replace(/^#\s+[^\n]+\n+/, ""), findings.filter((f) => f.rule !== "R6_CTA_MISSING"), cta);
+  const rewritten = gen.mode === "unavailable" ? fixed : autoFix(gen.output.body_markdown.trim().replace(/^#\s+[^\n]+\n+/, ""), findings.filter((f) => f.rule !== "R6_CTA_MISSING"), cta);
+  const refd = isExpert && gen.mode !== "unavailable" ? applyReferences(rewritten, sources) : null;
+  const body = refd ? refd.body : rewritten;
   const title = gen.mode !== "unavailable" && gen.output.title && gen.output.title.trim().length >= 10 ? cutAt(gen.output.title.trim(), 120) : v.title;
-  const nv = await h.db((c) => addVersion(c, h.orgId, prep.item.id, { title, body, meta: { ...v.meta, ...(title !== v.title ? { meta_title: cutAt(title, 65) } : {}), revised_round: h.task.qa_rounds }, claim_ids: v.claim_ids }, h.actor));
+  const nv = await h.db((c) => addVersion(c, h.orgId, prep.item.id, { title, body, meta: { ...v.meta, ...(title !== v.title ? { meta_title: cutAt(title, 65) } : {}), ...(refd ? { references: refd.references, calc_errors: calcErrors(gen.mode !== "unavailable" ? gen.output.calcs : undefined) } : {}), revised_round: h.task.qa_rounds }, claim_ids: v.claim_ids }, h.actor));
   return out({ status: "succeeded", summary: `Đã sửa thành v${nv.version} (vòng ${h.task.qa_rounds}) — ${findings.filter((f) => f.severity === "fail").length} lỗi cần xử lý`, artifacts: [{ kind: "content_version", title: v.title, ref: nv.id }] });
 };
 
-const AiReview = z.object({ findings: z.array(z.object({ message: z.string(), severity: z.string(), excerpt: z.string().nullish() })) });
+const AiReview = z.object({ expert_score: z.number().optional(), expert_gaps: z.array(z.string()).optional(), findings: z.array(z.object({ message: z.string(), severity: z.string(), excerpt: z.string().nullish() })) });
 /** QA delta: các đoạn mới/đổi so với bản trước + lỗi "fail" của AI vòng trước. Đổi > 50% bài (viết lại toàn bộ) → null = chấm lại cả bài. */
 export function qaDelta(prevBody: string, body: string, prevFindings: Finding[]): { changed: string[]; previous_fails: { message: string; excerpt?: string }[] } | null {
   const paras = (t: string) => t.split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
@@ -415,11 +444,17 @@ export const a10ContentQa: Handler = async (h) => {
   // Sau vòng "chỉnh theo góp ý" của một bài ĐÃ ĐẠT: chỉ kiểm tra lại bằng rule (AI đã duyệt nội dung). Rule trượt → khôi phục bản đã đạt.
   // Tránh vòng lặp không hội tụ (AI chấm lại từ đầu, mỗi lần một ý) và tiết kiệm 1 lần gọi AI.
   const afterPolish = (h.task.input_json as { after_polish_of?: string } | null)?.after_polish_of ?? null;
-  if (afterPolish) {
+  // The QA row must say the AI reviewer accepted the text, otherwise liveGate (which wants rules+ai) only makes a WordPress draft.
+  const baseMode = afterPolish ? (await h.db(async (c) => (await c.query("select mode from kmc.qa_checks where artifact_ref = $1 and verdict = 'pass' order by reviewed_at desc limit 1", [afterPolish])).rows[0]?.mode)) as "rules" | "rules+ai" | "rules+mock" | undefined : undefined;
+  const onlyEdits = prep.v.meta?.revision_mode === "edits"; // the reviewer's own spot edits; a full rewrite is reviewed again below
+  if (afterPolish && !(qa.verdict === "pass" && !onlyEdits)) {
+    if (qa.verdict === "pass" && baseMode) await h.db((c) => runContentQa(c, h.orgId, prep.v!.id, h.actor, [], baseMode));
     if (qa.verdict === "pass") return out({ status: "succeeded", summary: `QA PASS v${prep.v.version} (rules, sau khi chỉnh theo góp ý)` });
     const nv = await h.db(async (c) => {
       const old = (await c.query("select title, body, meta, claim_ids from kmc.content_versions where id = $1", [afterPolish])).rows[0];
-      return addVersion(c, h.orgId, prep.item!.id, { title: old.title, body: old.body, meta: { ...old.meta, restored_from: afterPolish }, claim_ids: old.claim_ids }, h.actor);
+      const back = await addVersion(c, h.orgId, prep.item!.id, { title: old.title, body: old.body, meta: { ...old.meta, restored_from: afterPolish }, claim_ids: old.claim_ids }, h.actor);
+      if (baseMode) await runContentQa(c, h.orgId, back.id, h.actor, [], baseMode);
+      return back;
     });
     return out({ status: "succeeded", summary: `Bản chỉnh theo góp ý trượt rule → giữ bản đã đạt QA (v${nv.version})`, warnings: (qa.findings as Finding[]).map((f) => f.message) });
   }
@@ -435,6 +470,8 @@ export const a10ContentQa: Handler = async (h) => {
         : undefined;
       return { prev, verified_urls: extractUrls(prep.v.body).filter((u) => inv.urls.includes(u) || inv.urls.includes(u + "/")), docs: await retrieveKnowledge(c, prep.item.keyword ?? prep.v.title, prep.v.meta?.sku ?? null, 3, 1500, "qa") };
     });
+    const isExpert = prep.v.meta?.standard === EXPERT_STANDARD;
+    const research = isExpert ? (await h.db((c) => runArtifact<ResearchPack>(c, h, "article_research")))?.body ?? null : null;
     const delta = ref.prev ? qaDelta(ref.prev.body, prep.v.body, ref.prev.findings) : null;
     const claimsData = prep.claims.filter((x) => prep.v.claim_ids.includes(x.id)).map((x) => ({ id: x.id, statement: x.statement }));
     const ai = delta ? await h.llm({
@@ -445,12 +482,13 @@ Tối đa 4 vấn đề; message ≤40 từ, excerpt ≤20 từ (chép đúng t�
       data: { previous_fails: delta.previous_fails, changed_paragraphs: delta.changed, approved_documents: ref.docs.map((k) => ({ title: k.title, text: k.text.slice(0, 900) })), claims: claimsData },
       schema: AiReview, toolName: "qa_review", mock: () => ({ findings: [] }),
     }) : await h.llm({
+      tier: isExpert ? "strong" : undefined, // checking an expert article needs at least the author's level
       instructions: `Rà soát bài sẽ đăng công khai trên kavix.vn. Chỉ liệt kê vấn đề, không viết lại bài, không liệt kê điểm đã đạt.
 Đã được kiểm tra, KHÔNG nêu lại: claims (Kỹ thuật/CEO đã đối chiếu phiếu gốc — coi là đúng, kể cả ngày, số phiếu); verified_urls (link có thật); có CTA; claim_id (không hiện trong bài).
 approved_documents là tài liệu KAVIX đã duyệt: thông số có trong đó được phép dùng.
 severity "fail" CHỈ khi: (1) câu trái với claim hoặc tài liệu; (2) nêu thông số, kết quả thử nghiệm, chứng nhận của KAVIX không có trong claims/approved_documents; (3) suy rộng kết quả thử nghiệm sang mã/dòng khác; (4) sai kiến thức kỹ thuật điện rõ ràng; (5) câu chữ nội bộ lọt vào bài (claim, SKU đã duyệt, suy luận, thiếu dữ liệu, cần xác minh). Kiến thức ngành phổ thông không cần nguồn. Mọi góp ý khác là "warn".
-Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, excerpt tối đa 20 từ. Không có vấn đề thì trả findings rỗng.`,
-      data: { title: prep.v.title, body: prep.v.body, verified_urls: ref.verified_urls, approved_documents: ref.docs.map((k) => ({ title: k.title, text: k.text })), claims: claimsData },
+Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, excerpt tối đa 20 từ. Không có vấn đề thì trả findings rỗng.${isExpert ? `\n${EXPERT_REVIEW}\nresearch.sources không cùng số với [n] trong bài; đối chiếu theo nội dung, không theo số. Tài liệu tham khảo cuối bài do hệ thống dựng: không nêu lỗi về nó.` : ""}`,
+      data: { title: prep.v.title, body: isExpert ? stripReferences(prep.v.body) : prep.v.body, ...(research ? { research: { facts: research.facts.map((x) => x.statement), standards: research.standards } } : {}), verified_urls: ref.verified_urls, approved_documents: ref.docs.map((k) => ({ title: k.title, text: k.text })), claims: claimsData },
       schema: AiReview, toolName: "qa_review", mock: () => ({ findings: [] }),
     });
     if (ai.mode !== "unavailable") {
@@ -463,6 +501,9 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
           return { rule: "AI_REVIEW", severity: "warn" as const, message: `${f.message} (đã khớp claim đã duyệt — không chặn)`, excerpt: f.excerpt };
         return { rule: "AI_REVIEW", severity, message: f.message, excerpt: f.excerpt ?? undefined };
       });
+      if (isExpert && !delta && ai.mode !== "mock" && typeof ai.output.expert_score === "number" && ai.output.expert_score < EXPERT_PASS_SCORE) {
+        extra.push({ rule: "AI_REVIEW", severity: "fail", message: `Chưa đạt trình độ chuyên gia (${Math.round(ai.output.expert_score)}/100, cần ${EXPERT_PASS_SCORE}). Bổ sung: ${(ai.output.expert_gaps ?? []).slice(0, 4).join("; ") || "cơ chế, số liệu có nguồn, ví dụ tính, giá trị nghiệm thu"}` });
+      }
       qa = await h.db((c) => runContentQa(c, h.orgId, prep.v.id, h.actor, extra, mode as "rules+ai" | "rules+mock"));
     }
   }

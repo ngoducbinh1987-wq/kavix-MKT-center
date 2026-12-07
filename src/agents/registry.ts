@@ -1,6 +1,7 @@
 import type { Handler } from "./ctx";
 import { a07Prospect, a10ProspectQa, a01DealerHandoff } from "./dealer";
 import { a03Brief, a04Draft, a04Revise, a10ContentQa, a01RequestApproval } from "./content";
+import { a02ArticleResearch } from "./article_research";
 import { a11Answer, a11Materials } from "./technical";
 import { a01CampaignOptimize } from "./campaign";
 import { a02Research, a10ResearchQa, a01ResearchSummary, a10Kpi, a01CeoReport, a01Plan } from "./research_director";
@@ -14,6 +15,7 @@ const HANDLERS: Record<string, Handler> = {
   "W02:qa": a10ProspectQa,
   "W02:handoff": a01DealerHandoff,
   "W03:brief": a03Brief,
+  "W03:research": a02ArticleResearch,
   "W03:draft": a04Draft,
   "W03:revise": a04Revise,
   "W03:qa": a10ContentQa,

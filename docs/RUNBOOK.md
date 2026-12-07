@@ -95,3 +95,15 @@ Luồng bài viết: CEO **Duyệt** → tự tạo bản nháp WordPress. **T�
   - Lịch benchmark là cron theo ngày/tháng (`10 8 7 12 *`) → **tắt ngay sau khi chạy**, nếu không sẽ chạy lại cùng ngày năm sau. Đã tắt cả 9 lịch BENCHMARK.
 - **Rollback code:** `git revert <commit>` các commit KMC 2.0 (2c40fc5, 792b15f, 829d9ea, 949d58e, 89a3ba3) rồi đẩy `dev`.
 - **Rollback database:** tắt engine trước, export bảng mới nếu cần, rồi chạy `db/rollback/0018_down.sql` (đã thử: migrate → rollback → migrate lại trên staging local).
+
+
+## 11. Tiêu chuẩn bài viết trình độ chuyên gia (CEO 07/12/2026)
+
+Áp dụng cho mọi bài W03, trừ tin nội bộ. Mã nguồn: `src/core/expert.ts`, `src/agents/article_research.ts`.
+
+1. **A02 nghiên cứu trước** (bước `research`): tối đa 5 lượt tìm web bằng model mạnh; chỉ giữ nguồn có thật trong kết quả tìm kiếm, bỏ hãng cáp trong nước, sàn bán hàng, mạng xã hội. Dưới 4 nguồn → dừng, không viết.
+2. **A04 viết** 1.800–2.600 từ: cơ chế, số liệu có nguồn [n], ví dụ tính, bảng nghiệm thu, chẩn đoán lỗi. Mục "Tài liệu tham khảo" do code dựng, model không tự ghi link.
+3. **Luật tự động** (`qa-rules-v3`): R14_DEPTH (độ sâu tối thiểu `MIN_DEPTH`), R15_CALC (code tính lại, sai quá 3%), R1 (tiêu chuẩn ngành có trong nghiên cứu được nêu; nói về KAVIX vẫn phải có claim).
+4. **A10 chấm bằng model mạnh**, dưới 75/100 → trả lại A04, tối đa 2 vòng.
+
+Bài viết và lượt viết lại chạy qua Batch API (nửa giá, không lo quá giờ), nên một bài thường mất 1–3 giờ. Đảo ngược: `git revert` commit này; `agent_configs` chọn lại phiên bản trước của A02/A04/A10.

@@ -94,6 +94,7 @@ export function renderMarkdownToHtml(md: string): string {
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const inline = (s: string) =>
     esc(s)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_m, t, u) => `<a href="${u}">${t}</a>`)
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,;:!?]|$)/g, "$1<em>$2</em>");
@@ -108,13 +109,17 @@ export function renderMarkdownToHtml(md: string): string {
     const h = line.match(/^(#{1,6})\s+(.*)$/);
     const ul = line.match(/^\s*[-*•]\s+(.*)$/);
     const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const img = line.match(/^\s*!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)\s*$/);
     const bq = line.match(/^>\s?(.*)$/);
     if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[n + 1] ?? "")) {
       close();
-      out.push(`<table><thead><tr>${cells(line).map((x) => `<th>${inline(x)}</th>`).join("")}</tr></thead><tbody>`);
+      out.push(`<figure class="wp-block-table" style="overflow-x:auto"><table><thead><tr>${cells(line).map((x) => `<th>${inline(x)}</th>`).join("")}</tr></thead><tbody>`);
       for (n += 2; n < lines.length && /^\s*\|.*\|\s*$/.test(lines[n]); n++) out.push(`<tr>${cells(lines[n]).map((x) => `<td>${inline(x)}</td>`).join("")}</tr>`);
       n--;
-      out.push("</tbody></table>");
+      out.push("</tbody></table></figure>");
+    } else if (img) {
+      close();
+      out.push(`<figure class="wp-block-image size-full"><img src="${img[2]}" alt="${esc(img[1])}" loading="lazy" style="max-width:100%;height:auto"><figcaption>${inline(img[1])}</figcaption></figure>`);
     } else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { close(); out.push("<hr>"); }
     else if (h) { close(); out.push(`<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`); }
     else if (ul) { enter("ul"); out.push(`<li>${inline(ul[1])}</li>`); }

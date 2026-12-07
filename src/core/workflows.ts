@@ -40,7 +40,8 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
     id: "W03", name: "SEO đến bài nháp", phase: "P0",
     steps: [
       { key: "brief", agent: "A03", title: "Content brief", objective: "Brief có keyword, intent, CTA, URL đích; không cannibalization", deps: [], acceptance: ["Có keyword, intent, CTA, URL đích"], maxCostVnd: 15000, dueHours: 24 },
-      { key: "draft", agent: "A04", title: "Viết bài nháp", objective: "Bài nháp chỉ dùng claim đã duyệt; thiếu claim thì blocked", deps: ["brief"], acceptance: ["100% claim kỹ thuật có claim_id approved"], maxCostVnd: 30000, dueHours: 48 },
+      { key: "research", agent: "A02", title: "Nghiên cứu tài liệu kỹ thuật", objective: "Tìm tiêu chuẩn, tài liệu hãng, số liệu, công thức, giá trị nghiệm thu có nguồn cho bài viết", deps: ["brief"], acceptance: ["Ít nhất 4 nguồn kỹ thuật tin cậy", "Mỗi dữ kiện gắn nguồn"], maxCostVnd: 20000, dueHours: 26 },
+      { key: "draft", agent: "A04", title: "Viết bài nháp", objective: "Bài trình độ chuyên gia, có số liệu và nguồn; sản phẩm KAVIX chỉ dùng claim đã duyệt", deps: ["brief", "research"], acceptance: ["100% claim kỹ thuật có claim_id approved", "Đạt độ sâu tối thiểu (core/expert.ts)"], maxCostVnd: 30000, dueHours: 48 },
       { key: "qa", agent: "A10", title: "QA bài nháp", objective: "Claim, chuẩn, SKU, URL, CTA, từ tuyệt đối, trùng lặp", deps: ["draft"], acceptance: ["QA fail trả về A04, tối đa 2 vòng"], maxCostVnd: 10000, dueHours: 50 },
       { key: "approval", agent: "A01", title: "Gửi duyệt", objective: "Tạo yêu cầu duyệt đúng hash cho người có quyền", deps: ["qa"], acceptance: ["Approval request gắn hash"], dueHours: 51 },
     ],
