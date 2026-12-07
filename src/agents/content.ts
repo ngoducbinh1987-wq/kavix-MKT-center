@@ -469,7 +469,9 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
   const fails = (qa.findings as Finding[]).filter((f) => f.severity === "fail");
   const advice = (qa.findings as Finding[]).filter((f) => f.rule === "AI_REVIEW" && f.severity === "warn");
   // Going live without a person in between: A04 first takes the reviewer's suggestions into account (once).
-  const polish = qa.verdict === "pass" && advice.length > 0 && h.task.qa_rounds === 0 && (await h.db(liveEnabled));
+  // Chỉ chỉnh theo góp ý khi sửa tại chỗ được (mọi góp ý có đoạn trích nằm trong bài) — góp ý không bắt buộc không đáng một lần viết lại cả bài.
+  const localAdvice = advice.length > 0 && advice.length <= 8 && advice.every((f) => !!f.excerpt && prep.v!.body.includes(f.excerpt));
+  const polish = qa.verdict === "pass" && localAdvice && h.task.qa_rounds === 0 && (await h.db(liveEnabled));
   if (qa.verdict === "pass" && !polish) return out({ status: "succeeded", summary: `QA PASS v${prep.v.version} (${mode})`, warnings: (qa.findings as Finding[]).map((f) => f.message) });
 
   if (h.task.qa_rounds < 2) {
