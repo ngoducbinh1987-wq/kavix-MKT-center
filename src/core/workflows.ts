@@ -87,7 +87,7 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
   W16: {
     id: "W16", name: "Benchmark KMC so với Claude trực tiếp", phase: "P1",
     steps: [
-      { key: "compare", agent: "A04", title: "So sánh KMC và Claude trực tiếp trên cùng nhiệm vụ thật", objective: "Chạy 1 lần gọi model mạnh với cùng dữ liệu/yêu cầu; chấm rule bằng code + giám khảo mù A/B; ghi chi phí, token", deps: [],
+      { key: "compare", agent: "A10", title: "So sánh KMC và Claude trực tiếp trên cùng nhiệm vụ thật", objective: "Chạy 1 lần gọi model mạnh với cùng dữ liệu/yêu cầu; chấm rule bằng code + giám khảo mù A/B; ghi chi phí, token", deps: [],
         acceptance: ["Cùng dữ liệu và yêu cầu với lần chạy KMC", "Chi phí tính theo giá thường", "Chấm mù A/B + rule bằng code", "Không đăng, không gửi ra ngoài"], maxCostVnd: 15000, dueHours: 24 },
     ],
   },

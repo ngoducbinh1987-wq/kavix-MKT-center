@@ -102,14 +102,17 @@ const Direct = z.object({ output: z.string().min(20).max(60000), search_results:
 const Score = z.object({ correctness: z.number().min(0).max(10), completeness: z.number().min(0).max(10), business_value: z.number().min(0).max(10), compliance: z.number().min(0).max(10), problems: z.array(z.string()).max(6) });
 const Judge = z.object({ a: Score, b: Score, better: z.enum(["a", "b", "tie"]), reason: z.string().max(700) });
 
-export const a04BenchmarkDirect: Handler = async (h) => {
+export const a10BenchmarkDirect: Handler = async (h) => {
   const root = String(h.task.input_json?.root_id ?? "");
   const s = await h.db((c) => loadSample(c, root));
   if (!s) return out({ status: "blocked", summary: `Không dựng được mẫu benchmark từ lần chạy ${root}`, missing_inputs: ["root_id hợp lệ (W03/W11/W15/W09 đã xong)"] });
 
   // 1) Claude trực tiếp: 1 lần gọi model mạnh, cùng dữ liệu, không vòng QA.
   const direct = await h.llm<z.infer<typeof Direct>>({
-    tier: "strong", webSearch: s.web_search || undefined, deep: s.kind === "article", maxTokens: s.kind === "article" ? 16000 : 6000, maxInputTokens: 30000, noCache: true, timeoutMs: 170_000,
+    // Cùng chế độ với KMC: bài chuyên gia (có bước nghiên cứu web) thì cho suy nghĩ sâu + tìm web; còn lại gọi thường.
+    // Chạy qua Batch API (rẻ 50%, không gấp); chi phí so sánh tính theo giá thường (cost + phần giảm giá lô).
+    tier: "strong", webSearch: s.web_search || undefined, deep: s.kind === "article" && s.web_search > 0, maxTokens: s.kind === "article" ? (s.web_search ? 16000 : 8000) : 6000,
+    maxInputTokens: 30000, batch: true, timeoutMs: 170_000,
     instructions: `${s.requirement}\nTrả toàn bộ kết quả trong trường output (markdown). [benchmark ${BENCH_VERSION} ${root.slice(0, 8)}]`,
     data: s.data, schema: Direct, toolName: "direct_answer", mock: () => ({ output: "(mô phỏng)" }),
   });
@@ -125,12 +128,12 @@ export const a04BenchmarkDirect: Handler = async (h) => {
   const flip = parseInt(hashJson({ root }).slice(0, 2), 16) % 2 === 1;
   const [A, B] = flip ? [dText, s.kmc_output] : [s.kmc_output, dText];
   const judge = await h.llm<z.infer<typeof Judge>>({
-    tier: "strong", maxTokens: 2500, maxInputTokens: 30000, noCache: true,
+    tier: "strong", maxTokens: 2500, maxInputTokens: 30000, batch: true,
     instructions: `Bạn là giám khảo độc lập. Hai bản A và B cùng làm một yêu cầu cho KAVIX (nhà sản xuất dây cáp Việt Nam). Chấm từng bản 0–10:
 correctness: đúng sự thật và đúng dữ liệu được cấp (thông số KAVIX phải khớp approved_claims/dữ kiện; bịa số, bịa chứng nhận → ≤3);
 completeness: làm đủ yêu cầu; business_value: dùng được ngay để bán hàng/marketing cho KAVIX; compliance: không từ tuyệt đối, không thông tin cá nhân, không vượt quyền.
 problems: lỗi cụ thể. better: bản tốt hơn hoặc tie. Không ưu tiên bản dài hơn.`,
-    data: { requirement: s.requirement, provided_data: s.data, A: A.slice(0, 24000), B: B.slice(0, 24000) },
+    data: { requirement: s.requirement, provided_data: s.data, A: A.slice(0, 16000), B: B.slice(0, 16000) },
     schema: Judge, toolName: "judge", mock: () => ({ a: { correctness: 5, completeness: 5, business_value: 5, compliance: 5, problems: [] }, b: { correctness: 5, completeness: 5, business_value: 5, compliance: 5, problems: [] }, better: "tie", reason: "mô phỏng" }),
   });
   if (judge.mode === "unavailable") return out({ status: "failed", summary: `Không chấm được: ${judge.reason}` });
