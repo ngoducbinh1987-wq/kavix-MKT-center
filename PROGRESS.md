@@ -37,6 +37,14 @@ Còn mở: benchmark THẬT (cần API key + giá model đã xác minh) → ch�
 - Chạy thật: A11 trả lời F120-KV15S2LZ từ MES, tự phát hiện lệch màu vỏ RAL 2004/6037, trình CEO phương án thử IEC 60331
 
 
+## KMC V2 — 07/12/2026 (Professional Autonomous AI Marketing Department)
+Tài liệu cho người kiểm tra độc lập: `docs/kmc-v2/` (01 Audit + GAP, 02 Kiến trúc + Backlog, 03 Bằng chứng kiểm thử, 04 Hồ sơ năng lực Agent).
+- Migration 0020 (prod 07/12 ~08:43): chiến dịch có UTM + KPI mục tiêu, lead gắn chiến dịch + giai đoạn RFQ, đơn gắn chiến dịch, view `v_campaign_funnel` (CPL, CAC, ROAS, chuyển đổi, đại lý có đơn), `kmc.plans`, `tasks.recoveries`, 7 loại tài liệu bộ nhớ doanh nghiệp. Rollback: `db/rollback/0020_down.sql`.
+- Engine thêm: kế hoạch tuần (`plan.ts`), phát hiện chiến dịch không đạt KPI → W13 (`agents/campaign.ts`, không gọi AI), giám sát sức khỏe + tự chạy lại lỗi tạm thời ≤ 2 lần (`health.ts`).
+- Giao diện: Phân tích → Chiến dịch (tạo, đổi trạng thái, nhập chi tiêu có nguồn, phễu); Dashboard CEO mobile-first; CRM thêm giai đoạn RFQ / gửi mẫu / đàm phán.
+- Test: 173/173 (`tests/kmc_v2_e2e.test.ts` 8 ca E2E mới).
+- Chưa có: dữ liệu chiến dịch/đơn hàng thật; A05/A06 tắt (chưa có token kênh).
+
 ## KMC 2.0 — 07/12/2026
 - GAP Analysis + kiến trúc: https://claude.ai/artifact/Ag21jntYuNMVCWB9jbdbW1
 - Đợt 1 Autonomous Engine: mục tiêu tháng/tuần (`kmc.goals`), sự kiện (`kmc.events`), nhật ký chạy (`kmc.engine_runs`), tự lập việc W02/W03, chặn theo ngân sách, nhắc Sales (lead quá hạn, báo giá/mẫu chờ phản hồi, hạng A chờ duyệt liên hệ).

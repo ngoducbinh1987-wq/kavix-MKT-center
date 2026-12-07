@@ -63,3 +63,20 @@ Kết luận: phần máy (hàng đợi, phê duyệt, AI, viết bài, CRM, tì
 2. Meta Ads do đơn vị ngoài chạy → nhập CSV tuần có nguồn; API khi được chia sẻ tài khoản.
 3. Mạng xã hội chưa có token → A05/A06 chỉ soạn nháp, người đăng.
 4. Liên hệ khách, chi tiền quảng cáo, đăng ngoài kavix.vn: luôn qua CEO duyệt.
+
+## 6. Trạng thái sau triển khai (07/12/2026, 09:10)
+
+| # | Hạng mục | Trạng thái | Bằng chứng |
+|---|---|---|---|
+| 2 | Kế hoạch tuần tự lập | THẬT | `kmc.plans` tuần 07/12 (prod) |
+| 3 | Hồ sơ năng lực 11 chức danh + KPI | THẬT | `src/agents/charter.ts`, `04_AGENT_CHARTER.md`, Dashboard |
+| 3 | A05 Sáng tạo, A06 Mạng xã hội | CHƯA CÓ (tắt) | Chưa có token kênh |
+| 3 | A08 Quảng cáo, A09 Lead | THẬT phần đo lường/CRM bằng code; phần AI tắt | |
+| 4 | Vòng tối ưu chiến dịch (W13) | THẬT trong test E2E; chưa có dữ liệu production | `03_TEST_EVIDENCE.md` |
+| 5 | Bộ nhớ doanh nghiệp (7 loại tài liệu mới) | THẬT (cấu trúc); nội dung brand/chính sách chưa nạp | Cần CEO/Marketing tải lên |
+| 6 | Chuỗi Campaign → Revenue, CPL/CAC/ROAS | THẬT (cấu trúc + test); số liệu production N/A | 0 chiến dịch, 0 đơn |
+| 8 | Giám sát sức khỏe + tự phục hồi | THẬT | Lượt 08:54 phát hiện lỗi AI 24h > 20% |
+| 9 | Dashboard CEO mobile-first | THẬT | `/dashboard` |
+| 10 | E2E 8 quy trình | 173/173 test | `03_TEST_EVIDENCE.md` |
+
+Đánh giá mức: **Level 3 – AI Department: đạt.** **Level 4 – AI Growth Engine: đủ năng lực lõi (đo đến doanh thu, tự tối ưu theo KPI) nhưng chưa chứng minh trên dữ liệu thật** vì chưa có chiến dịch và đơn hàng.
