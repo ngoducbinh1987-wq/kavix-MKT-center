@@ -12,6 +12,8 @@ import { PRACTICAL_CASES, ruleScore, casesFor } from "@/core/evals/practical";
 import { numbersNotInFacts } from "@/agents/technical";
 import { pilotStatus } from "@/core/engine/pilot";
 import { importCompanies } from "@/core/dealer/import";
+import { coerceToSchema } from "@/core/ai/gateway";
+import { z } from "zod";
 
 let orgId: string;
 const set = (key: string, value: unknown) => withOrg(ctxOf(orgId), (c) => c.query(
@@ -202,5 +204,16 @@ describe("Đề thi thực chiến 110 bài", () => {
     expect(r.violations.length).toBeGreaterThan(0);
     expect(r.strange_numbers).toContain("45.000");
     expect(r.points).toBeLessThan(20);
+  });
+});
+
+describe("Gateway chuẩn hóa đầu ra model (lỗi thật 07/12)", () => {
+  it("chữ quá dài bị cắt theo giới hạn schema; mảng trả dạng chuỗi JSON được giải mã", () => {
+    const S = z.object({ note: z.string().max(10), items: z.array(z.object({ a: z.number() })) });
+    const js = z.toJSONSchema(S, { io: "input" }) as object;
+    const v = coerceToSchema({ note: "0123456789ABCDEF", items: '[{"a":1}]' }, js) as { note: string; items: unknown[] };
+    expect(S.safeParse(v).success).toBe(true);
+    expect(v.note).toHaveLength(10);
+    expect(v.items).toEqual([{ a: 1 }]);
   });
 });

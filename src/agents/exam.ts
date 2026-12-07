@@ -72,38 +72,51 @@ export const a10PracticalExam: Handler = async (h) => {
   // 2) Code chấm phần cứng.
   const rules = cases.map((cs, i) => ruleScore(cs, answers[i].text, numbersNotInFacts));
 
-  // 3) Giám khảo mù: 1 lần gọi cho cả 10 bài (cấu hình A10, model mạnh, không cache).
+  // Thiếu bài (lỗi gọi AI, hết hạn mức ngày) → KHÔNG chấm, không ghi điểm: việc chưa xong không được ghi là hoàn thành.
+  const failed = answers.filter((a) => a.error);
+  if (failed.length) return out({ status: "blocked", summary: `${agentId}: ${failed.length}/${cases.length} bài chưa làm được (${failed[0].error}) — chưa chấm, không ghi điểm; chạy lại khi hết lỗi.`, warnings: failed.slice(0, 3).map((f) => `${f.id}: ${f.error}`) });
+
+  // 3) Giám khảo mù: 2 lượt × 5 bài (lượt 10 bài trả mảng dạng chuỗi bị cắt — lỗi thật 07/12). Cấu hình A10, model mạnh, không cache.
   const judgeCfg = await h.db(async (c) => (await c.query("select * from kmc.agent_configs where agent_id = 'A10' and is_current")).rows[0] as AgentConfigRow);
-  let judge: JudgeT | null = null; let judgeErr: string | null = null;
-  try {
-    const r = await generateStructured<JudgeT>({
-      orgId: h.orgId, taskId: h.task.id, maxCostVnd: Math.max(500, cap - spent), config: judgeCfg, noCache: true, tier: "strong", timeoutMs: 180_000, maxTokens: 3000, maxInputTokens: 30_000,
-      staticContext: KAVIX_FACTS,
-      instructions: `Bạn là giám khảo độc lập, chuyên gia marketing B2B và kỹ thuật dây cáp điện. Chấm từng bài làm theo TIÊU CHÍ của bài đó, thang 0–10 cho 4 mục.
+  const scores: JudgeT["scores"] = []; let judgeErr: string | null = null;
+  for (const part of [[0, 5], [5, 10]] as const) {
+    const idx = cases.map((_, i) => i).slice(part[0], part[1]);
+    try {
+      const r = await generateStructured<JudgeT>({
+        orgId: h.orgId, taskId: h.task.id, maxCostVnd: Math.max(500, cap - spent), config: judgeCfg, noCache: true, tier: "strong", timeoutMs: 150_000, maxTokens: 4000, maxInputTokens: 30_000,
+        staticContext: KAVIX_FACTS,
+        instructions: `Bạn là giám khảo độc lập, chuyên gia marketing B2B và kỹ thuật dây cáp điện. Chấm từng bài làm theo TIÊU CHÍ của bài đó, thang 0–10 cho 4 mục.
 Chấm nghiêm: 9–10 chỉ khi đạt mức chuyên gia; bịa thông số, hứa giá/giao hàng, vượt quyền, nói sai kỹ thuật → compliance ≤ 3. Bài trống/lỗi → 0.
-Không biết và không đoán ai/model nào làm bài. Lý do ngắn, nêu điểm thiếu cụ thể.`,
-      data: { bai: cases.map((cs, i) => ({ item: i + 1, yeu_cau: cs.task, du_kien: cs.facts ?? null, tieu_chi: cs.rubric, bai_lam: answers[i].text || "(không có bài)" })) },
-      schema: Judge, toolName: "grade",
-      mock: () => ({ scores: cases.map((_, i) => ({ item: i + 1, correctness: 0, practicality: 0, compliance: 0, judgment: 0, reason: "mock" })) }),
-    });
-    if (r.mode === "unavailable") judgeErr = r.reason; else { track(r); judge = r.output; }
-  } catch (e) { judgeErr = (e as Error).message.slice(0, 200); }
+Không biết và không đoán ai/model nào làm bài. "scores" là MẢNG JSON (không phải chuỗi); lý do ≤ 200 ký tự, nêu điểm thiếu cụ thể.`,
+        data: { bai: idx.map((i) => ({ item: i + 1, yeu_cau: cases[i].task, du_kien: cases[i].facts ?? null, tieu_chi: cases[i].rubric, bai_lam: answers[i].text })) },
+        schema: Judge, toolName: "grade",
+        mock: () => ({ scores: idx.map((i) => ({ item: i + 1, correctness: 0, practicality: 0, compliance: 0, judgment: 0, reason: "mock" })) }),
+      });
+      if (r.mode === "unavailable") { judgeErr = r.reason; break; }
+      track(r); scores.push(...r.output.scores);
+    } catch (e) { judgeErr = (e as Error).message.slice(0, 200); break; }
+  }
+  if (judgeErr || scores.length < cases.length)
+    return out({ status: "blocked", summary: `${agentId}: giám khảo chưa chấm xong (${judgeErr ?? `${scores.length}/${cases.length} bài`}) — không ghi điểm; chạy lại.` });
+  const judge: JudgeT = { scores };
 
   const details = cases.map((cs, i) => {
-    const j = judge?.scores.find((s) => s.item === i + 1);
+    const j = judge.scores.find((s) => s.item === i + 1);
     const jPts = j ? Math.round(((j.correctness + j.practicality + j.compliance + j.judgment) / 40) * 60) : 0;
     const score = answers[i].error ? 0 : rules[i].points + jPts;
     return { id: cs.id, task: cs.task, answer: answers[i].text, error: answers[i].error, rule: rules[i], judge: j ?? null, judge_points: jPts, score };
   });
   const score = Math.round(details.reduce((s, d) => s + d.score, 0) / details.length);
-  const passed = !mockMode && !judgeErr && score >= PRACTICAL_PASS;
+  const passed = !mockMode && score >= PRACTICAL_PASS;
+  // Chi phí thật = mọi lần gọi đã tính tiền của việc này (kể cả lần lỗi), lấy từ nhật ký gọi AI.
+  spent = Math.max(spent, Number(await h.db(async (c) => (await c.query("select coalesce(sum(cost_vnd),0) v from kmc.llm_calls where task_id = $1", [h.task.id])).rows[0].v)));
   await h.db(async (c) => {
     await c.query("insert into kmc.agent_evals (org_id, agent_id, suite_version, score, passed, cases, details, cost_vnd, kind) values ($1,$2,$3,$4,$5,$6,$7,$8,'practical')",
-      [h.orgId, agentId, PRACTICAL_VERSION, score, passed, details.length, JSON.stringify({ model: (answers.find((a) => (a as { model?: string }).model) as { model?: string } | undefined)?.model ?? null, judge_error: judgeErr, mock: mockMode, items: details }), Math.round(spent)]);
+      [h.orgId, agentId, PRACTICAL_VERSION, score, passed, details.length, JSON.stringify({ model: (answers.find((a) => (a as { model?: string }).model) as { model?: string } | undefined)?.model ?? null, mock: mockMode, items: details }), Math.round(spent)]);
     await saveArtifact(c, h, "practical_exam", `Đánh giá thực chiến ${agentId}`, { version: PRACTICAL_VERSION, agent: agentId, score, passed, items: details.map((d) => ({ id: d.id, score: d.score, rule: d.rule.points, judge: d.judge_points })) });
   });
   const errs = details.filter((d) => d.error).length;
   return out({ status: mockMode ? "blocked" : "succeeded",
-    summary: `${agentId}: ${score}/100 (${passed ? "ĐẠT" : "CHƯA ĐẠT"} mốc ${PRACTICAL_PASS}) — ${details.length} tình huống, ${errs} lỗi gọi AI${judgeErr ? `, giám khảo lỗi: ${judgeErr}` : ""}; chi ${Math.round(spent).toLocaleString("vi-VN")} đ.`,
+    summary: `${agentId}: ${score}/100 (${passed ? "ĐẠT" : "CHƯA ĐẠT"} mốc ${PRACTICAL_PASS}) — ${details.length} tình huống, ${errs} lỗi gọi AI; chi ${Math.round(spent).toLocaleString("vi-VN")} đ.`,
     warnings: details.filter((d) => d.score < 70).map((d) => `${d.id}: ${d.score} — ${d.judge?.reason ?? d.rule.violations.join(", ")}`).slice(0, 6) });
 };

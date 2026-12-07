@@ -304,6 +304,9 @@ export function coerceToSchema(v: unknown, schema: object): unknown {
     }
     return outp;
   }
+  // Chữ dài hơn giới hạn schema → cắt (lỗi thật 07/12: ghi chú 230 ký tự làm hỏng cả lượt xác minh 5 doanh nghiệp đã trả tiền).
+  if (s.type === "string" && typeof v === "string" && typeof (s as { maxLength?: number }).maxLength === "number" && v.length > (s as { maxLength: number }).maxLength)
+    return v.slice(0, (s as { maxLength: number }).maxLength - 1) + "…";
   if (s.enum && typeof v === "string" && !s.enum.includes(v)) {
     const t = v.trim().toLowerCase();
     return s.enum.find((e) => typeof e === "string" && e.toLowerCase() === t) ?? v;
