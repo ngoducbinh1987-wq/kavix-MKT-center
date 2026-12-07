@@ -36,6 +36,8 @@ export interface Finding {
 }
 
 const STANDARD_RE = /\b(IEC|EN|BS|TCVN|QCVN|ISO|UL|IEEE|NFPA|DIN|JIS|ASTM)\s?\d[\d.-]*(?::\d{4})?|\bPH\s?(30|60|90|120)\b|\bFE\s?180\b|\bF(30|60|90|120)\b/gi;
+/** Well-known standards of the trade: an expert article may name them as general knowledge even when A02 did not list them. */
+const TRADE_STANDARD = /^(IEC(60228|60331|60332|60364|60502|60529|60754|61034|61000|61156|62305)|EN(54|50200|50575|50173|50174|50310)|BS(6387|7629|5839|8434|5308)|TCVN(5738|7447|6612|9385|7336|3890)|QCVN(06|12|04)|NFPA(70|72)|UL(864|1424|2196|268)|ISO(11801|16484))/;
 const CERT_WORDS = /(chứng nhận|chứng chỉ|hợp quy|hợp chuẩn|quatest|kiểm định|thử nghiệm đạt|đạt chuẩn|certified|certificate)/gi;
 const ABSOLUTE = /(tốt nhất|hàng đầu|số\s?1\b|duy nhất|rẻ nhất|tuyệt đối|100% chống cháy|không bao giờ cháy|không thể cháy|\bbest\b|\bleading\b|fireproof|number one)/gi;
 const COMMIT = /(giá chỉ|giá rẻ nhất|chiết khấu\s*\d+\s*%|giảm\s*\d+\s*%|cam kết giao|giao hàng trong\s*\d+|bảo hành\s*\d+\s*(năm|tháng)|đổi trả\s*\d+)/gi;
@@ -112,7 +114,7 @@ export function runQaRules(i: QaInput): { verdict: "pass" | "fail"; findings: Fi
   const strict = tokens(aboutKavix);
   const cited = (i.meta.cited_standards ?? []).concat((i.meta.references ?? []).map((r) => r.title)).map(normStd);
   for (const s of tokens(stdText)) {
-    if (expert && !strict.has(s) && cited.some((c) => c.includes(normStd(s).replace(/:\d{4}$/, "")))) continue;
+    if (expert && !strict.has(s) && (TRADE_STANDARD.test(normStd(s)) || cited.some((c) => c.includes(normStd(s).replace(/[:-](?:19|20)\d{2}$/, ""))))) continue;
     if (!usable.some((c) => claimCovers(c, s))) {
       f.push({ rule: "R1_STANDARD_NO_CLAIM", severity: "fail", message: `Nêu "${s}" nhưng không có claim đã duyệt cho đúng tiêu chuẩn/SKU`, excerpt: s });
     }

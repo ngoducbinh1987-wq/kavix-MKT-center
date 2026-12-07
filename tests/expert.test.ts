@@ -48,6 +48,7 @@ describe("tiêu chuẩn bài chuyên gia (CEO 07/12/2026)", () => {
     expect(qa("Cáp tốt cho công trình. ".repeat(30) + "Liên hệ báo giá.", meta)).toContain("R14_DEPTH");
     expect(qa(body.replace("Đáp theo IEC 60364-6", "Cáp KAVIX CTRL đạt IEC 60364-6"), meta)).toContain("R1_STANDARD_NO_CLAIM");
     expect(qa(body.replace("Đáp theo IEC 60364-6", "Theo IEC 99999-1"), meta)).toContain("R1_STANDARD_NO_CLAIM");
+    expect(qa(body.replace("Đáp theo IEC 60364-6", "Thiết bị theo EN 54 hoặc NFPA 72-2022"), meta)).toEqual([]);
     expect(qa(body, { ...meta, calc_errors: ["Phép tính sai: x"] })).toContain("R15_CALC");
     expect(qa(body, { ...meta, standard: undefined })).toContain("R1_STANDARD_NO_CLAIM"); // bài thường: luật cũ giữ nguyên
     expect(qa(body + "\n[x](https://bia.example/y)", meta)).toContain("R5_URL_UNVERIFIED");
