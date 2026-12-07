@@ -95,7 +95,12 @@ const Answer = z.object({
   answer: z.string().min(20),
   mes_codes_used: z.array(z.string()).default([]),
   not_in_mes: z.array(z.string()).default([]),
-  proposal: z.object({ title: z.string(), steps: z.array(z.string()), why: z.string(), cost_note: z.string().optional() }).nullable().default(null),
+  // V2.2: lỗi SCHEMA_INVALID:proposal (07/12, 1.077 đ phí model mạnh bỏ đi) — model trả proposal dạng chữ hoặc steps dạng chuỗi → chấp nhận và chuẩn hóa.
+  proposal: z.union([
+    z.object({ title: z.string().default("Đề xuất bổ sung dữ liệu"), steps: z.union([z.array(z.string()), z.string().transform((x) => x.split(/\n|;/).map((y) => y.trim()).filter(Boolean))]),
+      why: z.string().default(""), cost_note: z.string().optional() }),
+    z.string().transform((x) => (x.trim() ? { title: "Đề xuất bổ sung dữ liệu", steps: [x.trim()], why: "", cost_note: undefined as string | undefined } : null)),
+  ]).nullable().default(null),
 });
 
 /** Mọi con số (thập phân, hoặc nguyên từ 2 chữ số) trong câu trả lời phải có trong dữ liệu MES (đúng kỹ thuật trước văn phong). */

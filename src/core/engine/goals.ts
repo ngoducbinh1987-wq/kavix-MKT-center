@@ -3,7 +3,7 @@
 import type { PoolClient } from "pg";
 
 export const METRICS = {
-  companies_verified: "Doanh nghiệp tiềm năng có nguồn",
+  companies_verified: "Hồ sơ doanh nghiệp có nguồn",
   leads_new: "Lead mới",
   leads_qualified: "Lead đủ điều kiện",
   quotes_sent: "Báo giá đã gửi",

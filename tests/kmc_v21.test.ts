@@ -80,12 +80,14 @@ describe("Thử nghiệm 30 ngày: mục tiêu vs thực tế", () => {
   it("8 chỉ tiêu theo đặc tả, đo từ DB; lead thử không tính", async () => {
     await q(orgId, `insert into kmc.leads (org_id, contact_name, need, stage, source, dedupe_key, lead_type) values ($1,'TEST KMC - thử','thử kết nối','new','website_form','t1','contact')`, [orgId]);
     const p = await withOrg(ctxOf(orgId), (c) => pilotStatus(c, new Date("2026-12-08T03:00:00Z")));
-    expect(p.rows.map((r) => r.key)).toEqual(["companies_verified", "opportunities_to_sales", "leads_real", "articles_published", "campaigns_tracked", "tasks_accountable_pct", "ai_error_pct", "qa_first_pass_pct"]);
+    expect(p.rows.map((r) => r.key)).toEqual(["companies_verified", "profiles_sourced", "opportunities_to_sales", "leads_real", "articles_published", "campaigns_tracked", "tasks_accountable_pct", "ai_error_pct", "qa_first_pass_pct"]);
     const v = Object.fromEntries(p.rows.map((r) => [r.key, r.actual]));
     expect(v.leads_real).toBe(0);
     expect(v.ai_error_pct).toBeNull();          // chưa gọi AI → N/A, không phải 0%
     expect(v.tasks_accountable_pct).toBe(100);
     expect(p.rows.find((r) => r.key === "companies_verified")!.target).toBe(100);
+    // 3 mức tách bạch: các hồ sơ A07 trong test có nguồn nhưng chỉ hồ sơ có MST hợp lệ, không cờ mới là "đã xác minh"
+    expect(v.profiles_sourced).toBeGreaterThan(v.companies_verified as number);
   });
 });
 

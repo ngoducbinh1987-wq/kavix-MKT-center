@@ -8,7 +8,8 @@ export const PILOT_DEFAULT: PilotConfig = {
   targets: { companies_verified: 100, opportunities_to_sales: 20, leads_real: 10, articles_published: 8, campaigns_tracked: 1, tasks_accountable_pct: 100, ai_error_pct: 5, qa_first_pass_pct: 90 },
 };
 export const PILOT_LABEL: Record<string, { label: string; dir: "min" | "max"; unit?: "pct" }> = {
-  companies_verified: { label: "Doanh nghiệp tiềm năng có nguồn kiểm chứng", dir: "min" },
+  companies_verified: { label: "Doanh nghiệp đã xác minh (MST hợp lệ, không cờ, hoặc người xác minh)", dir: "min" },
+  profiles_sourced: { label: "Hồ sơ doanh nghiệp có nguồn (chưa chắc đã xác minh) — tham khảo", dir: "min" },
   opportunities_to_sales: { label: "Cơ hội đủ điều kiện đã chuyển Sales", dir: "min" },
   leads_real: { label: "Lead mới có nhu cầu thực tế", dir: "min" },
   articles_published: { label: "Bài SEO chuyên sâu đã đăng", dir: "min" },
@@ -19,11 +20,23 @@ export const PILOT_LABEL: Record<string, { label: string; dir: "min" | "max"; un
 };
 
 const SQL: Record<string, string> = {
-  companies_verified: `select count(*)::float v from kmc.companies co where co.created_at >= $1 and co.created_at < $2 and co.status not in ('rejected','merged')
-                         and not co.needs_verification and exists (select 1 from kmc.company_evidence e where e.company_id = co.id and e.source_url ~ '^https?://')`,
-  opportunities_to_sales: `select ((select count(*) from kmc.companies co where co.status not in ('rejected','merged') and co.tier in ('A','B') and not co.needs_verification
-                                     and co.owner_user_id is not null and co.created_at < $2 and coalesce(co.updated_at, co.created_at) >= $1)
-                              + (select count(distinct le.lead_id) from kmc.lead_events le where le.to_stage in ('qualified','assigned','rfq') and le.created_at >= $1 and le.created_at < $2))::float v`,
+  // V2.2: 3 mức tách bạch. "Hồ sơ có nguồn" ≠ "Doanh nghiệp xác minh" ≠ "Lead có nhu cầu".
+  // Xác minh = người đã xác minh (verified_at) HOẶC đủ MST hợp lệ + không cờ kiểm chứng + không cần xác minh. Đếm theo ngày xác minh/tạo trong kỳ.
+  companies_verified: `select count(*)::float v from kmc.companies co where co.status not in ('rejected','merged')
+                         and coalesce(co.verified_at, co.created_at) >= $1 and coalesce(co.verified_at, co.created_at) < $2
+                         and exists (select 1 from kmc.company_evidence e where e.company_id = co.id and e.source_url ~ '^https?://')
+                         and (co.verified_at is not null or (co.tax_code ~ '^\\d{10}(-\\d{3})?$' and not co.needs_verification and coalesce(jsonb_array_length(co.score_breakdown->'flags'),0) = 0))`,
+  profiles_sourced: `select count(*)::float v from kmc.companies co where co.created_at >= $1 and co.created_at < $2 and co.status not in ('rejected','merged')
+                       and exists (select 1 from kmc.company_evidence e where e.company_id = co.id and e.source_url ~ '^https?://')`,
+  // Cơ hội đủ điều kiện = doanh nghiệp đã xác minh hạng A/B có Sales phụ trách ∪ lead lên đủ điều kiện; gộp theo doanh nghiệp (không đếm 2 lần).
+  opportunities_to_sales: `select count(*)::float v from (
+        select co.id::text k from kmc.companies co where co.status not in ('rejected','merged') and co.tier in ('A','B') and co.owner_user_id is not null
+           and coalesce(co.verified_at, co.created_at) >= $1 and coalesce(co.verified_at, co.created_at) < $2
+           and (co.verified_at is not null or (co.tax_code ~ '^\\d{10}(-\\d{3})?$' and not co.needs_verification and coalesce(jsonb_array_length(co.score_breakdown->'flags'),0) = 0))
+        union
+        select coalesce(l.company_id::text, 'lead:' || l.id) from kmc.leads l
+         where exists (select 1 from kmc.lead_events le where le.lead_id = l.id and le.to_stage in ('qualified','assigned','rfq','quoted') and le.created_at >= $1 and le.created_at < $2)
+           and coalesce(l.contact_name,'') !~* '^test|kmc' and coalesce(l.need,'') !~* 'thử kết nối') x`,
   leads_real: `select count(*)::float v from kmc.leads l where l.created_at >= $1 and l.created_at < $2 and l.stage <> 'opted_out'
                  and coalesce(l.lost_reason,'') !~* 'thử|test' and coalesce(l.contact_name,'') !~* '^test|kmc' and coalesce(l.need,'') !~* 'thử kết nối'`,
   articles_published: `select count(distinct content_item_id)::float v from kmc.publications where environment = 'production' and status = 'published' and published_at >= $1 and published_at < $2`,
@@ -57,5 +70,8 @@ export async function pilotStatus(c: PoolClient, now = new Date()) {
     const ok = actual === null ? null : m.dir === "max" ? actual <= target : actual >= (m.unit === "pct" ? target : target * elapsed * 0.7);
     rows.push({ key: k, label: m.label, unit: m.unit ?? null, dir: m.dir, target, actual, on_track: ok });
   }
+  // Chỉ số tham khảo (không có mục tiêu): hồ sơ có nguồn — để không lẫn với doanh nghiệp đã xác minh.
+  const info = (await c.query(SQL.profiles_sourced, [from, to])).rows[0]?.v;
+  rows.splice(1, 0, { key: "profiles_sourced", label: PILOT_LABEL.profiles_sourced.label, unit: null, dir: "min" as const, target: null as unknown as number, actual: info == null ? null : Number(info), on_track: null });
   return { start: cfg.start, end: to.toISOString().slice(0, 10), days: cfg.days, elapsed, source: cfg.source, rows };
 }
