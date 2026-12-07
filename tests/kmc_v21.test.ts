@@ -226,3 +226,23 @@ describe("Chiến dịch SEO thật có đo lường: link CTA gắn mã chiến
     expect(bad.findings.some((f) => f.rule === "R5_URL_UNVERIFIED")).toBe(true);
   });
 });
+
+describe("V2.2 A02 tìm thị trường + A07 điều chỉnh theo KPI", () => {
+  it("A02 chỉ giữ mục có nguồn thật; gợi ý của A02 được A07 dùng trước; nhóm có tỉ lệ hồ sơ đạt thấp bị xếp sau", async () => {
+    const { keepSourced, pickTopic } = await import("@/agents/market_scan");
+    const k = keepSourced({ search_results: [{ url: "https://baobacninh.vn/kcn-moi.html", title: "KCN mới" }],
+      items: [{ type: "project", title: "KCN mới", summary: "x", source_url: "https://baobacninh.vn/kcn-moi.html", for_agent: "A07", action: "tìm nhà thầu" },
+              { type: "project", title: "bịa", summary: "x", source_url: "https://khong-co.vn/x", for_agent: "A07", action: "x" }] } as never);
+    expect(k.kept).toHaveLength(1);
+    expect(k.dropped).toBe(1);
+    const topic = await withOrg(ctxOf(orgId), (c) => pickTopic(c, "2026-12-08"));
+    expect(topic.q.length).toBeGreaterThan(20);
+
+    await set("discover_hints", [{ province: "Thái Nguyên", category: "nha_thau_me", why: "Dự án nhà máy X (baothainguyen.vn)" }]);
+    const t1 = await withOrg(ctxOf(orgId), (c) => pickTarget(c, "2026-12-08"));
+    expect([t1.province, t1.category]).toEqual(["Thái Nguyên", "nha_thau_me"]);
+    expect(t1.reason).toMatch(/gợi ý thị trường của A02/);
+    const t2 = await withOrg(ctxOf(orgId), (c) => pickTarget(c, "2026-12-08"));   // gợi ý đã dùng → không lặp
+    expect(t2.reason ?? "").not.toMatch(/gợi ý/);
+  });
+});

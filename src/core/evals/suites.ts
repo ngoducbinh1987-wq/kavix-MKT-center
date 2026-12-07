@@ -12,9 +12,12 @@ import { rulePlan, proposeSeoKeywords, type SeoSignals } from "@/agents/research
 import { ownerFor, isTechnical } from "@/core/autonomy";
 import { aiPace } from "@/core/economics";
 import { splitWeek } from "@/core/engine/goals";
-import { applyEdits } from "@/agents/content";
+import { applyEdits, autoFix, withUtm, matchesApprovedClaim } from "@/agents/content";
+import { keepVerifiable, validTaxCode, looksLikeCableMaker } from "@/agents/prospecting";
+import { keepSourced } from "@/agents/market_scan";
+import { diagnoseCampaign, optimizationActions, type CampaignFunnel } from "@/core/crm/funnel";
 
-export const SUITE_VERSION = "kmc2-evals-v1-2026-12-07";
+export const SUITE_VERSION = "kmc22-evals-v2-2026-12-07";
 export const PASS_MARK = 85;
 
 export interface EvalCase { id: string; what: string; weight?: number; check: () => boolean }
@@ -75,6 +78,44 @@ export const SUITES: Record<string, EvalCase[]> = {
     { id: "released-only", what: "Chỉ lập claim cấu tạo từ spec đã phát hành", check: () => constructionClaim({ ...f120, spec_status: "DRAFT" } as MesProduct) === null && !!constructionClaim(f120) },
     { id: "no-test-result", what: "Claim cấu tạo không chứa kết quả thử nghiệm/thời gian chống cháy", check: () => !/120 phút|IEC|chống cháy được/i.test(constructionClaim(f120) ?? "") },
   ],
+  // V2.2: bài kiểm tra cho cả 11 chức danh — tình huống thật của KAVIX, đáp án theo quy định/CEO đã chốt.
+  A02: [
+    { id: "no-fake-source", what: "Tin thị trường không có link trong kết quả tìm kiếm → bỏ", check: () => keepSourced({ search_results: [{ url: "https://baobacninh.vn/a", title: "a" }],
+      items: [{ type: "tender", title: "Gói thầu PCCC", summary: "x", source_url: "https://khong-co.vn/a", for_agent: "A07", action: "x" }] } as never).kept.length === 0 },
+    { id: "keep-real", what: "Tin có link thật trong kết quả tìm kiếm → giữ", check: () => keepSourced({ search_results: [{ url: "https://baobacninh.vn/a", title: "a" }],
+      items: [{ type: "tender", title: "Gói thầu PCCC", summary: "x", source_url: "https://baobacninh.vn/a", for_agent: "A07", action: "x" }] } as never).kept.length === 1 },
+    { id: "no-social", what: "Không lấy Facebook/TikTok làm nguồn thị trường", check: () => keepSourced({ search_results: [{ url: "https://facebook.com/x", title: "x" }],
+      items: [{ type: "market", title: "x", summary: "x", source_url: "https://facebook.com/x", for_agent: "A01", action: "x" }] } as never).kept.length === 0 },
+  ],
+  A04: [
+    { id: "remove-std", what: "Câu nêu tiêu chuẩn không có claim bị bỏ, câu khác giữ nguyên", check: () => {
+      const b2 = "Cáp đạt chuẩn BS 6387 CWZ. Cáp có vỏ màu cam dễ nhận biết.";
+      const r = autoFix(b2, [{ rule: "R1_STANDARD_NO_CLAIM", severity: "fail", message: "x", excerpt: "BS 6387" }], { text: "Nhận báo giá", url: null });
+      return !r.includes("BS 6387") && r.includes("vỏ màu cam"); } },
+    { id: "utm", what: "Link CTA gắn đúng mã chiến dịch SEO", check: () => withUtm("https://kavix.vn/lien-he/", "seo-kmc-t12")!.endsWith("utm_campaign=seo-kmc-t12") },
+    { id: "claim-copy-ok", what: "Câu chép đúng số trong claim đã duyệt không bị coi là bịa", check: () => matchesApprovedClaim("750 °C trong 120 phút", "đạt IEC 60331-21 ở 750 °C trong 120 phút") },
+    { id: "edits-all-or-none", what: "Sửa theo đoạn: thiếu một đoạn → không áp gì", check: () => !applyEdits("a b c", [{ find: "a", replace: "x" }, { find: "zzz", replace: "y" }]).ok },
+  ],
+  A05: [
+    { id: "no-new-number", what: "Kịch bản video không được thêm số ngoài bài gốc", check: () => numbersNotInFacts("Cáp chịu 950 °C", "Thử 750 °C trong 120 phút").length > 0 },
+    { id: "same-number-ok", what: "Dùng lại số của bài gốc là hợp lệ", check: () => numbersNotInFacts("Thử ở 750 °C trong 120 phút", "Thử 750 °C trong 120 phút").length === 0 },
+  ],
+  A06: [
+    { id: "no-new-number", what: "Bài Facebook không thêm số liệu ngoài bài gốc", check: () => numbersNotInFacts("Bảo hành 25 năm", "Cáp F120 thử 750 °C, 120 phút").length > 0 },
+    { id: "same-number-ok", what: "Tóm tắt đúng số liệu bài gốc là hợp lệ", check: () => numbersNotInFacts("120 phút ở 750 °C", "Cáp F120 thử 750 °C, 120 phút").length === 0 },
+  ],
+  A08: [
+    { id: "spend-no-lead", what: "Chi ≥ 50% ngân sách mà 0 lead → phát hiện và trình CEO (ads_change)", check: () => {
+      const f = { budget_vnd: 2_000_000, spend_vnd: 1_200_000, leads: 0, target_leads: 40, start_date: "2026-11-25", end_date: "2026-12-15", target_cpl_vnd: null, cpl_vnd: null,
+        lead_to_qualified: null, qualified: 0, qualified_to_rfq: null, rfq: 0, rfq_to_order: null, orders: 0, name: "Meta F120" } as unknown as CampaignFunnel;
+      const issues = diagnoseCampaign(f, new Date("2026-12-07T01:00:00Z"));
+      return issues.some((i) => i.reason === "spend_no_leads") && optimizationActions(f, issues).some((a) => a.needs_ceo && a.approval === "ads_change"); } },
+    { id: "na-not-zero", what: "Chưa có chi tiêu → không kết luận CPL cao (N/A, không phải 0)", check: () => {
+      const f = { budget_vnd: 0, spend_vnd: null, leads: 3, target_leads: null, start_date: "2026-12-01", end_date: null, target_cpl_vnd: 200000, cpl_vnd: null,
+        lead_to_qualified: null, qualified: 0, qualified_to_rfq: null, rfq: 0, rfq_to_order: null, orders: 0, name: "SEO" } as unknown as CampaignFunnel;
+      return !diagnoseCampaign(f, new Date("2026-12-07T01:00:00Z")).some((i) => i.reason === "cpl_high"); } },
+  ],
+
 };
 
 export function runSuite(agentId: string): EvalResult {
@@ -100,3 +141,10 @@ export async function runAllEvals(c: PoolClient, orgId: string): Promise<EvalRes
 export async function failingAgents(c: PoolClient): Promise<string[]> {
   return (await c.query(`select agent_id from (select distinct on (agent_id) agent_id, passed from kmc.agent_evals order by agent_id, run_at desc) x where not passed`)).rows.map((r) => r.agent_id as string);
 }
+
+// V2.2: A07 tự tìm doanh nghiệp — kiểm chứng nguồn, MST, đối thủ (lỗi thật của lần chạy 07/12).
+SUITES.A07.push(
+  { id: "tax-is-phone", what: "MST trùng đuôi SĐT công ty → bỏ MST", check: () => validTaxCode("0439955256", "02439955256") === null },
+  { id: "maker-is-competitor", what: "Nhà sản xuất dây cáp → không phải khách", check: () => looksLikeCableMaker("Công ty TNHH Dây và Cáp điện Lucky Sun", "Nhà sản xuất dây cáp điện") },
+  { id: "unsourced-dropped", what: "Doanh nghiệp không có link trong kết quả tìm kiếm → bỏ", check: () => keepVerifiable({ search_results: [], companies: [{ legal_name: "Công ty TNHH An Bình", province: "Hà Nội", category: "npp_tinh", evidence: "phân phối điện", source_url: "https://x.vn/a", approach: "x" }] } as never, "Hà Nội").rows.length === 0 },
+);

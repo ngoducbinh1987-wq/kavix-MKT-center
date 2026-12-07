@@ -45,9 +45,23 @@ const Out = z.object({
 export type DiscoverOutput = z.infer<typeof Out>;
 
 /** Chọn (tỉnh, nhóm) đang có ít hồ sơ nhất trong 5 tỉnh mục tiêu; hòa thì luân phiên theo ngày. */
-export async function pickTarget(c: PoolClient, day: string): Promise<{ province: string; category: string; existing: string[] }> {
+export async function pickTarget(c: PoolClient, day: string): Promise<{ province: string; category: string; existing: string[]; reason?: string }> {
   const t = await getScoreTargets(c);
   const provinces = t.primary.length ? t.primary : ["Hà Nội"];
+  const existingIn = async (p: string) => (await c.query(`select legal_name from kmc.companies where province = $1 and status not in ('merged','rejected') order by created_at desc limit 40`, [p])).rows.map((r) => r.legal_name as string);
+  // V2.2: 1) gợi ý thị trường của A02 (dự án/gói thầu có nguồn) được ưu tiên trước.
+  const hints = ((await c.query("select value from kmc.org_settings where key = 'discover_hints' for update")).rows[0]?.value ?? []) as { province: string; category: string; why: string }[];
+  const hi = hints.findIndex((x) => provinces.includes(x.province) && (DISCOVER_CATEGORIES as readonly string[]).includes(x.category));
+  if (hi >= 0) {
+    const h = hints[hi];
+    await c.query("update kmc.org_settings set value = $1, updated_at = now() where key = 'discover_hints'", [JSON.stringify(hints.filter((_, i) => i !== hi))]);
+    return { province: h.province, category: h.category, existing: await existingIn(h.province), reason: `Theo gợi ý thị trường của A02: ${h.why}` };
+  }
+  // 2) A01 điều chỉnh theo KPI: nhóm có tỉ lệ hồ sơ đạt (giữ/tìm) < 30% trong 30 ngày (≥ 2 lượt) bị giảm ưu tiên.
+  const yieldRows = (await c.query(`select t.input_json->>'category' k, count(*)::int runs, sum((a.body->>'kept')::int)::int kept, sum((a.body->>'found')::int)::int found
+                                      from kmc.tasks t join kmc.artifacts a on a.task_id = t.id and a.kind = 'prospect_discovery'
+                                     where t.workflow_id = 'W15' and t.created_at > now() - interval '30 days' group by 1`)).rows as { k: string; runs: number; kept: number; found: number }[];
+  const weak = new Set(yieldRows.filter((y) => y.runs >= 2 && y.found > 0 && y.kept / y.found < 0.3).map((y) => y.k));
   const counts = (await c.query(`select province, category, count(*)::int n from kmc.companies where status not in ('merged','rejected') group by 1,2`)).rows as { province: string; category: string; n: number }[];
   const used = (await c.query(`select input_json->>'province' p, input_json->>'category' k from kmc.tasks where workflow_id = 'W15' and created_at > now() - interval '7 days'`)).rows as { p: string; k: string }[];
   const seed = Number(day.replace(/-/g, "")) % 97;
@@ -55,12 +69,11 @@ export async function pickTarget(c: PoolClient, day: string): Promise<{ province
   provinces.forEach((p, i) => DISCOVER_CATEGORIES.forEach((k, j) => {
     const have = counts.find((x) => x.province === p && x.category === k)?.n ?? 0;
     const recent = used.filter((u) => u.p === p && u.k === k).length;
-    const score = have + recent * 5 + ((i * 7 + j * 3 + seed) % 11) / 100;   // ít hồ sơ + chưa tìm gần đây được ưu tiên
+    const score = have + recent * 5 + (weak.has(k) ? 15 : 0) + ((i * 7 + j * 3 + seed) % 11) / 100;   // ít hồ sơ + chưa tìm gần đây; nhóm tỉ lệ đạt thấp xếp sau
     if (!best || score < best.score) best = { province: p, category: k, score };
   }));
   const b = best as unknown as { province: string; category: string };
-  const existing = (await c.query(`select legal_name from kmc.companies where province = $1 and status not in ('merged','rejected') order by created_at desc limit 40`, [b.province])).rows.map((r) => r.legal_name as string);
-  return { province: b.province, category: b.category, existing };
+  return { province: b.province, category: b.category, existing: await existingIn(b.province), reason: weak.size ? `Giảm ưu tiên nhóm tỉ lệ đạt thấp: ${[...weak].join(", ")}` : undefined };
 }
 
 /** Mã số thuế VN: 10 số hoặc 10 số + "-" + 3 số; không được là đuôi số điện thoại (lần chạy thật 07/12: AI lấy SĐT 024 3995 5256 làm MST). */
@@ -175,7 +188,7 @@ Giữa các lượt tìm không viết bình luận.`,
   const created = s.created;
   return out({
     status: "succeeded",
-    summary: `${CATEGORIES[tgt.category as keyof typeof CATEGORIES]} tại ${tgt.province}: tìm ${gen.output.companies.length}, có nguồn kiểm chứng ${rows.length}, mới ${created}, gộp trùng ${s.merged_exact}, chờ xét trùng ${s.sent_to_review}; ${res.toSales} cơ hội đủ điều kiện đã giao Sales (chưa liên hệ — chờ CEO duyệt).`,
+    summary: `${"reason" in tgt && tgt.reason ? `[${tgt.reason}] ` : ""}${CATEGORIES[tgt.category as keyof typeof CATEGORIES]} tại ${tgt.province}: tìm ${gen.output.companies.length}, có nguồn kiểm chứng ${rows.length}, mới ${created}, gộp trùng ${s.merged_exact}, chờ xét trùng ${s.sent_to_review}; ${res.toSales} cơ hội đủ điều kiện đã giao Sales (chưa liên hệ — chờ CEO duyệt).`,
     warnings: dropped.slice(0, 5).map((d) => `${d.name}: ${d.why}`),
     artifacts: [{ kind: "prospect_discovery", title: tgt.province, ref: aid }],
   });

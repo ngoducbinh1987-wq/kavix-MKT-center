@@ -111,6 +111,13 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
         acceptance: ["Không thêm số liệu ngoài bài gốc", "Chỉ nháp — không tự đăng", "Ghi rõ điều kiện kênh chưa kết nối"], maxCostVnd: 3000, dueHours: 24 },
     ],
   },
+  W19: {
+    id: "W19", name: "A02 tự tìm thông tin thị trường", phase: "P0",
+    steps: [
+      { key: "scan", agent: "A02", title: "Tìm dự án, gói thầu, đối thủ, quy chuẩn mới (web)", objective: "Mục có nguồn kiểm chứng → ghi chú chờ duyệt; gợi ý tỉnh × nhóm khách cho A07, chủ đề cho A03", deps: [],
+        acceptance: ["Mỗi mục có URL nằm trong kết quả tìm kiếm thật", "Ghi chú ở trạng thái chưa xác minh", "Không thông tin cá nhân", "Không liên hệ, không đăng"], maxCostVnd: 6000, dueHours: 6 },
+    ],
+  },
   W13: {
     id: "W13", name: "Tối ưu chiến dịch không đạt KPI", phase: "P0",
     steps: [
