@@ -93,7 +93,7 @@ export const AGENT_SEEDS: AgentSeed[] = [
 export function limitsFor(agentId: string) {
   // Vietnamese text is token-heavy: an 800–1200-word draft inside a JSON tool call needs ~4–5k output tokens.
   // Too-low caps truncate the JSON mid-way (seen 06/12/2026: SCHEMA_INVALID with output_tokens = cap).
-  const outTok: Record<string, number> = { A04: 14000, A01: 2000, A03: 2000, A10: 4000, A02: 7000, A11: 3000 };
+  const outTok: Record<string, number> = { A04: 14000, A01: 2000, A03: 2000, A10: 4000, A02: 12000, A11: 3000 };
   return {
     max_tokens: outTok[agentId] ?? 1500,
     start_tier: (agentId === "A04" ? "strong" : "cheap") as "cheap" | "strong",

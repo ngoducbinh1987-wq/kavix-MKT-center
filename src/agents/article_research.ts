@@ -51,12 +51,13 @@ Tìm tối đa 5 lượt, chủ yếu bằng tiếng Anh, từ khóa ngắn, m�
 Ưu tiên nguồn: tổ chức tiêu chuẩn, cơ quan nhà nước, tài liệu kỹ thuật/application note/installation manual của hãng thiết bị (ví dụ TI, ABB, Siemens, Honeywell, Schneider, Trane), hiệp hội ngành, trường đại học. Không dùng blog bán hàng, hãng cáp Việt Nam, mạng xã hội.
 Trả về:
 - sources: 5–10 nguồn đã thấy trong kết quả tìm kiếm; url chép đúng từng ký tự; title viết gọn kèm tên tổ chức.
-- facts: 15–30 dữ kiện, mỗi dữ kiện một câu tiếng Việt viết bằng lời của bạn, có CON SỐ + đơn vị + điều kiện áp dụng, source = số nguồn. Chỉ ghi điều thật sự có trong kết quả tìm kiếm; không chắc thì bỏ. Nguồn mâu thuẫn thì ghi cả hai.
+- facts: 15–22 dữ kiện quan trọng nhất, mỗi dữ kiện một câu tiếng Việt ≤35 từ viết bằng lời của bạn, có CON SỐ + đơn vị + điều kiện áp dụng, source = số nguồn. Chỉ ghi điều thật sự có trong kết quả tìm kiếm; không chắc thì bỏ. Nguồn mâu thuẫn thì ghi cả hai.
 - standards: mã tiêu chuẩn ngành liên quan, note nói nó quy định gì.
 - formulas: công thức tính dùng được (ghi rõ đơn vị từng đại lượng), use: ra quyết định gì.
 - acceptance: phép đo nghiệm thu, giá trị đạt bằng số, không đạt thì nghi gì trước.
 - mistakes: lỗi thi công hoặc điều người trong nghề hay hiểu sai, kèm giải thích đúng.
-- questions: câu hỏi thật của kỹ sư về chủ đề này.${business ? "\nĐây là bài cho đại lý/nhà phân phối: thay phần công thức và nghiệm thu bằng số liệu thị trường, tiêu chí chọn nguồn hàng, hồ sơ pháp lý sản phẩm, rủi ro tồn kho." : ""}${b.ceo_note ? `\nYÊU CẦU CỦA CEO cho bài này: ${b.ceo_note}` : ""}`,
+- questions: 3–5 câu hỏi thật của kỹ sư về chủ đề này.
+Viết gọn: standards ≤6, formulas ≤5, acceptance ≤8, mistakes ≤6, mỗi mục ≤35 từ. Giữa các lượt tìm không viết bình luận.${business ? "\nĐây là bài cho đại lý/nhà phân phối: thay phần công thức và nghiệm thu bằng số liệu thị trường, tiêu chí chọn nguồn hàng, hồ sơ pháp lý sản phẩm, rủi ro tồn kho." : ""}${b.ceo_note ? `\nYÊU CẦU CỦA CEO cho bài này: ${b.ceo_note}` : ""}`,
     data: { keyword: b.keyword, audience: b.audience, outline: b.outline },
     schema: Out, toolName: "article_research",
     mock: () => ({ sources: [{ n: 1, title: "Nguồn mô phỏng", url: "https://example.org/mock" }], facts: [{ statement: "Dữ kiện mô phỏng 1 mm²", source: 1 }], search_results: [{ url: "https://example.org/mock", title: "Nguồn mô phỏng" }] }),

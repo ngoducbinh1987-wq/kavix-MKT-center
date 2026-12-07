@@ -454,7 +454,7 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       // Worst case: every input token at the dearer of plain/cache-write price + the whole output allowance.
       // each search adds result pages that are re-read on every following step of the server-side loop
       const searches = input.webSearch ?? 0;
-      const inTokens = estimateTokens(system + staticCtx + dated + JSON.stringify(schemaJson)) + searches * 25_000;
+      const inTokens = estimateTokens(system + staticCtx + dated + JSON.stringify(schemaJson)) + searches * 12_000; // đo thật 07/12: 5 lượt ≈ 55.000 token
       const inPrice = Math.max(Number(price.input_usd_per_mtok), Number(price.cache_write_usd_per_mtok ?? 0));
       const estimate = (maxTokens: number) => Math.ceil(costVnd({ ...price, input_usd_per_mtok: String(inPrice) }, { input: inTokens, output: maxTokens, cacheRead: 0, cacheWrite: 0, webSearches: searches })) + 1;
       const firstEst = estimate(input.config.max_tokens);
