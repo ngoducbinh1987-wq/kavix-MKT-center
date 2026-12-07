@@ -140,7 +140,9 @@ export function runQaRules(i: QaInput): { verdict: "pass" | "fail"; findings: Fi
     let host = "";
     try { host = new URL(u).hostname.replace(/^www\./, ""); } catch { /* invalid */ }
     if (i.allowedHosts.includes(host) && /\/wp-content\/uploads\//.test(u)) continue; // image in our own media library
-    if (!known.has(u.replace(/\/+$/, ""))) {
+    // V2.2: link nội bộ gắn mã đo chiến dịch (?utm_…) vẫn là trang đã xác minh → so phần trước dấu "?" khi chỉ có tham số utm_.
+    const bare = i.allowedHosts.includes(host) && /\?(utm_[a-z]+=[^&#]*&?)+$/.test(u) ? u.split("?")[0] : u;
+    if (!known.has(bare.replace(/\/+$/, ""))) {
       f.push({ rule: "R5_URL_UNVERIFIED", severity: "fail", message: i.allowedHosts.includes(host) ? `URL nội bộ không có trong danh mục trang đã xác minh: ${u}` : `URL ngoài chưa xác minh: ${u}`, excerpt: u });
     }
   }

@@ -212,3 +212,17 @@ describe("A09 phương án tư vấn + A06 nội dung đa kênh (chỉ nháp)", 
     expect((await q<{ n: string }>(orgId, "select count(*) n from kmc.publications where channel <> 'wordpress'"))[0].n).toBe("0");
   });
 });
+
+describe("Chiến dịch SEO thật có đo lường: link CTA gắn mã chiến dịch", () => {
+  it("withUtm gắn utm_*; QA coi link nội bộ có utm_ là trang đã xác minh", async () => {
+    const { withUtm } = await import("@/agents/content");
+    const { runQaRules } = await import("@/core/qa/rules");
+    expect(withUtm("https://kavix.vn/lien-he/", "seo-f120-t12")).toBe("https://kavix.vn/lien-he/?utm_source=kavix.vn&utm_medium=seo_article&utm_campaign=seo-f120-t12");
+    expect(withUtm("https://kavix.vn/lien-he/", undefined)).toBe("https://kavix.vn/lien-he/");
+    const base = { title: "t", meta: {}, claim_ids: [], claims: [], knownUrls: ["https://kavix.vn/lien-he/"], allowedHosts: ["kavix.vn"], otherBodies: [] };
+    const ok = runQaRules({ ...base, body: "Xem [báo giá](https://kavix.vn/lien-he/?utm_source=kavix.vn&utm_medium=seo_article&utm_campaign=seo-f120-t12)." });
+    expect(ok.findings.some((f) => f.rule === "R5_URL_UNVERIFIED")).toBe(false);
+    const bad = runQaRules({ ...base, body: "Xem [x](https://kavix.vn/lien-he/?ref=abc)." });
+    expect(bad.findings.some((f) => f.rule === "R5_URL_UNVERIFIED")).toBe(true);
+  });
+});

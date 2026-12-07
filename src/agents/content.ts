@@ -86,9 +86,12 @@ export const a03Brief: Handler = async (h) => {
       links: scored.slice(0, 5).map((x) => ({ title: x.p.title.replace(/^Bài:\s*/, ""), url: x.p.url })) };
   });
   const pick = (re: RegExp) => prep.inv.urls.find((u) => re.test(u)) ?? null;
-  const cta = audience === "dai_ly"
+  const cta0 = audience === "dai_ly"
     ? { text: "Đăng ký làm đại lý KAVIX", url: pick(/hop-tac-dai-ly/) }
     : { text: "Nhận báo giá KAVIX", url: pick(/bao-gia/) ?? pick(/lien-he/) };
+  // V2.2: gắn mã đo của chiến dịch SEO đang chạy vào link CTA → lead từ form được gắn đúng chiến dịch (đo Campaign → Lead → Doanh thu).
+  const camp = await h.db(async (c) => (await c.query("select utm_campaign from kmc.campaigns where status = 'active' and channel = 'seo' and utm_campaign is not null order by created_at desc limit 1")).rows[0]?.utm_campaign as string | undefined);
+  const cta = { ...cta0, url: withUtm(cta0.url, camp) };
   let target = inp.target_url ?? null;
   const warnings: string[] = [];
   if (target && !prep.inv.urls.includes(target)) warnings.push(`URL đích ${target} không có trong danh mục trang đã xác minh`);
@@ -429,6 +432,12 @@ export function qaDelta(prevBody: string, body: string, prevFindings: Finding[])
   if (changed.reduce((n, p) => n + p.length, 0) / curLen > 0.5) return null;
   const previous_fails = (prevFindings ?? []).filter((f) => f.rule === "AI_REVIEW" && f.severity === "fail").map((f) => ({ message: f.message, excerpt: f.excerpt }));
   return { changed: changed.slice(0, 12), previous_fails };
+}
+
+/** Gắn utm_source/medium/campaign vào link nội bộ (giữ nguyên nếu không có chiến dịch hoặc link đã có tham số). */
+export function withUtm(url: string | null, campaign: string | undefined): string | null {
+  if (!url || !campaign || url.includes("?")) return url;
+  return `${url}?utm_source=kavix.vn&utm_medium=seo_article&utm_campaign=${encodeURIComponent(campaign)}`;
 }
 
 /** Đoạn bị AI nêu chỉ chứa số có trong claim đã duyệt của bài (và có ít nhất 1 số) → đó là nội dung claim, không phải thông số lạ. */
