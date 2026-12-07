@@ -8,7 +8,7 @@ export const PILOT_DEFAULT: PilotConfig = {
   targets: { companies_verified: 100, opportunities_to_sales: 20, leads_real: 10, articles_published: 8, campaigns_tracked: 1, tasks_accountable_pct: 100, ai_error_pct: 5, qa_first_pass_pct: 90 },
 };
 export const PILOT_LABEL: Record<string, { label: string; dir: "min" | "max"; unit?: "pct" }> = {
-  companies_verified: { label: "Doanh nghiệp đã xác minh (MST hợp lệ, không cờ, hoặc người xác minh)", dir: "min" },
+  companies_verified: { label: "Doanh nghiệp đã xác minh (đối chiếu trang đăng ký doanh nghiệp hoặc người xác minh)", dir: "min" },
   profiles_sourced: { label: "Hồ sơ doanh nghiệp có nguồn (chưa chắc đã xác minh) — tham khảo", dir: "min" },
   opportunities_to_sales: { label: "Cơ hội đủ điều kiện đã chuyển Sales", dir: "min" },
   leads_real: { label: "Lead mới có nhu cầu thực tế", dir: "min" },
@@ -20,25 +20,24 @@ export const PILOT_LABEL: Record<string, { label: string; dir: "min" | "max"; un
 };
 
 const SQL: Record<string, string> = {
-  // V2.2: 3 mức tách bạch. "Hồ sơ có nguồn" ≠ "Doanh nghiệp xác minh" ≠ "Lead có nhu cầu".
-  // Xác minh = người đã xác minh (verified_at) HOẶC đủ MST hợp lệ + không cờ kiểm chứng + không cần xác minh. Đếm theo ngày xác minh/tạo trong kỳ.
+  // V2.3: 3 mức tách bạch. "Hồ sơ có nguồn" ≠ "Doanh nghiệp xác minh" ≠ "Lead có nhu cầu".
+  // Xác minh = đã đối chiếu nguồn tin cậy (trang tra cứu đăng ký doanh nghiệp khớp MST + tên, hoặc người xác minh) → verified_at.
+  // MST đúng định dạng KHÔNG đủ (CEO V2.3). Đếm theo ngày xác minh trong kỳ.
   companies_verified: `select count(*)::float v from kmc.companies co where co.status not in ('rejected','merged')
-                         and coalesce(co.verified_at, co.created_at) >= $1 and coalesce(co.verified_at, co.created_at) < $2
-                         and exists (select 1 from kmc.company_evidence e where e.company_id = co.id and e.source_url ~ '^https?://')
-                         and (co.verified_at is not null or (co.tax_code ~ '^\\d{10}(-\\d{3})?$' and not co.needs_verification and coalesce(jsonb_array_length(co.score_breakdown->'flags'),0) = 0))`,
+                         and co.verified_at >= $1 and co.verified_at < $2
+                         and exists (select 1 from kmc.company_evidence e where e.company_id = co.id and e.source_url ~ '^https?://')`,
   profiles_sourced: `select count(*)::float v from kmc.companies co where co.created_at >= $1 and co.created_at < $2 and co.status not in ('rejected','merged')
                        and exists (select 1 from kmc.company_evidence e where e.company_id = co.id and e.source_url ~ '^https?://')`,
   // Cơ hội đủ điều kiện = doanh nghiệp đã xác minh hạng A/B có Sales phụ trách ∪ lead lên đủ điều kiện; gộp theo doanh nghiệp (không đếm 2 lần).
   opportunities_to_sales: `select count(*)::float v from (
         select co.id::text k from kmc.companies co where co.status not in ('rejected','merged') and co.tier in ('A','B') and co.owner_user_id is not null
-           and coalesce(co.verified_at, co.created_at) >= $1 and coalesce(co.verified_at, co.created_at) < $2
-           and (co.verified_at is not null or (co.tax_code ~ '^\\d{10}(-\\d{3})?$' and not co.needs_verification and coalesce(jsonb_array_length(co.score_breakdown->'flags'),0) = 0))
+           and co.verified_at >= $1 and co.verified_at < $2
         union
         select coalesce(l.company_id::text, 'lead:' || l.id) from kmc.leads l
          where exists (select 1 from kmc.lead_events le where le.lead_id = l.id and le.to_stage in ('qualified','assigned','rfq','quoted') and le.created_at >= $1 and le.created_at < $2)
-           and coalesce(l.contact_name,'') !~* '^test|kmc' and coalesce(l.need,'') !~* 'thử kết nối') x`,
+           and not l.is_test) x`,
   leads_real: `select count(*)::float v from kmc.leads l where l.created_at >= $1 and l.created_at < $2 and l.stage <> 'opted_out'
-                 and coalesce(l.lost_reason,'') !~* 'thử|test' and coalesce(l.contact_name,'') !~* '^test|kmc' and coalesce(l.need,'') !~* 'thử kết nối'`,
+                 and not l.is_test and coalesce(l.lost_reason,'') !~* 'thử|test'`,
   articles_published: `select count(distinct content_item_id)::float v from kmc.publications where environment = 'production' and status = 'published' and published_at >= $1 and published_at < $2`,
   campaigns_tracked: `select count(*)::float v from kmc.campaigns c where c.status in ('active','done') and coalesce(c.end_date, current_date) >= ($1::timestamptz at time zone 'Asia/Ho_Chi_Minh')::date
                         and c.created_at < $2 and (c.utm_campaign is not null or exists (select 1 from kmc.metrics_daily m where m.campaign_id = c.id))`,

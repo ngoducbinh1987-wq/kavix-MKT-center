@@ -3,7 +3,7 @@
 import type { PoolClient } from "pg";
 
 export const METRICS = {
-  companies_verified: "Hồ sơ doanh nghiệp có nguồn",
+  companies_verified: "Doanh nghiệp đã xác minh",
   leads_new: "Lead mới",
   leads_qualified: "Lead đủ điều kiện",
   quotes_sent: "Báo giá đã gửi",
@@ -47,9 +47,9 @@ export function splitWeek(monthTarget: number, mStart: string, wStart: string): 
 }
 
 const ACTUAL_SQL: Record<Metric, string> = {
-  companies_verified: `select count(*)::float v from kmc.companies co where co.created_at >= $1 and co.created_at < $2 and co.status not in ('rejected','merged')
+  companies_verified: `select count(*)::float v from kmc.companies co where co.verified_at >= $1 and co.verified_at < $2 and co.status not in ('rejected','merged')
                         and exists (select 1 from kmc.company_evidence e where e.company_id = co.id and e.source_url ~ '^https?://')`,
-  leads_new: `select count(*)::float v from kmc.leads where created_at >= $1 and created_at < $2 and stage <> 'opted_out'`,
+  leads_new: `select count(*)::float v from kmc.leads where created_at >= $1 and created_at < $2 and stage <> 'opted_out' and not is_test`,
   leads_qualified: `select count(distinct lead_id)::float v from kmc.lead_events where to_stage = 'qualified' and created_at >= $1 and created_at < $2`,
   quotes_sent: `select count(*)::float v from kmc.quotes where sent_at >= $1 and sent_at < $2`,
   samples_sent: `select count(*)::float v from kmc.samples where sent_at >= $1 and sent_at < $2`,

@@ -1,3 +1,4 @@
+import { conflictFindings, openConflicts } from "@/core/catalog/v3";
 import type { PoolClient } from "pg";
 import { AppError } from "@/lib/util";
 import { runQaRules, type ApprovedClaim, type Finding } from "./qa/rules";
@@ -76,7 +77,8 @@ export async function runContentQa(c: PoolClient, orgId: string, versionId: stri
     allowedHosts: inv.rows[0]?.value?.hosts ?? ["kavix.vn"],
     otherBodies: others.rows.map((o) => ({ ref: `content ${o.content_item_id}`, body: o.body })),
   });
-  const findings = [...res.findings, ...extraFindings];
+  // V2.3 R9: giá trị đang mâu thuẫn Catalogue ↔ MES không được nêu cho tới khi Kỹ thuật/CEO chốt.
+  const findings = [...res.findings, ...conflictFindings(`${v.title}\n${v.body}`, await openConflicts(c)), ...extraFindings];
   const verdict = findings.some((x) => x.severity === "fail") ? "fail" : "pass";
   const q = await c.query(
     `insert into kmc.qa_checks (org_id, artifact_type, artifact_ref, hash, rule_version, verdict, findings, mode, created_by)

@@ -8,6 +8,9 @@ import { a07Discover } from "./prospecting";
 import { a10BenchmarkDirect } from "./benchmark_direct";
 import { a09ConsultPlan, a06Repurpose } from "./sales_support";
 import { a02MarketScan } from "./market_scan";
+import { a07Verify } from "./verify";
+import { a01Strategy } from "./strategy";
+import { a10PracticalExam } from "./exam";
 import { a01Answer } from "./ceo_answer";
 import { a01Chat } from "./chat";
 import { a02Research, a10ResearchQa, a01ResearchSummary, a10Kpi, a01CeoReport, a01Plan } from "./research_director";
@@ -39,6 +42,9 @@ const HANDLERS: Record<string, Handler> = {
   "W19:scan": a02MarketScan,
   "W14:answer": a01Answer,
   "W20:chat": a01Chat,
+  "W21:verify": a07Verify,
+  "W22:strategy": a01Strategy,
+  "W23:exam": a10PracticalExam,
 };
 
 export function handlerFor(workflowId: string | null, stepKey: string | null): Handler | null {

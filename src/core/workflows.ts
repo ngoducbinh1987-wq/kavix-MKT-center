@@ -118,6 +118,27 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
         acceptance: ["Mỗi mục có URL nằm trong kết quả tìm kiếm thật", "Ghi chú ở trạng thái chưa xác minh", "Không thông tin cá nhân", "Không liên hệ, không đăng"], maxCostVnd: 6000, dueHours: 6 },
     ],
   },
+  W21: {
+    id: "W21", name: "A07 xác minh doanh nghiệp qua trang đăng ký", phase: "P0",
+    steps: [
+      { key: "verify", agent: "A07", title: "Đối chiếu hồ sơ với trang tra cứu đăng ký doanh nghiệp", objective: "Tối đa 5 hồ sơ/lượt: tìm trang tra cứu đăng ký; code xác minh khi link có thật, MST trong tiêu đề khớp, tên khớp ≥ 0,6", deps: [],
+        acceptance: ["Chỉ xác minh khi trang đăng ký có thật trong kết quả tìm kiếm", "MST + tên khớp (code kiểm)", "Không liên hệ doanh nghiệp", "Không đạt thì ghi lý do, thử lại tối đa 3 lần"], maxCostVnd: 5000, dueHours: 6 },
+    ],
+  },
+  W22: {
+    id: "W22", name: "A01 chiến lược marketing 90 ngày", phase: "P0",
+    steps: [
+      { key: "strategy", agent: "A01", title: "Viết chiến lược 90 ngày từ số liệu thật", objective: "Mục tiêu, nhóm khách và tỉnh ưu tiên, thông điệp theo nhóm, kênh, lộ trình tháng, rủi ro; chỉ dùng số liệu được cung cấp", deps: [],
+        acceptance: ["Mọi con số có trong dữ liệu đầu vào", "Mỗi hướng việc có chức danh phụ trách và mốc", "Không cam kết ngân sách quảng cáo khi CEO chưa duyệt"], maxCostVnd: 15000, dueHours: 12 },
+    ],
+  },
+  W23: {
+    id: "W23", name: "Đánh giá năng lực thực chiến (đầu ra AI thật)", phase: "P1",
+    steps: [
+      { key: "exam", agent: "A10", title: "Chạy đề thực chiến của một chức danh và chấm độc lập", objective: "Chức danh làm 10 tình huống chưa có trong prompt; code chấm đáp án bắt buộc/cấm; giám khảo mù chấm theo tiêu chí", deps: [],
+        acceptance: ["Đầu ra do model của chức danh tạo thật", "Giám khảo không biết chức danh/phiên bản", "Lưu toàn bộ câu trả lời và điểm"], maxCostVnd: 25000, dueHours: 24 },
+    ],
+  },
   W13: {
     id: "W13", name: "Tối ưu chiến dịch không đạt KPI", phase: "P0",
     steps: [

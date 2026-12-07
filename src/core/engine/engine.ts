@@ -11,10 +11,12 @@ import { proposeSeoKeywords, loadSeoSignals } from "@/agents/research_director";
 import { getScoreTargets, importCompanies } from "@/core/dealer/import";
 import type { RawCompany } from "@/core/dealer/normalize";
 import { scoreLead, productFit, nextActionFor, companyNextAction, LEAD_RULE_VERSION, type ProductLine } from "@/core/crm/score";
-import { ensureGoals, goalStatus, METRICS, type GoalStatus } from "./goals";
+import { ensureGoals, goalStatus, ictDate, METRICS, type GoalStatus } from "./goals";
 import { runAllEvals, failingAgents, SUITE_VERSION } from "@/core/evals/suites";
 import { collectLessons, promoteLessons, measureLessonEffects } from "./learning";
 import { checkHealth } from "./health";
+import { ensureQuarterPlan, ensureMonthPlan, ensureDayPlan, diagnoseGoal } from "./director";
+import { pickCandidates as pickVerifyCandidates } from "@/agents/verify";
 import { ensureWeeklyPlan } from "./plan";
 import { campaignFunnels, diagnoseCampaign } from "@/core/crm/funnel";
 
@@ -118,7 +120,7 @@ async function detect(c: PoolClient, goals: GoalStatus[], today: string): Promis
   // V2.1 A09: lead thật mới (≤ 48h, chưa có phương án tư vấn) → lập phương án + nháp tin nhắn cho Sales. Lead thử không tính.
   for (const r of (await c.query(`select l.id, coalesce(l.contact_name, l.need, 'lead') label from kmc.leads l
                                     where l.created_at > now() - interval '48 hours' and l.stage in ('new','qualifying','qualified','assigned','rfq')
-                                      and coalesce(l.contact_name,'') !~* '^test|kmc' and coalesce(l.need,'') !~* 'thử kết nối'
+                                      and not l.is_test
                                       and not exists (select 1 from kmc.events e where e.kind = 'lead_consult' and e.subject_id = l.id)`)).rows)
     d.push({ kind: "lead_consult", key: `consult:${r.id}`, subject_type: "lead", subject_id: r.id, priority: 85, stateful: false, payload: { label: r.label } });
   // V2.1 A06: bài vừa đăng thật (≤ 7 ngày) chưa tái sử dụng cho mạng xã hội.
@@ -249,6 +251,13 @@ async function goalAction(c: PoolClient, e: Detection & { id: string }, x: ActCt
   }
 
   if (p.metric === "companies_verified") {
+    // V2.3: đếm theo xác minh thật → còn hồ sơ chờ xác minh thì chạy W21 trước (rẻ, 5 hồ sơ/lượt), hết hồ sơ mới đi tìm thêm.
+    // Song song: còn hồ sơ chờ xác minh → mở W21 (rẻ, 5 hồ sơ/lượt, không tính vào trần việc AI lớn trong ngày).
+    if (x.paceOk && (await pickVerifyCandidates(c, 1)).length) {
+      const slot = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 13);
+      const v = await createWorkflowRun(c, { orgId: x.orgId, workflowId: "W21", params: { source: "engine:goal_behind" }, createdBy: "agent:A01", runKey: `engine:W21:${slot}`, title: "Xác minh doanh nghiệp theo KPI" });
+      x.notes.push(`Mở W21 xác minh doanh nghiệp${v.duplicate ? " (đã có)" : ""}`);
+    }
     const urls = await unprocessedProspectUrls(c, x.cfg.max_prospect_urls_per_run);
     if (urls.length) {
       if (llmBlocked) return { action: "none", result: { status, reason: llmBlocked }, skipped_budget: true };
@@ -264,10 +273,11 @@ async function goalAction(c: PoolClient, e: Detection & { id: string }, x: ActCt
 
   if (p.metric === "ai_cost_vnd") return { action: "none", result: { status, reason: "A01 xử lý trong a01Economics (tắt bước AI tùy chọn)" } };
 
-  // Chỉ số bán hàng chậm: nhắc Sales (trong ứng dụng), có trong báo cáo ngày. Không tự liên hệ khách.
-  const role = ["leads_new"].includes(p.metric) ? "marketing" : "sales";
-  await notifyOwner(c, x.orgId, role, `Chậm nhịp: ${label}`, status, "/dashboard", e.key);
-  return { action: "notify", result: { status, to: role } };
+  // Chỉ số bán hàng chậm: A01 chẩn đoán nguyên nhân từ phễu (code), giao đúng người; chỉ báo CEO khi cần quyền CEO. Không tự liên hệ khách.
+  const d = await diagnoseGoal(c, { metric: p.metric, target: p.target, actual: p.actual, expected: p.expected });
+  const role = d.needs_ceo ? "ceo" : d.role === "ceo" ? "ceo" : d.role;
+  await notifyOwner(c, x.orgId, role, `Chậm nhịp: ${label}`, `${status}\nNguyên nhân: ${d.cause}\nViệc: ${d.action} (${d.agent})`, "/dashboard", e.key, d.needs_ceo ? "ceo_decision" : undefined);
+  return { action: "notify", result: { status, to: role, cause: d.cause, fix: d.action, agent: d.agent }, needs_ceo: d.needs_ceo };
 }
 
 /** URL danh bạ/doanh nghiệp công khai (org_settings.prospect_sources) chưa có trong company_evidence. */
@@ -301,7 +311,7 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     const res: EngineResult = { ...empty, ran: true, run_id: runId };
 
     // Kiểm tra năng lực (0 đồng): 1 lần/tuần hoặc khi đổi phiên bản bộ đề.
-    const lastEval = (await c.query("select max(run_at) t, bool_or(suite_version = $1) cur from kmc.agent_evals where run_at > now() - interval '7 days'", [SUITE_VERSION])).rows[0];
+    const lastEval = (await c.query("select max(run_at) t, bool_or(suite_version = $1) cur from kmc.agent_evals where kind = 'rule' and run_at > now() - interval '7 days'", [SUITE_VERSION])).rows[0];
     if (!lastEval.t || !lastEval.cur) { const ev = await runAllEvals(c, orgId); res.notes.push(`Kiểm tra năng lực: ${ev.map((r) => `${r.agent_id} ${r.score}`).join(", ")}`); }
     res.actions_code += await processImportQueue(c, orgId);
     res.actions_code += await rescoreLeads(c);
@@ -324,6 +334,18 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     // Kế hoạch tuần (lượt đầu tiên của tuần), không gọi AI.
     const planned = await ensureWeeklyPlan(c, orgId, goals, now, (role, t, body, link, key) => notifyOwner(c, orgId, role, t, body, link, key, "weekly_plan"));
     if (planned) { res.actions_code += 1; res.notes.push(`Lập kế hoạch tuần: ${planned} việc`); }
+    // V2.3: chiến lược 90 ngày (khung bằng code; văn bản do W22 viết 1 lần/kỳ), kế hoạch tháng, kế hoạch ngày + chẩn đoán KPI.
+    const todayIct = ictDate(now);
+    const qp = await ensureQuarterPlan(c, orgId, todayIct);
+    if (qp.created) { res.actions_code += 1; res.notes.push(`Lập khung chiến lược 90 ngày từ ${qp.start}`); }
+    if (qp.needsNarrative && (await c.query("select 1 from kmc.org_settings where key = 'pilot_30d'")).rowCount) {
+      const run = await createWorkflowRun(c, { orgId, workflowId: "W22", params: { quarter_start: qp.start }, createdBy: "agent:A01", runKey: `engine:W22:${qp.start}`, title: `Chiến lược 90 ngày từ ${qp.start}` });
+      if (!run.duplicate) { res.workflows_created++; res.notes.push("Giao W22 viết chiến lược 90 ngày"); }
+    }
+    const mp = await ensureMonthPlan(c, orgId, todayIct, goals);
+    if (mp) { res.actions_code += 1; res.notes.push(`Lập kế hoạch tháng: ${mp} việc`); }
+    const dp = await ensureDayPlan(c, orgId, now, goals);
+    if (dp.items) { res.actions_code += 1; res.notes.push(`Kế hoạch ngày: ${dp.items} việc${dp.diagnoses.length ? `; chẩn đoán ${dp.diagnoses.length} KPI chậm` : ""}`); }
     res.detected = found.length;
 
     const b = (await c.query("select limit_amount::float lim, (spent + reserved)::float used from kmc.budgets where scope = 'ai:month' and period_start = kmc.budget_period('ai:month') and approved_by is not null")).rows[0];

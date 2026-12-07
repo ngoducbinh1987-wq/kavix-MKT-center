@@ -173,7 +173,7 @@ export async function companyVerifyAction(f: FormData) {
   return runAction(`/crm/companies/${id}`, async () => {
     const what = str(f, "what", 20);
     await db(u, async (c) => {
-      if (what === "verify") await c.query("update kmc.companies set status = 'verified', verified_at = now(), verified_by = $2, needs_verification = false where id = $1", [id, u.userId]);
+      if (what === "verify") await c.query("update kmc.companies set status = 'verified', verified_at = now(), verified_by = $2, verify_method = 'manual', needs_verification = false where id = $1", [id, u.userId]);
       else if (what === "reject") await c.query("update kmc.companies set status = 'rejected' where id = $1", [id]);
       else if (what === "outreach") {
         const co = (await c.query("select status from kmc.companies where id = $1", [id])).rows[0];
@@ -664,5 +664,43 @@ export async function integrationModeAction(f: FormData) {
       await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'integration.mode','integration',$3,$4)", [u.orgId, `user:${u.userId}`, str(f, "provider", 30), JSON.stringify({ mode })]);
     });
     return "Đã cập nhật kết nối";
+  }, u);
+}
+
+// ------------------------------------------------------------------ V2.3 điều hành: sổ mâu thuẫn thông số, tín hiệu thị trường
+export async function specConflictDecideAction(f: FormData) {
+  const u = await requireAction("claim.review");
+  const id = str(f, "id", 40);
+  return runAction("/director#conflicts", async () => {
+    const src = str(f, "source", 10);
+    if (!["catalog", "mes", "other"].includes(src)) throw new AppError("BAD", "Chọn nguồn giá trị đúng");
+    const note = str(f, "note", 500);
+    await db(u, async (c) => {
+      const x = (await c.query("select sku, field, catalog_value, mes_value from kmc.spec_conflicts where id = $1 and status = 'open' for update", [id])).rows[0];
+      if (!x) throw new AppError("NOT_FOUND", "Mâu thuẫn không còn mở", 404);
+      const value = src === "catalog" ? x.catalog_value : src === "mes" ? x.mes_value : str(f, "value", 60);
+      if (!value) throw new AppError("BAD", "Nhập giá trị đúng khi chọn 'khác'");
+      if (src === "other" && note.length < 5) throw new AppError("BAD", "Ghi nguồn/căn cứ của giá trị khác");
+      await c.query("update kmc.spec_conflicts set status = 'resolved', decided_value = $2, decided_source = $3, decided_by = $4, decided_at = now(), note = coalesce(nullif($5,''), note) where id = $1",
+        [id, value, src, `user:${u.userId}`, note]);
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'spec_conflict.decide','spec_conflict',$3,$4)",
+        [u.orgId, `user:${u.userId}`, id, JSON.stringify({ sku: x.sku, field: x.field, value, source: src })]);
+    });
+    return "Đã chốt thông số. Bài viết được dùng giá trị đã chốt; nhớ cập nhật nguồn còn lại (catalogue hoặc MES) cho khớp.";
+  }, u);
+}
+
+export async function signalStatusAction(f: FormData) {
+  const u = await requireAction("task.review");
+  const id = str(f, "id", 40);
+  return runAction("/director#signals", async () => {
+    const st = str(f, "status", 12);
+    if (!["done", "dismissed"].includes(st)) throw new AppError("BAD", "Trạng thái không hợp lệ");
+    await db(u, async (c) => {
+      const r = await c.query("update kmc.market_signals set status = $2, outcome = $3, updated_at = now() where id = $1 and status in ('new','in_progress')", [id, st, str(f, "outcome", 300) || (st === "done" ? "Đã xử lý" : "Bỏ qua")]);
+      if (!r.rowCount) throw new AppError("NOT_FOUND", "Tín hiệu đã đóng", 404);
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id) values ($1,$2,$3,'market_signal',$4)", [u.orgId, `user:${u.userId}`, `signal.${st}`, id]);
+    });
+    return "Đã cập nhật tín hiệu";
   }, u);
 }

@@ -62,14 +62,14 @@ export async function agentPerformance(c: PoolClient): Promise<Record<string, { 
          t as (select agent_id, count(*) filter (where status = 'succeeded')::int ok, count(*) filter (where status = 'failed')::int bad
                  from kmc.tasks where created_at > now() - interval '30 days' group by agent_id),
          l as (select agent_id, sum(cost_vnd)::float vnd from kmc.llm_calls where created_at > now() - interval '30 days' group by agent_id),
-         e as (select distinct on (agent_id) agent_id, score from kmc.agent_evals order by agent_id, run_at desc)
+         e as (select distinct on (agent_id) agent_id, score from kmc.agent_evals where kind = 'rule' order by agent_id, run_at desc)
     select cfg.agent_id, cfg.enabled, cfg.daily_cap_vnd::float cap, coalesce(t.ok,0) ok, coalesce(t.bad,0) bad, coalesce(l.vnd,0) vnd, e.score
       from cfg left join t using (agent_id) left join l using (agent_id) left join e using (agent_id)`)).rows;
   const one = async (sql: string) => { const v = (await c.query(sql)).rows[0]?.v; return v === null || v === undefined ? null : Number(v); };
   const kpi: Record<string, Record<string, number | null>> = {
     A01: {
       self_handled: await one(`select case when count(*) > 0 then round(count(*) filter (where not needs_ceo)::numeric / count(*), 3) end v from kmc.events where detected_at > now() - interval '30 days'`),
-      plans: await one("select count(*) v from kmc.plans"),
+      plans: await one("select count(*) v from kmc.plans where period = 'week'"),
     },
     A03: {
       gsc_clicks: await one("select sum(value) v from kmc.metrics_daily where channel = 'gsc' and metric_name = 'clicks' and date >= current_date - 30"),

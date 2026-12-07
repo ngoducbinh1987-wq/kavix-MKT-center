@@ -52,11 +52,11 @@ export default async function Dashboard() {
     const ceo = (await c.query(`select id, summary, action_type, created_at from kmc.approvals where status = 'pending' and action_type in ('tech_proposal','escalation','price_commit','ads_change','outreach','send_external','run_plan','claim_new','publish_website') order by created_at limit 8`)).rows as { id: string; summary: string; action_type: string; created_at: Date }[];
     const engine = (await c.query("select started_at, detected, new_events, workflows_created, llm_calls from kmc.engine_runs order by started_at desc limit 1")).rows[0];
     const idle = (await c.query("select count(*)::int runs, count(*) filter (where new_events = 0)::int idle, coalesce(sum(llm_calls) filter (where new_events = 0),0)::int idle_llm from kmc.engine_runs where started_at > now() - interval '7 days'")).rows[0];
-    const evals = (await c.query("select distinct on (agent_id) agent_id, score, passed from kmc.agent_evals order by agent_id, run_at desc")).rows as { agent_id: string; score: number; passed: boolean }[];
+    const evals = (await c.query("select distinct on (agent_id) agent_id, score, passed from kmc.agent_evals where kind = 'rule' order by agent_id, run_at desc")).rows as { agent_id: string; score: number; passed: boolean }[];
     const bench = await realBenchmark(c);
     const camps = await campaignFunnels(c);
     const mkt = await marketingTotals(c);
-    const plan = (await c.query("select period_start::text week, items from kmc.plans order by period_start desc limit 1")).rows[0] as { week: string; items: { role: string; agent: string; task: string; due: string; auto: boolean }[] } | undefined;
+    const plan = (await c.query("select period_start::text week, items from kmc.plans where period = 'week' order by period_start desc limit 1")).rows[0] as { week: string; items: { role: string; agent: string; task: string; due: string; auto: boolean }[] } | undefined;
     const risks = (await c.query(`select kind, payload, detected_at from kmc.events where ((kind = 'health_issue' and needs_ceo) or kind in ('campaign_underperforming','goal_behind','lead_sla_overdue'))
                                     and detected_at > now() - interval '7 days' order by needs_ceo desc, priority desc, detected_at desc limit 8`)).rows as { kind: string; payload: Record<string, unknown>; detected_at: Date }[];
     const perf = await agentPerformance(c);

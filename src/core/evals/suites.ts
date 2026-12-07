@@ -139,7 +139,7 @@ export async function runAllEvals(c: PoolClient, orgId: string): Promise<EvalRes
 
 /** Chức danh có kết quả kiểm tra mới nhất KHÔNG đạt → engine không giao việc tự động cho chức danh đó. */
 export async function failingAgents(c: PoolClient): Promise<string[]> {
-  return (await c.query(`select agent_id from (select distinct on (agent_id) agent_id, passed from kmc.agent_evals order by agent_id, run_at desc) x where not passed`)).rows.map((r) => r.agent_id as string);
+  return (await c.query(`select agent_id from (select distinct on (agent_id) agent_id, passed from kmc.agent_evals where kind = 'rule' order by agent_id, run_at desc) x where not passed`)).rows.map((r) => r.agent_id as string);
 }
 
 // V2.2: A07 tự tìm doanh nghiệp — kiểm chứng nguồn, MST, đối thủ (lỗi thật của lần chạy 07/12).

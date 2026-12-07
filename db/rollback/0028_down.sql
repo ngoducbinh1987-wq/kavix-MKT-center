@@ -1,0 +1,20 @@
+-- Rollback 0028 (V2.3). Dữ liệu trong market_signals / spec_conflicts mất khi chạy; chỉ dùng khi triển khai lỗi.
+drop table if exists kmc.spec_conflicts;
+drop table if exists kmc.market_signals;
+alter table kmc.companies drop column if exists verify_last_at, drop column if exists verify_attempts, drop column if exists verify_method;
+alter table kmc.agent_evals drop column if exists kind;
+drop trigger if exists leads_mark_test on kmc.leads;
+drop function if exists kmc.lead_mark_test();
+alter table kmc.leads drop column if exists is_test;
+alter table kmc.plans drop column if exists narrative;
+alter table kmc.plans disable trigger plans_no_delete;
+delete from kmc.plans where period <> 'week';
+alter table kmc.plans enable trigger plans_no_delete;
+alter table kmc.plans drop constraint plans_period_check;
+alter table kmc.plans add constraint plans_period_check check (period = 'week');
+alter table kmc.a01_decisions disable trigger a01_decisions_immutable;
+delete from kmc.a01_decisions where action in ('diagnose','plan');
+alter table kmc.a01_decisions enable trigger a01_decisions_immutable;
+alter table kmc.a01_decisions drop constraint a01_decisions_action_check;
+alter table kmc.a01_decisions add constraint a01_decisions_action_check check (action in ('retry','launch','assign','accept','escalate_ceo','handoff','publish','cost_cut','cost_restore','delegate','retire'));
+delete from kmc_meta.migrations where name = '0028_v23_director_market.sql';

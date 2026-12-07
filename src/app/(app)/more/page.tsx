@@ -6,6 +6,7 @@ import { PageHead } from "@/components/ui";
 export default async function MorePage() {
   const u = await requirePage();
   const items = [
+    { href: "/director", label: "Điều hành A01", sub: "Chiến lược 90 ngày, kế hoạch ngày, bản đồ thị trường, tín hiệu, mâu thuẫn thông số", show: true },
     { href: "/dashboard", label: "Dashboard kinh doanh", sub: "KPI kinh doanh", show: true },
     { href: "/ceo-tasks", label: "Việc CEO giao", sub: "Việc anh giao A01 và báo cáo trả lời", show: true },
     { href: "/content", label: "Content Studio", sub: "Brief, nháp, QA, xuất bản", show: true },

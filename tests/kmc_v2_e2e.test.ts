@@ -33,7 +33,7 @@ describe("E2E-1 Tự lập kế hoạch marketing tuần", () => {
     const before = await llmCalls();
     const r = await runEngine(orgId, { force: true, now: MONDAY });
     expect(r.ran).toBe(true);
-    const plans = await q<{ items: { role: string; task: string; auto: boolean; ai_budget_vnd: number }[]; inputs: Record<string, unknown>; period_start: string }>(orgId, "select items, inputs, period_start::text from kmc.plans");
+    const plans = await q<{ items: { role: string; task: string; auto: boolean; ai_budget_vnd: number }[]; inputs: Record<string, unknown>; period_start: string }>(orgId, "select items, inputs, period_start::text from kmc.plans where period = 'week'");
     expect(plans).toHaveLength(1);
     expect(plans[0].period_start).toBe("2026-12-07");
     const items = plans[0].items;
@@ -43,7 +43,7 @@ describe("E2E-1 Tự lập kế hoạch marketing tuần", () => {
     expect(await count("select count(*) n from kmc.notifications where kind = 'weekly_plan'")).toBeGreaterThanOrEqual(1);
     expect(await llmCalls()).toBe(before);
     await runEngine(orgId, { force: true, now: new Date(MONDAY.getTime() + 3600_000) });
-    expect(await count("select count(*) n from kmc.plans")).toBe(1);
+    expect(await count("select count(*) n from kmc.plans where period = 'week'")).toBe(1);
   });
 });
 
