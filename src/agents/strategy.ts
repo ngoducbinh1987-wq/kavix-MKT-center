@@ -11,15 +11,18 @@ import { pilotStatus } from "@/core/engine/pilot";
 
 export const STRATEGY_PROMPT_VERSION = "strategy-v1-2026-12-07";
 
+/** Model mạnh đôi khi trả mảng lồng nhau dạng chuỗi JSON (lỗi thật 07/12 lần chạy đầu: "roadmap" là chuỗi) → tự giải mã trước khi kiểm schema. */
+const arr = <T extends z.ZodTypeAny>(t: T) => z.preprocess((v) => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return v; } }, t);
+const cut = (n: number) => z.string().transform((x) => (x.length > n ? x.slice(0, n - 1) + "…" : x));
 const Strategy = z.object({
-  positioning: z.string().max(700).describe("Định vị KAVIX 90 ngày: cho ai, khác biệt gì, dựa trên bằng chứng nào"),
-  objectives: z.array(z.object({ goal: z.string().max(200), kpi: z.string().max(120), owner: z.string().max(20) })).min(3).max(6),
-  segments: z.array(z.object({ segment: z.string().max(60), why: z.string().max(300), message: z.string().max(300), channels: z.array(z.string().max(60)).max(4), owner: z.string().max(20) })).min(2).max(5),
-  roadmap: z.array(z.object({ month: z.number().int().min(1).max(3), focus: z.string().max(200), deliverables: z.array(z.string().max(160)).max(5), owner: z.string().max(30) })).length(3),
-  risks: z.array(z.object({ risk: z.string().max(200), mitigation: z.string().max(200) })).max(5),
-  ceo_decisions: z.array(z.string().max(200)).max(5).describe("Chỉ những việc vượt thẩm quyền A01: ngân sách, chính sách giá/đại lý, liên hệ khách, kênh cần CEO cấp quyền"),
+  positioning: cut(1500).describe("Định vị KAVIX 90 ngày: cho ai, khác biệt gì, dựa trên bằng chứng nào (≤ 900 ký tự)"),
+  objectives: arr(z.array(z.object({ goal: cut(300), kpi: cut(200), owner: cut(40) })).min(3).max(6)),
+  segments: arr(z.array(z.object({ segment: cut(80), why: cut(500), message: cut(400), channels: arr(z.array(cut(80)).max(5)), owner: cut(40) })).min(2).max(5)),
+  roadmap: arr(z.array(z.object({ month: z.coerce.number().int().min(1).max(3), focus: cut(300), deliverables: arr(z.array(cut(200)).max(6)), owner: cut(40) })).length(3)),
+  risks: arr(z.array(z.object({ risk: cut(300), mitigation: cut(300) })).max(5)),
+  ceo_decisions: arr(z.array(cut(300)).max(5)).describe("Chỉ những việc vượt thẩm quyền A01: ngân sách, chính sách giá/đại lý, liên hệ khách, kênh cần CEO cấp quyền"),
 });
-type StrategyT = z.infer<typeof Strategy>;
+type StrategyT = z.output<typeof Strategy>;
 
 export function renderStrategy(s: StrategyT, start: string): string {
   const L: string[] = [`## Chiến lược marketing 90 ngày (từ ${start.slice(8, 10)}/${start.slice(5, 7)}/${start.slice(0, 4)})`, "", `**Định vị.** ${s.positioning}`, "", "**Mục tiêu**"];

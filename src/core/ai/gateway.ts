@@ -427,7 +427,7 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
   const usable = routes.filter((r) => process.env[keyEnvFor(r.provider) ?? "_none"]);
   if (!usable.length || usable[0].tier !== routes[0].tier) return { mode: "unavailable", reason: `Thiếu ${keyEnvFor(routes[0].provider)} trên máy chủ`, inputHash };
 
-  const schemaJson = z.toJSONSchema(input.schema) as object;
+  const schemaJson = z.toJSONSchema(input.schema, { io: "input" }) as object; // phía "input": model viết dữ liệu thô, schema được phép chuẩn hóa (preprocess/transform)
   const maxEsc = Math.min(input.config.max_escalations ?? 1, usable.length - 1);
   const maxOutTokens = Math.max(input.config.max_tokens, input.maxTokens ?? 0);
   const calls: CallInfo[] = [];
