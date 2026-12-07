@@ -48,14 +48,25 @@ export interface KnowledgeChunk {
 }
 
 /** RAG over APPROVED, in-force knowledge only. Postgres full-text first; falls back to term overlap. */
-export async function retrieveKnowledge(c: PoolClient, query: string, sku: string | null, k = 3, maxCharsEach = 900): Promise<KnowledgeChunk[]> {
+/** Mảng tri thức theo loại việc (KMC 2.0 Shared Intelligence): mỗi việc chỉ nhận đúng phần cần, tài liệu đã xác minh xếp trước. */
+export const TASK_DOMAINS: Record<string, string[]> = {
+  content: ["product", "technical", "market", "policy", "customer"],
+  qa: ["product", "technical", "policy"],
+  technical: ["technical", "product"],
+  sales: ["sales", "customer", "product", "competitor"],
+  market: ["market", "competitor", "customer"],
+};
+
+export async function retrieveKnowledge(c: PoolClient, query: string, sku: string | null, k = 3, maxCharsEach = 900, task: keyof typeof TASK_DOMAINS | null = null): Promise<KnowledgeChunk[]> {
+  const domains = task ? TASK_DOMAINS[task] : null;
   const base = `from kmc.knowledge_docs d where d.status = 'approved' and (d.effective_to is null or d.effective_to >= current_date)
-    and (d.effective_from is null or d.effective_from <= current_date) and ($2::text is null or d.sku is null or d.sku = $2)`;
+    and (d.effective_from is null or d.effective_from <= current_date) and ($2::text is null or d.sku is null or d.sku = $2)
+    and ($4::text[] is null or d.domain = any($4))`;
   let rows = (await c.query(
-    `select d.id, d.title, d.source_ref, d.body_text, ts_rank(d.search, websearch_to_tsquery('simple', $1)) r ${base}
-       and d.search @@ websearch_to_tsquery('simple', $1) order by r desc limit $3`, [query, sku, k])).rows;
-  if (!rows.length) rows = (await c.query(`select d.id, d.title, d.source_ref, d.body_text ${base} and $1::text is not null order by d.approved_at desc nulls last limit 20`, [query, sku])).rows
-    .map((r) => ({ ...r, s: terms(r.title + " " + r.body_text).filter((t) => terms(query).includes(t)).length }))
-    .filter((r) => r.s > 0).sort((a, b) => b.s - a.s).slice(0, k);
-  return rows.map((r) => ({ doc_id: r.id, title: r.title, source_ref: r.source_ref, text: relevantChunks(r.body_text, query, maxCharsEach) }));
+    `select d.id, d.title, d.source_ref, d.body_text, d.verification, ts_rank(d.search, websearch_to_tsquery('simple', $1)) r ${base}
+       and d.search @@ websearch_to_tsquery('simple', $1) order by (d.verification = 'verified') desc, r desc limit $3`, [query, sku, k, domains])).rows;
+  if (!rows.length) rows = (await c.query(`select d.id, d.title, d.source_ref, d.body_text, d.verification ${base} and $1::text is not null and $3::int > 0 order by d.approved_at desc nulls last limit 20`, [query, sku, k, domains])).rows
+    .map((r) => ({ ...r, s: terms(r.title + " " + r.body_text).filter((t) => terms(query).includes(t)).length + (r.verification === "verified" ? 0.5 : 0) }))
+    .filter((r) => r.s >= 1).sort((a, b) => b.s - a.s).slice(0, k);
+  return rows.map((r) => ({ doc_id: r.id, title: r.verification === "verified" ? r.title : `${r.title} (chưa xác minh)`, source_ref: r.source_ref, text: relevantChunks(r.body_text, query, maxCharsEach) }));
 }

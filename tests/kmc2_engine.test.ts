@@ -227,3 +227,19 @@ describe("Quyền: bảng KMC 2.0 cách ly theo tổ chức (RLS)", () => {
     await expect(withOrg(ctxOf(other), (c) => c.query("insert into kmc.goals (org_id, period, period_start, metric, source, created_by) values ($1,'month','2026-12-01','leads_new','ceo','x')", [orgId]))).rejects.toThrow();
   });
 });
+
+describe("Shared Intelligence: đúng mảng, ưu tiên đã xác minh", () => {
+  it("việc kỹ thuật chỉ nhận tài liệu kỹ thuật/sản phẩm; ghi chú kỹ thuật đã duyệt tự là 'technical' + 'verified'", async () => {
+    const { retrieveKnowledge } = await import("@/core/ai/context");
+    const { asDefiner } = await import("./helpers");
+    await asDefiner((c) => c.query(`insert into kmc.knowledge_docs (org_id, doc_type, title, body_text, source_ref, status, hash, uploaded_by) values
+      ($1,'tech_note','Vỏ LSZH F120','Vỏ LSZH màu RAL 2004 cho F120 KAVIX','t1','approved','h1','test'),
+      ($1,'competitor_note','Đối thủ X','Đối thủ X bán vỏ LSZH giá thấp','c1','approved','h2','test')`, [orgId]));
+    const d = await q<{ domain: string; verification: string }>(orgId, "select domain, verification from kmc.knowledge_docs where source_ref = 't1'");
+    expect(d[0]).toEqual({ domain: "technical", verification: "verified" });
+    const tech = await withOrg(ctxOf(orgId), (c) => retrieveKnowledge(c, "vỏ LSZH", null, 5, 500, "technical"));
+    expect(tech.map((x) => x.title)).toEqual(["Vỏ LSZH F120"]);
+    const sales = await withOrg(ctxOf(orgId), (c) => retrieveKnowledge(c, "vỏ LSZH", null, 5, 500, "sales"));
+    expect(sales.map((x) => x.title)).toContain("Đối thủ X");
+  });
+});

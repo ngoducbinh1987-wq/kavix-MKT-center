@@ -222,7 +222,7 @@ export const a04Draft: Handler = async (h) => {
   }
   // Minimal context: brief fields + approved claims (stable prefix → prompt cache) + top-3 approved knowledge chunks (RAG).
   const ctx = await h.db(async (c) => ({
-    knowledge: await retrieveKnowledge(c, b.keyword, b.product_sku, 3, 900),
+    knowledge: await retrieveKnowledge(c, b.keyword, b.product_sku, 3, 900, "content"),
     inv: (await c.query("select value from kmc.org_settings where key = 'site_inventory'")).rows[0]?.value ?? {},
   }));
   const briefIn = await h.db(async (c) => (await c.query("select input_json->>'news_type' as t, input_json->>'benchmark' as b from kmc.tasks where root_id = $1 and step_key = 'brief' order by created_at limit 1", [h.task.root_id])).rows[0] ?? {}) as { t?: string | null; b?: string | null };
@@ -395,7 +395,7 @@ export const a10ContentQa: Handler = async (h) => {
   if (qa.verdict === "pass" && features.qa_ai_review) {
     const ref = await h.db(async (c) => {
       const inv = await inventory(c);
-      return { verified_urls: extractUrls(prep.v.body).filter((u) => inv.urls.includes(u) || inv.urls.includes(u + "/")), docs: await retrieveKnowledge(c, prep.item.keyword ?? prep.v.title, prep.v.meta?.sku ?? null, 3, 1500) };
+      return { verified_urls: extractUrls(prep.v.body).filter((u) => inv.urls.includes(u) || inv.urls.includes(u + "/")), docs: await retrieveKnowledge(c, prep.item.keyword ?? prep.v.title, prep.v.meta?.sku ?? null, 3, 1500, "qa") };
     });
     const ai = await h.llm({
       instructions: `Rà soát bài sẽ đăng công khai trên kavix.vn. Chỉ liệt kê vấn đề, không viết lại bài, không liệt kê điểm đã đạt.
