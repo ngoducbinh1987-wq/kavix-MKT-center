@@ -220,3 +220,29 @@ describe("Gateway chuẩn hóa đầu ra model (lỗi thật 07/12)", () => {
     expect(v.items).toEqual([{ a: 1 }]);
   });
 });
+
+describe("autoFix giữ nguyên cấu trúc bảng (lỗi thật benchmark 08/12)", () => {
+  it("xóa nguyên dòng bảng chứa đoạn vi phạm, bỏ bảng không còn dòng dữ liệu, không cắt ô", async () => {
+    const { autoFix } = await import("@/agents/content");
+    const body = [
+      "Giới thiệu. Câu có F120 bị chặn. Câu khác giữ.",
+      "",
+      "| Đặc tính | Trả lời câu hỏi | Ảnh hưởng |",
+      "|---|---|---|",
+      "| Giữ báo động. Quạt chạy. | Có duy trì mạch không? | An toàn thoát nạn |",
+      "| Vỏ LSZH | Bao nhiêu khói? | Tầm nhìn |",
+      "",
+      "| Mã | Chống nhiễu | Kết quả |",
+      "|---|---|---|",
+      "| F120-KV15S2LZ | Có | Đạt |",
+      "",
+      "Kết bài.",
+    ].join("\n");
+    const out = autoFix(body, [{ rule: "R1_STANDARD_NO_CLAIM", severity: "fail", message: "x", excerpt: "F120" }], { text: "Nhận báo giá", url: null });
+    expect(out).toContain("| Giữ báo động. Quạt chạy. | Có duy trì mạch không? | An toàn thoát nạn |");
+    expect(out).not.toContain("| Mã | Chống nhiễu | Kết quả |");
+    expect(out).not.toContain("F120");
+    expect(out).toContain("Câu khác giữ.");
+    for (const l of out.split("\n").filter((x) => x.startsWith("|"))) expect(l.split("|").length).toBe(5);
+  });
+});
