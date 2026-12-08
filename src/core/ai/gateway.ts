@@ -290,6 +290,27 @@ export interface ParsedResponse {
 const MAX_OUTPUT_TOKENS = 16_000;
 
 type JsonSchema = { type?: string; properties?: Record<string, JsonSchema>; required?: string[]; items?: JsonSchema; enum?: unknown[] };
+/** Danh sách bị model gói thành một chuỗi JSON hỏng (xuống dòng thô trong chữ, dư chữ ở đuôi, cụt phần cuối) → lấy lại từng mục còn nguyên vẹn.
+ *  Chỉ chép mục đọc được, không đoán phần thiếu; mục hỏng bị bỏ. Lỗi thật 08/12/2026: mất trọn lượt tìm doanh nghiệp 672 đ. */
+export function salvageObjects(text: string): Record<string, unknown>[] {
+  const scan = (t: string) => {
+    const got: Record<string, unknown>[] = [];
+    let depth = 0, start = -1, inStr = false, buf = "";
+    for (let i = 0; i < t.length; i++) {
+      const ch = t[i];
+      if (depth > 0) buf += inStr && ch < " " ? (ch === "\n" ? "\\n" : ch === "\t" ? "\\t" : " ") : ch;
+      if (inStr) { if (ch === "\\") { if (depth > 0 && i + 1 < t.length) buf += t[i + 1]; i++; } else if (ch === '"') inStr = false; continue; }
+      if (ch === '"' && depth > 0) inStr = true;
+      else if (ch === "{") { if (depth++ === 0) { start = i; buf = "{"; } }
+      else if (ch === "}" && depth > 0 && --depth === 0 && start >= 0) { try { got.push(JSON.parse(buf) as Record<string, unknown>); } catch { /* mục hỏng → bỏ */ } start = -1; }
+    }
+    return got;
+  };
+  if (text.length > 200_000) return [];
+  const plain = scan(text);
+  return plain.length || !text.includes('\\"') ? plain : scan(text.replace(/\\"/g, '"').replace(/\\n/g, " "));
+}
+
 /** Repair harmless format slips before validation (each one otherwise throws away a paid answer): arrays/objects returned as a
  *  JSON string, null for an optional field, enum values in the wrong case. Never invents content. */
 export function coerceToSchema(v: unknown, schema: object): unknown {
@@ -298,7 +319,8 @@ export function coerceToSchema(v: unknown, schema: object): unknown {
   const branches = (s as { anyOf?: JsonSchema[] }).anyOf?.filter((b) => b.type !== "null");
   if (!s.type && branches?.length === 1) return v === null ? v : coerceToSchema(v, branches[0]);
   if ((s.type === "array" || s.type === "object") && typeof v === "string") {
-    try { v = JSON.parse(v); } catch { return v; }
+    const text = v;
+    try { v = JSON.parse(text); } catch { const got = s.type === "array" && s.items?.type === "object" ? salvageObjects(text) : []; if (!got.length) return text; v = got; }
   }
   if (s.type === "array" && Array.isArray(v)) return s.items ? v.map((x) => coerceToSchema(x, s.items!)) : v;
   if (s.type === "object" && s.properties && v && typeof v === "object" && !Array.isArray(v)) {

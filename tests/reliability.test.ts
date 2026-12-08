@@ -83,6 +83,12 @@ describe("Gọi AI không tự khóa ngân sách", () => {
     const js = z.toJSONSchema(z.object({ list: z.array(z.object({ s: z.enum(["fail", "warn"]), e: z.string().optional() })) }));
     expect(coerceToSchema({ list: '[{"s":"FAIL","e":null}]' }, js)).toEqual({ list: [{ s: "fail" }] });
     expect(coerceToSchema({ list: "không phải json" }, js)).toEqual({ list: "không phải json" });
+    // 08/12/2026 (AI thật): danh sách bị gói thành chuỗi JSON hỏng → lấy lại mục nguyên vẹn, bỏ mục cụt, không bịa thêm
+    const list = z.toJSONSchema(z.object({ list: z.array(z.object({ a: z.string() })) })) as object;
+    expect(coerceToSchema({ list: '[{"a":"dòng 1\ndòng 2"},{"a":"có \\"ngoặc\\" và {"},{"a":"cụt' }, list)).toEqual({ list: [{ a: "dòng 1\ndòng 2" }, { a: 'có "ngoặc" và {' }] });
+    expect(coerceToSchema({ list: '[{"a":"x"}]\n</companies>' }, list)).toEqual({ list: [{ a: "x" }] });
+    expect(coerceToSchema({ list: '[{\\"a\\":\\"x\\"}]</p>' }, list)).toEqual({ list: [{ a: "x" }] });
+    expect(coerceToSchema({ list: "không có mục nào" }, list)).toEqual({ list: "không có mục nào" });
     // 08/12/2026 (AI thật trên máy chủ thử): trường có thể null có giới hạn độ dài vẫn phải được cắt, null vẫn giữ null
     const nul = z.toJSONSchema(z.object({ note: z.string().max(10).nullable().optional(), url: z.string().max(50).nullable() }), { io: "input" }) as object;
     expect(coerceToSchema({ note: "0123456789ABCDEF", url: null }, nul)).toEqual({ note: "012345678…", url: null });
