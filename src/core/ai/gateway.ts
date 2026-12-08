@@ -294,6 +294,9 @@ type JsonSchema = { type?: string; properties?: Record<string, JsonSchema>; requ
  *  JSON string, null for an optional field, enum values in the wrong case. Never invents content. */
 export function coerceToSchema(v: unknown, schema: object): unknown {
   const s = schema as JsonSchema;
+  // Trường "có thể null" thành anyOf [kiểu, null] → chuẩn hóa theo nhánh khác null (lỗi thật 08/12: ghi chú dài ở trường có thể null không được cắt, hỏng lượt 1.474 đ).
+  const branches = (s as { anyOf?: JsonSchema[] }).anyOf?.filter((b) => b.type !== "null");
+  if (!s.type && branches?.length === 1) return v === null ? v : coerceToSchema(v, branches[0]);
   if ((s.type === "array" || s.type === "object") && typeof v === "string") {
     try { v = JSON.parse(v); } catch { return v; }
   }

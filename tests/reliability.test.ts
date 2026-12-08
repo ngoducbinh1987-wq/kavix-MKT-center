@@ -83,6 +83,9 @@ describe("Gọi AI không tự khóa ngân sách", () => {
     const js = z.toJSONSchema(z.object({ list: z.array(z.object({ s: z.enum(["fail", "warn"]), e: z.string().optional() })) }));
     expect(coerceToSchema({ list: '[{"s":"FAIL","e":null}]' }, js)).toEqual({ list: [{ s: "fail" }] });
     expect(coerceToSchema({ list: "không phải json" }, js)).toEqual({ list: "không phải json" });
+    // 08/12/2026 (AI thật trên máy chủ thử): trường có thể null có giới hạn độ dài vẫn phải được cắt, null vẫn giữ null
+    const nul = z.toJSONSchema(z.object({ note: z.string().max(10).nullable().optional(), url: z.string().max(50).nullable() }), { io: "input" }) as object;
+    expect(coerceToSchema({ note: "0123456789ABCDEF", url: null }, nul)).toEqual({ note: "012345678…", url: null });
   });
   it("lô Batch đang chờ quá 30 phút không bị coi là 'không rõ chi phí'; lượt gọi treo thì có", async () => {
     const [a, b] = await withOrg(ctxOf(org), async (c) => {
