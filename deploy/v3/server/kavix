@@ -77,7 +77,9 @@ begin
     (o, 'cheap', 'anthropic', 'claude-haiku-5-5', true, 'Mac dinh', a), (o, 'strong', 'anthropic', 'claude-sonnet-5-5', true, 'Chi khi duoc nang tang', a)
     on conflict (org_id, tier) do nothing;
   -- 5 tinh muc tieu CEO chot 06/12/2026 (giong he thong that)
-  insert into kmc.org_settings (org_id, key, value, status, updated_by) values (o, 'dealer_targets', '{"primary":["Ninh Bình","Phú Thọ","Hà Nội","Bắc Ninh","Thái Nguyên"],"secondary":[]}', 'approved', a) on conflict (org_id, key) do nothing;
+  insert into kmc.org_settings (org_id, key, value, status, updated_by) values (o, 'dealer_targets', '{"primary":["Ninh Bình","Phú Thọ","Hà Nội","Bắc Ninh","Thái Nguyên"],"secondary":[]}', 'approved', a)
+    on conflict (org_id, key) do update set value = excluded.value, status = excluded.status, updated_by = excluded.updated_by, updated_at = now()
+    where coalesce(jsonb_array_length(kmc.org_settings.value->'primary'), 0) = 0;
   for s in select * from (values ('ai:month', 100000), ('ai:day', 40000)) v(scope, lim)
     union all select 'ai:agent:' || g.agent_id || ':day', case when g.agent_id = 'A04' then 30000 else 20000 end from (select distinct agent_id from kmc.agent_configs where org_id = o) g loop
     insert into kmc.budgets (org_id, scope, limit_amount, period_start, approved_by) values (o, s.scope, s.lim, kmc.budget_period(s.scope), a)
