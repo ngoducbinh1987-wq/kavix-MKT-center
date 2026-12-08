@@ -123,6 +123,12 @@ export async function a01SweepEscalations(orgId: string): Promise<number> {
         order by a.created_at limit 20 for update of a skip locked`)).rows;
     let n = 0;
     for (const r of rows) {
+      // Việc đã tự xong hoặc đã hủy → vướng mắc không còn, đóng phiếu (lỗi thật 08/12: chiến lược 90 ngày đã xong mà vẫn báo CEO mỗi phút).
+      if (["succeeded", "cancelled"].includes(r.status)) {
+        await c.query("update kmc.approvals set status = 'superseded', decision_note = $2, decided_at = now() where id = $1 and status = 'pending'", [r.id, r.status === "succeeded" ? "Việc đã hoàn thành, không còn vướng" : "Việc đã hủy"]);
+        await c.query("update kmc.notifications set read_at = coalesce(read_at, now()) where link = $1", [`/approvals/${r.id}`]);
+        n++; continue;
+      }
       const sc = (r.scope ?? {}) as { status?: string; summary?: string; missing?: string[]; runnable?: { description: string; payload: Record<string, unknown> }[]; assign?: { description: string; owner_role: string }[] };
       const status = (["blocked", "needs_review", "failed"].includes(sc.status ?? "") ? sc.status : "blocked") as "blocked" | "needs_review" | "failed";
       const out = {

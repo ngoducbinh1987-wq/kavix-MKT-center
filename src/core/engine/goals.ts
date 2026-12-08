@@ -14,9 +14,9 @@ export const METRICS = {
   revenue_vnd: "Doanh thu (đ)",
   articles_published: "Bài đã đăng",
   ai_cost_vnd: "Chi phí AI (đ)",
-  dealers_sourced: "Đại lý, nhà phân phối mới có nguồn",
-  contractors_sourced: "Nhà thầu mới có nguồn",
-  opportunities: "Cơ hội kinh doanh đáng chú ý",
+  dealers_sourced: "Đại lý, nhà phân phối đã xác minh",
+  contractors_sourced: "Nhà thầu đã xác minh",
+  opportunities: "Dự án, gói thầu mới rõ ngày và tỉnh",
   market_reports: "Báo cáo thị trường",
 } as const;
 export type Metric = keyof typeof METRICS;

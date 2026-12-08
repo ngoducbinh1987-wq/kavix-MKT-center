@@ -50,6 +50,7 @@ export default async function CeoHome({ searchParams }: { searchParams: SP }) {
             <div key={k.key} style={{ marginBottom: 8 }}>
               <div className="row between"><Link href={k.link}>{k.label}</Link><b>{num(k.actual)} / {num(k.target)}</b></div>
               <Meter value={k.actual} max={k.target} good />
+              {k.note && <small className="muted">{k.note}</small>}
             </div>
           ))}
         </section>

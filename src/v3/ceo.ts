@@ -1,18 +1,20 @@
 /* KMC V3 — số liệu cho màn hình CEO. Chỉ SQL, không gọi AI. Không có dữ liệu → null (hiện N/A), không bao giờ điền 0 cho đẹp. */
 import type { PoolClient } from "pg";
 import { ictDate, weekStart } from "@/core/engine/goals";
-import { V3_METRIC_SQL, SOURCED, type V3Metric } from "./metrics";
+import { V3_METRIC_SQL, V3_SOURCED_SQL, SOURCED, type V3Metric } from "./metrics";
 
-export interface KpiRow { key: string; label: string; actual: number; target: number; link: string }
+export interface KpiRow { key: string; label: string; actual: number; target: number; link: string; note?: string }
 export async function weeklyKpi(c: PoolClient, now = new Date()): Promise<KpiRow[]> {
   const w = weekStart(ictDate(now));
   const from = new Date(Date.parse(w + "T00:00:00Z") - 7 * 3600_000), to = new Date(from.getTime() + 7 * 86_400_000);
   const t = ((await c.query("select value->'weekly_targets' t from kmc.org_settings where key = 'v3'")).rows[0]?.t ?? { dealers_sourced: 20, contractors_sourced: 50, opportunities: 10, articles_published: 5, market_reports: 1 }) as Record<string, number>;
-  const L: Record<string, [string, string]> = { dealers_sourced: ["Đại lý, nhà phân phối mới", "/pipeline"], contractors_sourced: ["Nhà thầu mới", "/pipeline"], opportunities: ["Cơ hội đáng chú ý", "/director#signals"], articles_published: ["Bài SEO đã đăng", "/content"], market_reports: ["Báo cáo thị trường", "/reports"] };
+  const L: Record<string, [string, string]> = { dealers_sourced: ["Đại lý, nhà phân phối đã xác minh", "/pipeline"], contractors_sourced: ["Nhà thầu đã xác minh", "/pipeline"], opportunities: ["Dự án, gói thầu mới", "/director#signals"], articles_published: ["Bài SEO đã đăng", "/content"], market_reports: ["Báo cáo thị trường", "/reports"] };
   const out: KpiRow[] = [];
   for (const [k, [label, link]] of Object.entries(L)) {
     const sql = k === "articles_published" ? "select count(distinct content_item_id)::float v from kmc.publications where environment = 'production' and status = 'published' and published_at >= $1 and published_at < $2" : V3_METRIC_SQL[k as V3Metric];
-    out.push({ key: k, label, link, target: t[k] ?? 0, actual: Number((await c.query(sql, [from, to])).rows[0].v) });
+    const src = V3_SOURCED_SQL[k as V3Metric];
+    const note = src ? `${Number((await c.query(src, [from, to])).rows[0].v)} hồ sơ mới tìm được` : undefined;
+    out.push({ key: k, label, link, target: t[k] ?? 0, note, actual: Number((await c.query(sql, [from, to])).rows[0].v) });
   }
   return out;
 }

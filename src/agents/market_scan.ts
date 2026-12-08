@@ -7,11 +7,12 @@ import type { PoolClient } from "pg";
 import { out, saveArtifact, type Handler } from "./ctx";
 import { getScoreTargets } from "@/core/dealer/import";
 import { CATEGORIES } from "@/core/dealer/normalize";
+import { normalizeProvince, provincesIn } from "@/core/dealer/provinces";
 import { hostOf, normUrl } from "@/core/expert";
-import { sha256 } from "@/lib/util";
+import { sha256, stripAccents } from "@/lib/util";
 import { ingestDiscovered } from "./prospecting";
 
-export const SCAN_RULE_VERSION = "scan-v2-2026-12-07";
+export const SCAN_RULE_VERSION = "scan-v3-2026-12-08";
 const TOPICS = [
   (p: string) => ({ key: `du_an:${p}`, q: `Dự án nhà xưởng, khu công nghiệp, tòa nhà, bệnh viện, trường học mới khởi công hoặc mời thầu tại ${p} (cần hệ thống điện, PCCC, ELV/BMS) trong 3 tháng gần đây; ghi tên chủ đầu tư/nhà thầu nếu nguồn có` }),
   (p: string) => ({ key: `dau_thau:${p}`, q: `Gói thầu hệ thống báo cháy, PCCC, điện nhẹ, BMS, cơ điện tại ${p} mới đăng (muasamcong.mpi.gov.vn, báo địa phương); ghi bên mời thầu, thời điểm` }),
@@ -67,6 +68,67 @@ export function routeOf(kind: SignalKind): { agent: "A01" | "A03" | "A07" | "A09
     default: return { agent: "A01", days: 7 };
   }
 }
+/** Gói bảo trì, nạp bình, kiểm định: không mua cáp → ghi lại nhưng không giao việc. */
+const NO_CABLE = /(bao tri|bao duong|nap (sac|lai|binh)|kiem dinh|sua chua nho)/;
+/** Nguồn gốc của văn bản pháp quy. Trang khác nêu quy chuẩn thì phải đối chiếu văn bản trước khi viết bài. */
+const LAW_HOST = /(\.gov\.vn$|^chinhphu\.vn$|\.chinhphu\.vn$|thuvienphapluat\.vn$|luatvietnam\.vn$|vsqi\.org\.vn$)/;
+/** Số hiệu + năm đã đối chiếu (07/12/2026). Tin nêu năm khác → nghi sai, không phải bác bỏ: có thể là bản mới thật. */
+const KNOWN_STD: { re: RegExp; year: string; name: string }[] = [
+  { re: /QCVN\s?10\s?[:-]\s?(\d{4})/gi, year: "2025", name: "QCVN 10:2025/BCA" },
+  { re: /QCVN\s?0?6\s?[:-]\s?(\d{4})/gi, year: "2022", name: "QCVN 06:2022/BXD" },
+];
+
+/** Tin tự nói là cũ/hết hạn (AI ghi trong tóm tắt hoặc đề xuất), hoặc hạn nộp đã qua → lý do; còn dùng được → null.
+ *  Dữ liệu thật 08/12/2026: 5/5 gói thầu đang lưu là tin 367–492 ngày trước hoặc đã đóng thầu, vẫn được giao cho Sales. */
+export function expiredReason(text: string, kind: SignalKind, now = new Date()): string | null {
+  const s = stripAccents(text).toLowerCase();
+  const ago = [...s.matchAll(/(\d{2,4}) ngay truoc|cach day (?:khoang )?(\d{2,4}) ngay/g)].map((m) => Number(m[1] ?? m[2]));
+  if (ago.length && Math.max(...ago) > 180) return `tin ${Math.max(...ago)} ngày trước`;
+  if (/(goi (thau )?(nay )?da cu|da het han|khong phai goi moi|thoi diem dang cu|da dong thau|da co ket qua)/.test(s)) return "tin ghi đã cũ/hết hạn";
+  if (kind === "tender" && /(den truoc|den het|dong thau|han (nop|chot)|den ngay|den \d)/.test(s)) {
+    const ds = [...s.matchAll(/(?<!\d)(\d{1,2})\/(\d{1,2})\/(\d{4})(?!\d)/g)].map((m) => Date.UTC(+m[3], +m[2] - 1, +m[1]) + 86_400_000);
+    if (ds.length && Math.max(...ds) < now.getTime()) return "đã qua hạn nộp hồ sơ";
+  }
+  return null;
+}
+
+export interface SignalCheck { province: string | null; confidence: number; basis: string; stale: boolean; usable: boolean; agent: "A01" | "A03" | "A07" | "A09"; action: string }
+/** Kiểm tín hiệu bằng CODE trước khi giao việc (lỗi thật 08/12/2026: gói bảo trì không nêu tỉnh bị AI gắn "Hà Nội" rồi A07 đi tìm nhà thầu theo;
+ *  "QCVN 10:2026/BCA" từ trang bán hàng thành đề tài viết bài).
+ *  - Dự án/gói thầu: tỉnh phải có trong chính tin (tiêu đề, tóm tắt, tên miền); không có → bỏ tỉnh, trừ điểm.
+ *  - usable = đủ để A07 đi tìm theo: rõ tỉnh, rõ ngày, ≤ 180 ngày, có dùng cáp.
+ *  - Quy chuẩn không từ nguồn văn bản gốc, hoặc lệch số hiệu đã biết → A01 đối chiếu, chưa giao A03 viết. */
+export function checkSignal(x: ScanItem, now = new Date()): SignalCheck {
+  const kind = kindOf(x), host = hostOf(x.source_url), text = `${x.title}. ${x.summary}`;
+  const conf = confidenceOf(x.source_url, x.date, kind, now);
+  let { value: confidence, basis } = conf;
+  let province = x.province ? normalizeProvince(x.province) ?? x.province : null;
+  let agent: SignalCheck["agent"] = routeOf(kind).agent, action = x.action;
+  const ageDays = x.date && /^\d{4}-\d{2}-\d{2}$/.test(x.date) ? (now.getTime() - Date.parse(x.date + "T00:00:00Z")) / 86_400_000 : null;
+  let stale = false, usable = false;
+  if (kind === "project" || kind === "tender") {
+    // Câu kiểu "nguồn không ghi địa chỉ Hà Nội" không phải bằng chứng là ở Hà Nội.
+    const named = provincesIn(text.split(/(?<=[.;!?])\s+/).filter((l) => !/không (ghi|nêu|rõ|xác nhận)/i.test(l)).join(" "), host);
+    if (province && !named.includes(province)) {
+      const was = province;
+      province = named.length === 1 ? named[0] : null;
+      confidence -= 0.15;
+      basis += province ? `; tin nêu ${province}, không phải ${was}` : `; tin không nêu rõ tỉnh`;
+    }
+    const noCable = NO_CABLE.test(stripAccents(text).toLowerCase());
+    if (noCable) basis += "; gói bảo trì/kiểm định, không mua cáp";
+    const old = expiredReason(`${text} ${x.action}`, kind, now);
+    if (old) basis += `; ${old}`;
+    stale = noCable || old !== null || (ageDays !== null && ageDays > 180);
+    usable = !stale && province !== null && ageDays !== null;
+  }
+  if (kind === "regulation") {
+    const odd = KNOWN_STD.filter((k) => [...text.matchAll(k.re)].some((m) => m[1] !== k.year));
+    if (odd.length) { confidence = Math.min(confidence, 0.3); basis += `; số hiệu lệch với ${odd.map((k) => k.name).join(", ")}`; }
+    if (odd.length || !LAW_HOST.test(host)) { agent = "A01"; action = `Đối chiếu văn bản gốc (số hiệu, năm, hiệu lực) trước khi dùng, chưa viết bài. ${x.action}`.slice(0, 400); }
+  }
+  return { province, confidence: Math.max(0.1, Math.round(confidence * 100) / 100), basis, stale, usable, agent, action };
+}
 export const kindOf = (x: ScanItem): SignalKind => (x.type === "market" ? "demand" : x.type);
 
 export async function pickTopic(c: PoolClient, day: string): Promise<{ key: string; q: string }> {
@@ -89,12 +151,13 @@ export const a02MarketScan: Handler = async (h) => {
   const t = await h.db((c) => pickTopic(c, day));
   await h.db((c) => c.query("update kmc.tasks set input_json = coalesce(input_json,'{}'::jsonb) || $2 where id = $1", [h.task.id, JSON.stringify({ topic: t.key })]));
   const gen = await h.llm<ScanOut>({
-    webSearch: 3, tier: "cheap", maxTokens: 3000, timeoutMs: 120_000,
+    webSearch: 3, tier: "cheap", maxTokens: 4500, timeoutMs: 120_000,
     instructions: `Bạn là chuyên viên nghiên cứu thị trường của KAVIX (dây cáp điện, cáp tín hiệu chống cháy F120, cáp điều khiển chống nhiễu) — khách hàng là đại lý điện, nhà phân phối, nhà thầu PCCC, M&E, ELV/BMS.
 Nhiệm vụ: ${t.q}.
 Tìm tối đa 3 lượt bằng tiếng Việt. Trả 3–8 mục MỚI, có ích cho bán hàng. Chỉ ghi điều có trong kết quả tìm kiếm; source_url chép đúng link đã thấy; không bịa tên, số, ngày.
 type: project (dự án), tender (gói thầu), contractor (nhà thầu cụ thể), distributor (nhà phân phối/đại lý cụ thể), competitor, price (giá), regulation (quy chuẩn), demand (xu hướng nhu cầu).
 Với contractor/distributor: company_name là tên doanh nghiệp đúng như nguồn; customer_category theo nhóm khách.
+project/tender: title hoặc summary phải nêu đúng tỉnh/thành và ngày đăng như nguồn ghi; nguồn không nêu thì để province, date = null, không suy đoán theo tên đơn vị. Chỉ lấy gói còn hạn nộp hoặc dự án trong 6 tháng gần đây; không trả tin cũ "làm mẫu". Bỏ qua gói bảo trì, nạp bình, kiểm định.
 action: việc cụ thể KAVIX nên làm (ví dụ: "lập hồ sơ nhà thầu X, giới thiệu F120 cho hệ thống báo cháy dự án Y").
 Không ghi thông tin cá nhân (tên, số di động của cá nhân). Giữa các lượt tìm không viết bình luận.`,
     data: { topic: t.key, target_provinces: (await h.db((c) => getScoreTargets(c))).primary },
@@ -116,11 +179,12 @@ export async function saveSignals(c: PoolClient, orgId: string, taskId: string |
   const routed: Record<string, number> = {};
   for (const x of kept) {
     const kind = kindOf(x);
-    const conf = confidenceOf(x.source_url, x.date, kind, now);
-    const r = routeOf(kind);
+    const k = checkSignal(x, now);
+    const conf = { value: k.confidence, basis: k.basis };
+    const r = { agent: k.agent, days: routeOf(kind).days };
     const date = x.date && /^\d{4}-\d{2}-\d{2}$/.test(x.date) ? x.date : null;
     // Dự án/gói thầu cũ hơn 180 ngày: vẫn ghi để tra cứu nhưng không giao việc (lần chạy thật 07/12: tin khởi công KCN 344 ngày trước thành việc của Sales).
-    const stale = (kind === "project" || kind === "tender") && date !== null && now.getTime() - Date.parse(date + "T00:00:00Z") > 180 * 86_400_000;
+    const stale = k.stale;
     let linked: string | null = null;
     if ((kind === "contractor" || kind === "distributor") && x.company_name && x.province && conf.value >= 0.5) {
       const res = await ingestDiscovered(c, orgId, [{ legal_name: x.company_name, province: x.province, category: x.customer_category ?? (kind === "distributor" ? "dai_ly_vat_tu_dien" : "nha_thau_pccc"),
@@ -133,12 +197,12 @@ export async function saveSignals(c: PoolClient, orgId: string, taskId: string |
           action, route_agent, due_at, status, linked_type, linked_id, scan_task_id, rule_version, hash)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, $22::timestamptz + make_interval(days => $15), $16, $17, $18, $19, $20, $21)
        on conflict (org_id, hash) do nothing returning id`,
-      [orgId, kind, x.title.slice(0, 240), x.summary.length >= 10 ? x.summary : `${x.summary} (${x.title})`, x.province ?? null, x.customer_category ?? null, x.product_line ?? null,
-        x.source_url, hostOf(x.source_url), date, conf.value, conf.basis, x.action, r.agent, r.days, stale ? "expired" : linked ? "in_progress" : "new", linked ? "company" : null, linked, taskId,
+      [orgId, kind, x.title.slice(0, 240), x.summary.length >= 10 ? x.summary : `${x.summary} (${x.title})`, k.province, x.customer_category ?? null, x.product_line ?? null,
+        x.source_url, hostOf(x.source_url), date, conf.value, conf.basis, k.action, r.agent, r.days, stale ? "expired" : linked ? "in_progress" : "new", linked ? "company" : null, linked, taskId,
         SCAN_RULE_VERSION, sha256(normUrl(x.source_url) + "|" + x.title), now.toISOString()]);
     if (ins.rowCount && !stale) { signals++; routed[r.agent] = (routed[r.agent] ?? 0) + 1; }
     if (kind === "competitor" || kind === "regulation") {
-      const body = `${x.summary}\n\nNguồn: ${x.source_url}${x.date ? ` (${x.date})` : ""}\nĐộ tin cậy: ${conf.value} — ${conf.basis}\nĐề xuất: ${x.action}\n(A02 tự tìm ${day}, CHƯA XÁC MINH — cần người duyệt trước khi dùng làm căn cứ công bố)`;
+      const body = `${x.summary}\n\nNguồn: ${x.source_url}${x.date ? ` (${x.date})` : ""}\nĐộ tin cậy: ${conf.value} — ${conf.basis}\nĐề xuất: ${k.action}\n(A02 tự tìm ${day}, CHƯA XÁC MINH — cần người duyệt trước khi dùng làm căn cứ công bố)`;
       const n = await c.query(
         `insert into kmc.knowledge_docs (org_id, doc_type, title, body_text, source_ref, status, hash, uploaded_by)
          select $1,$2,$3,$4,$5,'pending',$6,'agent:A02' where not exists (select 1 from kmc.knowledge_docs where hash = $6 or source_ref = $5)
@@ -148,8 +212,7 @@ export async function saveSignals(c: PoolClient, orgId: string, taskId: string |
     }
   }
   // Gợi ý cho A07 (tỉnh × nhóm khách) từ dự án/gói thầu: A07 tìm nhà thầu/đại lý quanh dự án ở lượt tới.
-  const fresh = (x: ScanItem) => !x.date || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || now.getTime() - Date.parse(x.date + "T00:00:00Z") <= 180 * 86_400_000;
-  const hints = kept.filter((x) => ["project", "tender"].includes(kindOf(x)) && x.province && x.customer_category && fresh(x)).map((x) => ({ province: x.province, category: x.customer_category, why: x.title.slice(0, 120), url: x.source_url }));
+  const hints = kept.map((x) => ({ x, k: checkSignal(x, now) })).filter(({ x, k }) => k.usable && x.customer_category).map(({ x, k }) => ({ province: k.province, category: x.customer_category, why: x.title.slice(0, 120), url: x.source_url }));
   if (hints.length) await c.query(
     `insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'discover_hints',$2,'approved','agent:A02')
      on conflict (org_id, key) do update set value = (coalesce(kmc.org_settings.value,'[]'::jsonb) || excluded.value), updated_by = 'agent:A02', updated_at = now()`,

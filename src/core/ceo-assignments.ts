@@ -7,16 +7,34 @@ import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
 import { WORKFLOWS, createWorkflowRun } from "./workflows";
 import { appUrl } from "./mailer";
-import { fmtDateTime, fmtVnd, ictDate } from "@/lib/util";
+import { fmtDateTime, fmtVnd, ictDate, stripAccents } from "@/lib/util";
 import { CHARTERS } from "@/agents/charter";
 import { postMessage, threadForAssignment } from "./threads";
 
+/** Kết quả CEO nhận được (khác với "các bước đã chạy xong"). */
+export type Outcome = "full" | "partial" | "none";
 export const REPORT_KIND = "ceo_task_report";
 const H = 3600_000;
 const MAX_REPORTS = 8;          // sau 8 lần báo mà vẫn chưa xong → đóng bằng báo cáo tổng hợp, nêu rõ việc còn dở
 const MIN_GAP_H = 4;            // không báo tiến độ dày hơn 4 giờ/lần (trừ khi có việc mới bắt đầu)
 const WAIT_CEO_H = 24;
 const ANSWER_WAIT_MIN = 30;     // chờ A01 viết câu trả lời chuyên gia tối đa 30 phút, quá thì gửi bản số liệu          // việc chờ anh duyệt/bổ sung: nhắc lại sau 24 giờ
+
+/** Sản phẩm CEO hay yêu cầu mà đội AI CHƯA có quy trình tự làm ra (không file nào được tạo). Trả về tên sản phẩm, hoặc null.
+ *  Lỗi thật 07/12/2026: CEO giao "chuẩn bị bộ catalog hoàn thiện", hệ thống chạy báo cáo số liệu rồi ghi "Hoàn thành". */
+const MAKE = "(chuan bi|thiet ke|soan|tao|xay dung|dung|hoan thien|quay|in an|san xuat|lam)";
+const CANNOT_MAKE: [RegExp, string][] = [
+  [/catalog(ue)?/, "catalog"], [/brochure|to gap|to roi/, "tờ gấp"], [/ho so nang luc|profile cong ty/, "hồ sơ năng lực"], [/banner|poster|standee/, "banner/poster"],
+  [/video|clip/, "video"], [/slide|powerpoint/, "bộ slide"], [/logo|bo nhan dien/, "bộ nhận diện"], [/\bfile pdf\b/, "file PDF"],
+];
+export function unsupportedDeliverable(request: string): string | null {
+  const s = stripAccents(request).toLowerCase();
+  for (const [re, name] of CANNOT_MAKE) {
+    const m = new RegExp(`\\b${MAKE}\\b[^.?!]{0,40}(${re.source})`).exec(s);
+    if (m && !/(noi dung|kich ban|de cuong|y tuong)/.test(m[0])) return name; // "soạn nội dung catalog" là việc chữ, đội AI làm được
+  }
+  return null;
+}
 
 const TERMINAL = new Set(["succeeded", "failed", "cancelled", "needs_review"]);
 
@@ -36,7 +54,7 @@ const steps = (wf: string) => (WORKFLOWS[wf]?.steps ?? []).map((s) => `${s.title
 const ROLE = Object.fromEntries(CHARTERS.map((x) => [x.id, x.role]));
 const runName = (wf: string, p: Record<string, unknown>) => `${WORKFLOWS[wf]?.name ?? wf}${p.keyword ? ` "${p.keyword}"` : ""}${Array.isArray(p.provinces) && p.provinces.length ? ` (${(p.provinces as string[]).join(", ")})` : ""}`;
 
-async function send(c: PoolClient, orgId: string, taskId: string, n: number, kind: "receipt" | "progress" | "update" | "final", title: string, text: string, notify = true) {
+async function send(c: PoolClient, orgId: string, taskId: string, n: number, kind: "receipt" | "progress" | "update" | "final", title: string, text: string, notify = true, outcome?: Outcome) {
   if (notify) await c.query(
     `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
      select $1, u.id, $2, $3, $4, $5, $6 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = 'ceo'
@@ -44,7 +62,7 @@ async function send(c: PoolClient, orgId: string, taskId: string, n: number, kin
     [orgId, REPORT_KIND, title.slice(0, 200), text.slice(0, 6000), `/tasks/${taskId}`, `assign:${taskId}:${n}`],
   );
   await c.query("update kmc.ceo_assignments set reports = reports || $2::jsonb, report_count = report_count + 1 where task_id = $1",
-    [taskId, JSON.stringify([{ kind, at: new Date().toISOString(), title, text }])]);
+    [taskId, JSON.stringify([{ kind, at: new Date().toISOString(), title, text, ...(outcome ? { outcome } : {}) }])]);
   // Same report in the assignment's conversation, so the CEO can answer right below it.
   const a = (await c.query("select request, thread_id from kmc.ceo_assignments where task_id = $1", [taskId])).rows[0] as { request: string; thread_id: string | null } | undefined;
   if (a) {
@@ -332,7 +350,7 @@ async function reportOne(c: PoolClient, a: Row, now: Date, notify = true): Promi
       // A01 không viết được (hết ngân sách, lỗi model, quá lâu) → vẫn gửi bản số liệu để CEO không phải chờ.
     }
     const f = await buildFinal(c, a, g, now);
-    await finishAssignment(c, a.org_id, a.task_id, f.title, f.text, notify);
+    await finishAssignment(c, a.org_id, a.task_id, f.title, f.text, notify, f.lack ? "none" : undefined);
     return true;
   }
 
@@ -352,7 +370,7 @@ async function reportOne(c: PoolClient, a: Row, now: Date, notify = true): Promi
   return true;
 }
 
-export interface FinalFacts { title: string; text: string; request: string; state: string; lines: string[] }
+export interface FinalFacts { title: string; text: string; request: string; state: string; lines: string[]; lack: string | null }
 /** Báo cáo kết quả bằng số liệu thật (không AI). Dùng làm phụ lục cho câu trả lời chuyên gia của A01, hoặc gửi thẳng khi A01 không viết được. */
 async function buildFinal(c: PoolClient, a: Row, g: Awaited<ReturnType<typeof gather>>, now: Date): Promise<FinalFacts> {
   const base = appUrl();
@@ -378,7 +396,9 @@ async function buildFinal(c: PoolClient, a: Row, g: Awaited<ReturnType<typeof ga
   const review = g.tasks.filter((t) => t.status === "needs_review").length;
   const okN = g.tasks.filter((t) => t.status === "succeeded").length;
   const cancelled = g.tasks.filter((t) => t.status === "cancelled").length;
-  const state = nothing ? "Đóng việc — không có việc nào được chạy (đề xuất chưa được duyệt hoặc đã hết hạn)"
+  const lack = unsupportedDeliverable(a.request);
+  const state = lack && !nothing ? `CHƯA CÓ ${lack.toUpperCase()} — các bước hỗ trợ đã chạy, nhưng đội AI chưa tự làm ra được ${lack}`
+    : nothing ? "Đóng việc — không có việc nào được chạy (đề xuất chưa được duyệt hoặc đã hết hạn)"
     : giveUp && !finished ? `Chưa xong hẳn sau ${a.report_count} lần báo — A01 tổng hợp những gì đã làm, phần còn dở nêu ở mục "Cần anh"`
     : okN === 0 && cancelled ? "Đã hủy — các bước bị hủy trước khi làm"
     : failed || cancelled ? "Hoàn thành một phần" : review ? "Hoàn thành, chờ anh xem kết quả" : "Hoàn thành";
@@ -402,14 +422,14 @@ async function buildFinal(c: PoolClient, a: Row, g: Awaited<ReturnType<typeof ga
   if (/(tuần|định hướng|kế hoạch)/i.test(a.request)) L.push("", ...(await weekPlan(c)));
   L.push("", "SỐ LIỆU KÊNH 7 NGÀY GẦN NHẤT", ...(await channelNumbers(c, now)));
   if (needCeo.length) L.push("", "CẦN ANH", ...needCeo);
-  return { title: `Kết quả việc anh giao: ${q(a.request, 60)}`, text: L.join("\n"), request: a.request, state, lines: L };
+  return { title: `${lack ? "Chưa có kết quả" : "Kết quả"} việc anh giao: ${q(a.request, 60)}`, text: L.join("\n"), request: a.request, state, lines: L, lack };
 }
 
 /** Gửi báo cáo kết quả và đóng việc. */
-export async function finishAssignment(c: PoolClient, orgId: string, taskId: string, title: string, text: string, notify = true) {
+export async function finishAssignment(c: PoolClient, orgId: string, taskId: string, title: string, text: string, notify = true, outcome?: Outcome) {
   const a = (await c.query("select report_count, (select count(*)::int from kmc.tasks r where r.parent_id = $1 and r.id = r.root_id) runs from kmc.ceo_assignments where task_id = $1 for update", [taskId])).rows[0];
   if (!a) return;
-  await send(c, orgId, taskId, a.report_count, "final", title, text, notify);
+  await send(c, orgId, taskId, a.report_count, "final", title, text, notify, outcome);
   await c.query("update kmc.ceo_assignments set status = 'done', closed_at = now(), known_runs = $2 where task_id = $1", [taskId, a.runs]);
 }
 
@@ -426,7 +446,7 @@ export async function assignmentFacts(c: PoolClient, taskId: string, now = new D
 
 export type AssignmentRow = {
   task_id: string; thread_id: string | null; request: string; status: "open" | "done"; eta: Date | null; next_report_at: Date; report_count: number; created_at: Date; closed_at: Date | null;
-  reports: { kind: string; at: string; title: string; text: string }[];
+  reports: { kind: string; at: string; title: string; text: string; outcome?: Outcome }[];
   total: number; done: number; failed: number; cancelled: number; review: number; blocked: number; running: number; waiting: number;
 };
 /** Danh sách cho trang "Việc CEO giao": việc + tiến độ thật của cây việc + số việc chờ CEO duyệt. */

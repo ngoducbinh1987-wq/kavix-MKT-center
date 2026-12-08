@@ -37,7 +37,7 @@ export async function buildWeeklyPlan(c: PoolClient, goals: GoalStatus[], now: D
     else if (g.metric === "ai_cost_vnd" || g.metric === "market_reports")
       continue;
     else if (g.metric === "dealers_sourced" || g.metric === "contractors_sourced" || g.metric === "opportunities")
-      items.push({ role: "marketing", agent: g.metric === "opportunities" ? "A02" : "A07", task: remaining ? `${label}: tìm thêm ${remaining} (có nguồn kiểm chứng)` : done, metric: g.metric, target: Number(g.target), due: fri, ai_budget_vnd: remaining * 250, auto: remaining > 0 });
+      items.push({ role: "marketing", agent: g.metric === "opportunities" ? "A02" : "A07", task: remaining ? `${label}: cần thêm ${remaining}${g.metric === "opportunities" ? " (có nguồn)" : " (xác minh hồ sơ đang chờ trước, hết mới tìm thêm)"}` : done, metric: g.metric, target: Number(g.target), due: fri, ai_budget_vnd: remaining * 250, auto: remaining > 0 });
     else
       items.push({ role: g.metric === "leads_new" ? "marketing" : "sales", agent: g.metric === "leads_new" ? "A03" : "A09", task: `${label}: đạt ${Number(g.target).toLocaleString("vi-VN")} (hiện ${Math.round(g.actual).toLocaleString("vi-VN")})`, metric: g.metric, target: Number(g.target), due: addDays(week, 6), ai_budget_vnd: 0, auto: false });
   }

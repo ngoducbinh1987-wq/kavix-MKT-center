@@ -443,6 +443,15 @@ export function buildSystem(cfg: Pick<AgentConfigRow, "agent_id" | "system_promp
   return [PROFESSIONAL_STANDARD, INDUSTRY_ROLES.has(cfg.agent_id) ? INDUSTRY_BASICS : "", ROLE_AUTONOMY[cfg.agent_id] ?? "", cfg.system_prompt, ROLE_EXPERTISE[cfg.agent_id] ?? "", INJECTION_GUARD].filter(Boolean).join("\n");
 }
 
+/** V3 — trần token đầu ra học từ 30 ngày gần nhất của đúng bước việc + model: từng bị cắt cụt → 1,8 lần số đã ra; chạy xong → 1,3 lần.
+ *  Lỗi thật 06–08/12/2026: 10 lượt bị cắt cụt rồi trả tiền gọi lại, 18.390 đ = 57% tiền lượt lỗi. Nới trần không tốn thêm: chỉ trả theo token thật. */
+export async function learnedOutputCap(c: PoolClient, purpose: string, model: string): Promise<number> {
+  const r = await c.query(
+    `select coalesce(max(output_tokens * case when error_code = 'OUTPUT_TRUNCATED' then 1.8 else 1.3 end), 0)::int v from kmc.llm_calls
+      where purpose = $1 and model = $2 and mode = 'real' and created_at > now() - interval '30 days' and (error_code is null or error_code = 'OUTPUT_TRUNCATED')`, [purpose, model]);
+  return Math.min(MAX_OUTPUT_TOKENS, Number(r.rows[0].v));
+}
+
 export async function generateStructured<T>(input: GenerateInput<T>): Promise<GenerateResult<T>> {
   const v3 = await withOrg({ orgId: input.orgId, actor: `agent:${input.config.agent_id}`, role: "kmc_worker" }, (c) => v3Config(c));
   const system = buildSystem(input.config, input.toolName, v3.skills);
@@ -519,6 +528,9 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       const firstEst = estimate(maxOutTokens);
       if (input.maxCostVnd - spent <= 0) throw new AppError("TASK_NO_COST_ALLOWANCE", "Task không còn hạn mức chi phí AI");
       if (firstEst > input.maxCostVnd - spent) throw new AppError("TASK_COST_CAP", `Ước tính ${firstEst} đ vượt hạn mức còn lại của task ${Math.floor(input.maxCostVnd - spent)} đ`);
+      // Trần thật của lượt gọi: nới theo lịch sử nếu vẫn trong hạn mức chi phí của việc. Khóa cache (rh) vẫn theo trần gốc nên kết quả cũ dùng lại được.
+      const learned = v3.adaptive_output ? await withOrg(ctx, (c) => learnedOutputCap(c, input.toolName, route.model)) : 0;
+      const startTokens = learned > maxOutTokens && estimate(learned) <= input.maxCostVnd - spent ? learned : maxOutTokens;
       await withOrg(ctx, (c) => assertWorthSpending(c, v3, input.config.agent_id, input.toolName, input.taskId, firstEst));
       // 2) batch for non-urgent work (first tier only; escalation is synchronous)
       if (!escalated && !input.noCache && !badCache && input.batch && input.config.batch_allowed && input.taskId) {
@@ -529,14 +541,14 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
           await c.query(
             `insert into kmc.llm_batch_items (org_id, request_hash, task_id, campaign_id, agent_id, purpose, provider, model, tier, params, est_cost_vnd, cache_ttl_hours)
              values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict do nothing`,
-            [input.orgId, rh, input.taskId, input.campaignId ?? null, input.config.agent_id, input.toolName, route.provider, route.model, route.tier, JSON.stringify(bodyFor(maxOutTokens)), firstEst, input.config.cache_ttl_hours ?? 336],
+            [input.orgId, rh, input.taskId, input.campaignId ?? null, input.config.agent_id, input.toolName, route.provider, route.model, route.tier, JSON.stringify(bodyFor(startTokens)), estimate(startTokens), input.config.cache_ttl_hours ?? 336],
           );
           return true;
         });
         if (queued) throw new DeferredToBatch(rh);
       }
       // 3) synchronous paid call with atomic budget reservation; an answer cut at the token cap is retried once with twice the room
-      let maxTokens = maxOutTokens;
+      let maxTokens = startTokens;
       let res = await paidCall(maxTokens);
       if (res.error?.code === "OUTPUT_TRUNCATED" && maxTokens < MAX_OUTPUT_TOKENS) {
         const bigger = Math.min(MAX_OUTPUT_TOKENS, maxTokens * 2);

@@ -6,7 +6,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { out, type Handler, type HandlerCtx } from "./ctx";
 import { MARKETING_EXPERT } from "./knowledge/marketing_expert";
-import { activity, assignmentFacts, channelNumbers, finishAssignment, weekPlan } from "@/core/ceo-assignments";
+import { activity, assignmentFacts, channelNumbers, finishAssignment, weekPlan, type Outcome } from "@/core/ceo-assignments";
 import { ensureGoals, goalStatus, METRICS } from "@/core/engine/goals";
 import { siteSnapshot } from "@/core/adapters/wordpress";
 import { appUrl } from "@/core/mailer";
@@ -16,13 +16,15 @@ import { ictDate } from "@/lib/util";
 export const CAPABILITIES = `Năng lực tự động của đội AI: viết + đăng bài SEO lên kavix.vn (A03 chọn từ khóa, A02 nghiên cứu, A04 viết, A10 kiểm tra; ~2.500 đ/bài);
 tìm và chấm điểm doanh nghiệp/đại lý có nguồn ở 5 tỉnh mục tiêu (A07) rồi giao Sales; nghiên cứu thị trường từ nguồn công khai (A02);
 trả lời kỹ thuật từ dữ liệu MES (A11); báo cáo KPI (A10); theo dõi lead/CRM và nhắc Sales; đọc Search Console, GA4, Google Ads, Meta Ads.
-Cần CEO/bộ phận: chi ngân sách quảng cáo, giá/chiết khấu, liên hệ khách, duyệt thông số kỹ thuật (claim) mới, sửa giao diện/menu website (người quản trị web), quay video/chụp ảnh nhà máy.`;
+Cần CEO/bộ phận: chi ngân sách quảng cáo, giá/chiết khấu, liên hệ khách, duyệt thông số kỹ thuật (claim) mới, sửa giao diện/menu website (người quản trị web), quay video/chụp ảnh nhà máy.
+Đội AI CHƯA tự làm được: dàn trang catalog, tờ gấp, hồ sơ năng lực, slide, banner, video, file thiết kế. Không hứa làm; chỉ nhận phần soạn nội dung chữ và nói rõ cần người thiết kế.`;
 
 const Proposal = z.object({
   viec: z.string().min(5).max(220), ai_lam: z.string().min(2).max(80), han: z.string().min(2).max(40),
   do_bang: z.string().min(2).max(140), chi_phi: z.string().max(80).optional(), a01_tu_lam: z.boolean(),
 });
 export const Answer = z.object({
+  ket_qua: z.enum(["du", "mot_phan", "chua_co"]).optional().describe("Thứ CEO yêu cầu đã có thật chưa"),
   tra_loi: z.string().min(20).max(1200),
   nhan_dinh: z.array(z.string().max(320)).max(5),
   da_lam: z.array(z.string().max(260)).max(6),
@@ -44,8 +46,13 @@ const clean = (s: string) => s.replace(/\b(W\d{2}|DAG|task_id|step_key)\b/g, "")
 const planLine = (p: z.infer<typeof Proposal>, i: number) =>
   `${i + 1}. ${clean(p.viec)} — ${clean(p.ai_lam)} — ${clean(p.han)} — đo bằng: ${clean(p.do_bang)}${p.chi_phi ? ` — chi phí: ${clean(p.chi_phi)}` : ""} (${p.a01_tu_lam ? "A01 tự làm" : "cần anh duyệt"})`;
 
-export function renderAnswer(a: AnswerT, link: string): string {
-  const L = ["TRẢ LỜI ANH", clean(a.tra_loi)];
+/** Kết luận cuối: luật (đội AI không làm ra được thứ đó) thắng lời tự nhận của AI; AI không nêu thì coi như chưa rõ. */
+export const outcomeOf = (a: Pick<AnswerT, "ket_qua">, lack: string | null): Outcome | undefined =>
+  lack ? "none" : a.ket_qua === "chua_co" ? "none" : a.ket_qua === "mot_phan" ? "partial" : a.ket_qua === "du" ? "full" : undefined;
+const OUTCOME_LINE: Record<Outcome, string> = { full: "TÌNH TRẠNG: Đã có kết quả anh yêu cầu", partial: "TÌNH TRẠNG: Mới có một phần", none: "TÌNH TRẠNG: CHƯA CÓ kết quả anh yêu cầu" };
+
+export function renderAnswer(a: AnswerT, link: string, outcome?: Outcome): string {
+  const L = [...(outcome ? [OUTCOME_LINE[outcome], ""] : []), "TRẢ LỜI ANH", clean(a.tra_loi)];
   if (a.nhan_dinh.length) L.push("", "NHẬN ĐỊNH CHUYÊN MÔN", ...a.nhan_dinh.map((x) => `- ${clean(x)}`));
   if (a.da_lam.length) L.push("", "ĐÃ LÀM", ...a.da_lam.map((x) => `- ${clean(x)}`));
   if (a.chua_dat.length) L.push("", "CHƯA ĐẠT / CÒN THIẾU", ...a.chua_dat.map((x) => `- ${clean(x)}`));
@@ -90,6 +97,7 @@ export async function site(request: string) {
 
 const ANSWER_INSTRUCTIONS = `Bạn là A01 — Giám đốc Marketing của KAVIX, chuyên gia marketing online B2B ngành dây cáp điện. CEO giao việc và chờ câu trả lời.
 Viết câu trả lời cho CEO theo đúng mục 6 của KIẾN THỨC CHUYÊN GIA. Yêu cầu:
+- "ket_qua": "du" chỉ khi đúng thứ CEO yêu cầu đã tồn tại và dùng được (file, bài, danh sách, câu trả lời); "mot_phan" nếu mới có một phần; "chua_co" nếu chưa có, dù các bước hỗ trợ đã chạy xong. Báo cáo số liệu không thay cho sản phẩm được giao.
 - "tra_loi": 2–4 câu trả lời thẳng câu CEO hỏi (kết luận trước). Nếu CEO chê/nêu vấn đề: thừa nhận đúng/sai bằng dữ kiện, nêu nguyên nhân gốc.
 - "nhan_dinh": đánh giá chuyên môn dựa trên số liệu và hiện trạng website (nếu có), so với cách làm đúng của ngành cáp B2B.
 - "da_lam": việc thật đã xong và kết quả (tên bài, số doanh nghiệp…), lấy từ bao_cao_so_lieu. Không bịa.
@@ -139,18 +147,20 @@ export const a01Answer: Handler = async (h) => {
     mock: (): AnswerT => ({ tra_loi: `${f.state}. Em tóm tắt kết quả và việc tiếp theo bên dưới.`, nhan_dinh: ["Số liệu kênh còn ít; cần thêm thời gian để Google ghi nhận."], da_lam: ["Hoàn thành các bước đã giao."], chua_dat: [],
       ke_hoach: [{ viec: "Viết thêm bài kỹ thuật theo từ khóa Search Console", ai_lam: "A03/A04", han: "trong tuần", do_bang: "lượt hiển thị Google", a01_tu_lam: true }, { viec: "Hoàn thiện trang sản phẩm có datasheet", ai_lam: "Marketing", han: "trong tuần", do_bang: "số trang sản phẩm đủ thông tin", a01_tu_lam: false }], can_anh_quyet: [] }),
   });
-  const title = `Kết quả việc anh giao: ${f.request.length > 60 ? f.request.slice(0, 59) + "…" : f.request}`;
+  const tail = f.request.length > 60 ? f.request.slice(0, 59) + "…" : f.request;
+  const title = `${f.lack ? "Chưa có kết quả" : "Kết quả"} việc anh giao: ${tail}`;
   if (gen.mode === "unavailable") {
     // AI not available → send the data report itself; CEO is never left without an answer.
-    await h.db((c) => finishAssignment(c, h.orgId, id, title, `${f.text}\n\n(Ghi chú: A01 chưa viết được phần nhận định — ${gen.reason})`));
+    await h.db((c) => finishAssignment(c, h.orgId, id, title, `${f.text}\n\n(Ghi chú: A01 chưa viết được phần nhận định — ${gen.reason})`, true, f.lack ? "none" : undefined));
     return out({ status: "succeeded", summary: "Đã gửi báo cáo số liệu (AI không khả dụng)", warnings: [gen.reason] });
   }
-  const text = renderAnswer(gen.output, link);
+  const outcome = outcomeOf(gen.output, f.lack);
+  const text = renderAnswer(gen.output, link, outcome);
   await h.db(async (c) => {
     // Full data report kept on the task page (no extra email), then the expert answer goes to the CEO.
     await c.query("update kmc.ceo_assignments set reports = reports || $2::jsonb where task_id = $1",
       [id, JSON.stringify([{ kind: "data", at: new Date().toISOString(), title: "Số liệu chi tiết", text: f.text }])]);
-    await finishAssignment(c, h.orgId, id, title, text);
+    await finishAssignment(c, h.orgId, id, outcome === "none" ? `Chưa có kết quả việc anh giao: ${tail}` : outcome === "partial" ? `Mới xong một phần: ${tail}` : title, text, true, outcome);
   });
   return out({ status: "succeeded", summary: text.slice(0, 1500) });
 };

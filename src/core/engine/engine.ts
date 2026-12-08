@@ -20,6 +20,7 @@ import { pickCandidates as pickVerifyCandidates } from "@/agents/verify";
 import { ensureWeeklyPlan } from "./plan";
 import { campaignFunnels, diagnoseCampaign } from "@/core/crm/funnel";
 import { v3Config } from "@/v3/config";
+import { V3_VERIFY_BACKLOG_SQL } from "@/v3/metrics";
 import { pickTarget, DISCOVER_CATEGORIES } from "@/agents/prospecting";
 
 export interface EngineConfig { enabled: boolean; interval_min: number; max_llm_workflows_per_day: number; max_articles_per_week: number; max_prospect_urls_per_run: number }
@@ -278,6 +279,18 @@ async function goalAction(c: PoolClient, e: Detection & { id: string }, x: ActCt
     const v3 = await v3Config(c);
     if (!v3.enabled) return { action: "none", result: { status, reason: "V3 chưa bật" } };
     if (!x.paceOk) return { action: "none", result: { status, reason: "chi AI đang vượt nhịp tháng" }, skipped_budget: true };
+    // KPI đếm doanh nghiệp đã xác minh: còn từ 5 hồ sơ của nhóm chờ xác minh thì xác minh trước (rẻ hơn, gỡ đúng chỗ nghẽn); hết mới đi tìm thêm.
+    const backlogSql = V3_VERIFY_BACKLOG_SQL[p.metric];
+    const backlog = backlogSql ? Number((await c.query(backlogSql)).rows[0].n) : 0;
+    if (backlog >= 5) {
+      const done = Number((await c.query("select count(*) n from kmc.tasks where workflow_id = 'W21' and id = root_id and created_by = 'agent:A01' and created_at > now() - interval '24 hours'")).rows[0].n);
+      if (done < v3.max_verify_per_day) {
+        const slot = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 13);
+        const v = await createWorkflowRun(c, { orgId: x.orgId, workflowId: "W21", params: { source: `engine:${p.metric}` }, createdBy: "agent:A01", runKey: `engine:W21:${slot}`, title: "Xác minh doanh nghiệp theo KPI" });
+        return { action: "workflow", task_root_id: v.rootId, result: { status, workflow: "W21", backlog, duplicate: v.duplicate } };
+      }
+      if (backlog >= 30) return { action: "none", result: { status, reason: `còn ${backlog} hồ sơ chờ xác minh, đã đủ ${v3.max_verify_per_day} lượt xác minh hôm nay — chưa tìm thêm` } };
+    }
     const wf = p.metric === "opportunities" ? "W19" : "W15", cap = wf === "W19" ? v3.max_scan_per_day : v3.max_discover_per_day;
     const today = Number((await c.query("select count(*) n from kmc.tasks where workflow_id = $1 and id = root_id and created_by = 'agent:A01' and created_at > now() - interval '24 hours'", [wf])).rows[0].n);
     if (today >= cap) return { action: "none", result: { status, reason: `đã đủ ${cap} lượt ${wf} hôm nay` } };

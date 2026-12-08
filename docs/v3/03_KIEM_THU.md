@@ -26,3 +26,14 @@ Ba loại bằng chứng, không trộn: **THẬT** (phần mềm thật chạy)
 3. Phiếu "blocked" bị từ chối vì thiếu người gỡ → ghi đúng định dạng.
 4. Phiếu bị hủy lại báo "xong"; phiếu CEO báo xong khi việc con chưa xong → sửa cách đọc trạng thái.
 5. Báo chi phí hai lần do lệch phần nghìn giây → so mốc chính xác.
+
+## Sửa theo hồ sơ đánh giá 08/12/2026
+| Lỗi | Cách sửa | Kiểm thử |
+|---|---|---|
+| L3 Kết quả AI bị cắt cụt rồi gọi lại (57% tiền lượt lỗi) | Trần token tự học theo lịch sử từng bước (`learnedOutputCap`), vẫn trong hạn mức chi phí của việc; nâng trần W21, W22, W19 | Trần đi vào lượt gọi (máy chủ AI giả) |
+| L4 Phiếu báo CEO lặp dù việc đã xong | Việc xong/hủy → phiếu tự đóng | Có |
+| L6 Ghi "Hoàn thành" khi chưa có catalog | Nhận diện sản phẩm đội AI không tự làm được; A01 phải khai `ket_qua`; trang Việc CEO giao hiện "Chưa có kết quả" | Có |
+| L8 Tín hiệu sai tỉnh, tin cũ, sai số hiệu quy chuẩn | `checkSignal`, `expiredReason` (code): 5/5 gói thầu cũ trong dữ liệu thật bị loại | Chạy với tin thật |
+| KPI tuần đếm hồ sơ chưa xác minh | Chỉ đếm doanh nghiệp đã xác minh; cơ hội chỉ đếm dự án/gói thầu rõ ngày, rõ tỉnh; còn hồ sơ chờ thì xác minh trước khi tìm thêm | Có |
+
+L1, L2, L5 đã sửa ở fa4a977 và a2ab6fa. Tổng: 271/271 đạt. Chưa đo bằng AI thật.

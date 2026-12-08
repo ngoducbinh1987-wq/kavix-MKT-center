@@ -11,7 +11,7 @@ import { loadClaims } from "@/core/content";
 import { isClaimUsable } from "@/core/qa/rules";
 import { appUrl } from "@/core/mailer";
 import { requestApproval } from "@/core/approvals";
-import { openAssignment } from "@/core/ceo-assignments";
+import { openAssignment, unsupportedDeliverable } from "@/core/ceo-assignments";
 import { expertReceipt, renderReceipt } from "./ceo_answer";
 import type { PoolClient } from "pg";
 import { normalizeProvince, PROVINCES } from "@/core/dealer/provinces";
@@ -388,6 +388,12 @@ export const a01Plan: Handler = async (h) => {
   const sig = await h.db(loadSeoSignals);
   const done = completePlan(text, plan.workflows, plan.clarifications, sig, appUrl());
   if ((await h.db((c) => v3Config(c))).enabled) Object.assign(done, v3Upgrade(text, done.runs, done.clarifications, sig.targetProvinces));
+  // CEO cần một sản phẩm đội AI chưa tự làm được (catalog, slide, video…): nói rõ ngay khi nhận việc, không chạy báo cáo số liệu thế vào cho có.
+  const lack = unsupportedDeliverable(text);
+  if (lack) {
+    done.runs = done.runs.filter((r) => r.workflow_id !== "W09");
+    done.clarifications = [...done.clarifications, `Đội AI chưa tự làm ra được ${lack}. Em soạn được phần nội dung chữ từ thông số đã duyệt; phần thiết kế, dàn trang cần anh chỉ định người làm.`];
+  }
   const created: string[] = [];
   const createdRuns: { rootId: string; workflowId: string; params: Record<string, unknown> }[] = [];
   const sentApprovals: { id: string; description: string; workflowId?: string }[] = [];

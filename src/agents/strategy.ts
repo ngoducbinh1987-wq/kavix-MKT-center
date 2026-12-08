@@ -59,7 +59,7 @@ export const a01Strategy: Handler = async (h) => {
     gioi_han: ["Ngân sách AI tối đa 2.000.000 đ/tháng", "Chưa có ngân sách quảng cáo được duyệt", "Chưa kết nối Facebook/Zalo/TikTok/YouTube", "Liên hệ khách cần CEO duyệt", "Không hứa giá/chiết khấu"],
   };
   const gen = await h.llm<StrategyT>({
-    tier: "strong", maxTokens: 3500, timeoutMs: 180_000,
+    tier: "strong", maxTokens: 7000, timeoutMs: 180_000, // đo thật 07–08/12: bản đầy đủ 4.792 token; trần 3.500 bị cắt cụt 4 lần (5.629 đ)
     instructions: `Bạn là Giám đốc Marketing B2B ngành dây cáp điện (cáp chống cháy, cáp điều khiển) của KAVIX. Viết chiến lược marketing 90 ngày cụ thể, làm được với nguồn lực trong dữ liệu.
 Yêu cầu: bám khung việc và KPI đã có; chọn 2–5 nhóm khách ưu tiên và giải thích bằng số liệu bản đồ thị trường; thông điệp chỉ dùng claim đã duyệt; mỗi mục có chức danh phụ trách (A01–A11 hoặc Sales/CEO).
 Chỉ dùng con số có trong dữ liệu; không tự đặt chỉ tiêu mới; không hứa giá, chiết khấu, thời gian giao hàng. Văn phong ngắn, rõ, tiếng Việt.`,

@@ -12,6 +12,8 @@ export interface V3Config {
   paperclip_fallback_min: number;
   /** JSON sai định dạng → sửa bằng model rẻ thay vì trả tiền gọi lại từ đầu. */
   json_repair: boolean;
+  /** Trần token đầu ra tự học theo lịch sử từng bước việc: lượt từng bị cắt cụt thì lần sau nới trần ngay từ đầu (chỉ trả tiền theo token thật). */
+  adaptive_output: boolean;
   /** Nghiên cứu bài viết: model rẻ trước, chỉ lên model mạnh khi không đủ nguồn. */
   research_cheap_first: boolean;
   /** Trần tháng cho việc tự đánh giá (benchmark, đề thi) — không tạo doanh thu nên không được lấn ngân sách kinh doanh. */
@@ -23,17 +25,19 @@ export interface V3Config {
   /** Số lượt tìm doanh nghiệp / quét thị trường tối đa engine được mở thêm mỗi ngày để kịp KPI. */
   max_discover_per_day: number;
   max_scan_per_day: number;
+  /** Số lượt xác minh doanh nghiệp (W21, 5 hồ sơ/lượt) engine được mở thêm mỗi ngày khi KPI tuần chậm mà còn hồ sơ chờ. */
+  max_verify_per_day: number;
 }
 
 export const V3_OFF: V3Config = {
-  enabled: false, skills: false, orchestrator: "kmc", paperclip_fallback_min: 90, json_repair: false, research_cheap_first: false,
-  eval_month_cap_vnd: Number.POSITIVE_INFINITY, position_caps: false, weekly_targets: {}, max_discover_per_day: 0, max_scan_per_day: 0,
+  enabled: false, skills: false, orchestrator: "kmc", paperclip_fallback_min: 90, json_repair: false, adaptive_output: false, research_cheap_first: false,
+  eval_month_cap_vnd: Number.POSITIVE_INFINITY, position_caps: false, weekly_targets: {}, max_discover_per_day: 0, max_scan_per_day: 0, max_verify_per_day: 0,
 };
 export const V3_ON: V3Config = {
-  enabled: true, skills: true, orchestrator: "kmc", paperclip_fallback_min: 90, json_repair: true, research_cheap_first: true,
+  enabled: true, skills: true, orchestrator: "kmc", paperclip_fallback_min: 90, json_repair: true, adaptive_output: true, research_cheap_first: true,
   eval_month_cap_vnd: 60_000, position_caps: true,
   weekly_targets: { dealers_sourced: 20, contractors_sourced: 50, opportunities: 10, articles_published: 5, market_reports: 1 },
-  max_discover_per_day: 3, max_scan_per_day: 2,
+  max_discover_per_day: 3, max_scan_per_day: 2, max_verify_per_day: 4,
 };
 
 export async function v3Config(c: PoolClient): Promise<V3Config> {

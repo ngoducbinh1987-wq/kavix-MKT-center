@@ -25,6 +25,18 @@ const INDEX = new Map<string, string>();
 for (const p of PROVINCES) INDEX.set(key(p), p);
 for (const [o, n] of Object.entries(OLD_TO_NEW)) INDEX.set(key(o), n);
 
+/** Các tỉnh (tên hiện hành) được nêu trong một đoạn chữ, kể cả tên cũ trước sáp nhập; host kiểu baobacninh.vn cũng tính. */
+export function provincesIn(text: string, host = ""): string[] {
+  const t = ` ${stripAccents(text).toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
+  const h = host.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const out = new Set<string>();
+  for (const [name, now] of [...PROVINCES.map((p) => [p, p] as const), ...Object.entries(OLD_TO_NEW)]) {
+    const n = stripAccents(name).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (t.includes(` ${n} `) || (n.length >= 6 && h.includes(n.replace(/ /g, "")))) out.add(now);
+  }
+  return [...out];
+}
+
 /** Returns the current province name or null when it cannot be recognised (never guessed). */
 export function normalizeProvince(raw: string | null | undefined): string | null {
   if (!raw) return null;

@@ -95,7 +95,7 @@ export const a07Verify: Handler = async (h) => {
   const cands = await h.db((c) => pickCandidates(c));
   if (!cands.length) return out({ status: "succeeded", summary: "Không còn hồ sơ chờ xác minh (0 lần gọi AI)." });
   const gen = await h.llm<VerifyOutput>({
-    webSearch: Math.min(cands.length, BATCH), tier: "cheap", maxTokens: 1500, timeoutMs: 120_000,
+    webSearch: Math.min(cands.length, BATCH), tier: "cheap", maxTokens: 3000, timeoutMs: 120_000, // đo thật 08/12: 1.176–1.664 token, trần 1.500 sát mép
     instructions: `Với từng doanh nghiệp trong danh sách, tìm trang tra cứu thông tin đăng ký doanh nghiệp của ĐÚNG doanh nghiệp đó (ưu tiên dangkykinhdoanh.gov.vn, masothue.com, hosocongty.vn, thongtindoanhnghiep.co, infodoanhnghiep.com).
 Mỗi doanh nghiệp tìm 1 lượt: "<tên doanh nghiệp> <tỉnh> mã số thuế" (có MST thì tìm theo MST).
 Chỉ trả registry_url là link có trong kết quả tìm kiếm; không chắc đúng doanh nghiệp thì để null. Không viết bình luận giữa các lượt.`,

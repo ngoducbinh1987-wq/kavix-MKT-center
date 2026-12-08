@@ -8,7 +8,7 @@ import { resetDb, makeUser, q, ctxOf, fakeServer, approveBudget, drain, type Fak
 import { POSITIONS, positionOf } from "@/v3/positions";
 import { SKILLS, BY_PURPOSE, skillsFor } from "@/v3/skills";
 import { V3_ON, v3Config } from "@/v3/config";
-import { buildSystem, generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
+import { buildSystem, generateStructured, learnedOutputCap, type AgentConfigRow } from "@/core/ai/gateway";
 import { estimateTokens } from "@/core/ai/context";
 import { AGENT_SEEDS } from "@/agents/configs";
 import { assertWorthSpending } from "@/v3/value";
@@ -28,6 +28,9 @@ import { requestApproval } from "@/core/approvals";
 import { a01SweepEscalations, escalateStuckTask } from "@/core/escalation";
 import { rulePlan, v3Upgrade } from "@/agents/research_director";
 import { runQaRules } from "@/core/qa/rules";
+import { checkSignal, saveSignals } from "@/agents/market_scan";
+import { unsupportedDeliverable } from "@/core/ceo-assignments";
+import { outcomeOf, renderAnswer } from "@/agents/ceo_answer";
 
 let org: string;
 const db = <T,>(f: Parameters<typeof withOrg<T>>[1]) => withOrg<T>({ orgId: org, actor: "system:test", role: "kmc_worker" }, f);
@@ -95,12 +98,12 @@ describe("Cổng chi tiêu", () => {
 });
 
 describe("Sửa JSON bằng model rẻ", () => {
-  let llm: FakeServer; const models: string[] = []; let bad = 1;
+  let llm: FakeServer; const models: string[] = [], caps: number[] = []; let bad = 1;
   const S = z.object({ title: z.string(), points: z.array(z.object({ t: z.string() })) });
   const cfg = async () => ({ ...(await q(org, "select * from kmc.agent_configs where agent_id = 'A04' and is_current"))[0], start_tier: "strong", max_tier: "strong", max_escalations: 0 }) as unknown as AgentConfigRow;
   beforeAll(async () => {
     llm = await fakeServer((_r, body, res) => {
-      const b = JSON.parse(body); models.push(b.model);
+      const b = JSON.parse(body); models.push(b.model); caps.push(b.max_tokens);
       const good = { title: "Đúng", points: [{ t: "a" }] };
       const input = models.length <= bad ? { title: "Đúng", points: { khong_phai_mang: true } } : good;
       res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ id: "m", content: [{ type: "tool_use", name: "x", input }], usage: { input_tokens: 1000, output_tokens: 500 } }));
@@ -122,6 +125,15 @@ describe("Sửa JSON bằng model rẻ", () => {
     models.length = 0; bad = 9;
     await expect(generateStructured({ orgId: org, taskId: null, maxCostVnd: 50_000, config: await cfg(), instructions: "repair-2", schema: S, toolName: "content_draft", noCache: true })).rejects.toThrow();
     expect(models.length).toBe(2);
+  });
+  it("trần token tự học đi vào lượt gọi thật; vượt hạn mức chi phí của việc hoặc tắt V3 thì dùng trần gốc", async () => {
+    bad = 0; const base = { ...(await cfg()), max_tokens: 1500 } as AgentConfigRow;
+    const call = (maxCostVnd: number) => { models.length = 0; caps.length = 0; return generateStructured({ orgId: org, taskId: null, maxCostVnd, config: base, instructions: "tran-hoc", schema: S, toolName: "buoc_tran_hoc", noCache: true }); };
+    await call(50_000); expect(caps).toEqual([1500]);
+    await db((c) => c.query("insert into kmc.llm_calls (org_id, agent_id, purpose, provider, model, tier, mode, request_hash, output_tokens, error_code) values ($1,'A04','buoc_tran_hoc','anthropic','strong-m','strong','real','h',5000,'OUTPUT_TRUNCATED')", [org]));
+    await call(50_000); expect(caps).toEqual([9000]);
+    await call(1_000); expect(caps).toEqual([1500]);
+    await setV3(null); await call(50_000); expect(caps).toEqual([1500]);
   });
   it("tắt V3 → không gọi sửa", async () => {
     await setV3(null); models.length = 0; bad = 9;
@@ -402,5 +414,90 @@ describe("QA, bảo mật, rollback", () => {
     await c.end();
     expect(await count()).toEqual(before);
     expect((await q(org, "select 1 from kmc.position_members")).length).toBe(11);
+  });
+});
+
+describe("Sửa lỗi nêu trong hồ sơ đánh giá 08/12/2026", () => {
+  it("L3 — trần token tự học: từng bị cắt cụt thì nới ngay từ đầu; tắt V3 hoặc chưa có lịch sử thì giữ trần cũ", async () => {
+    const add = (purpose: string, out: number, err: string | null, model = "m-hoc") => db((c) => c.query("insert into kmc.llm_calls (org_id, agent_id, purpose, provider, model, tier, mode, request_hash, output_tokens, error_code) values ($1,'A07',$2,'anthropic',$3,'cheap','real','h',$4,$5)", [org, purpose, model, out, err]));
+    expect(await db((c) => learnedOutputCap(c, "hoc_moi", "m-hoc"))).toBe(0);
+    await add("hoc_moi", 1000, null); expect(await db((c) => learnedOutputCap(c, "hoc_moi", "m-hoc"))).toBe(1300);
+    await add("hoc_moi", 4000, "OUTPUT_TRUNCATED"); expect(await db((c) => learnedOutputCap(c, "hoc_moi", "m-hoc"))).toBe(7200);
+    await add("hoc_moi", 15000, "OUTPUT_TRUNCATED"); expect(await db((c) => learnedOutputCap(c, "hoc_moi", "m-hoc"))).toBe(16000);
+    await add("hoc_khac", 900, "SCHEMA_INVALID"); expect(await db((c) => learnedOutputCap(c, "hoc_khac", "m-hoc"))).toBe(0);
+    expect(await db((c) => learnedOutputCap(c, "hoc_moi", "model-khac"))).toBe(0);
+  });
+  it("KPI tuần chỉ đếm doanh nghiệp đã xác minh; hồ sơ mới có link nguồn chỉ hiện bên cạnh", async () => {
+    const k0 = await db((c) => weeklyKpi(c)); const d0 = k0.find((x) => x.key === "dealers_sourced")!;
+    const mk = async (name: string, verified: boolean) => db(async (c) => {
+      const id = (await c.query("insert into kmc.companies (org_id, legal_name, normalized_name, province, category, status, verified_at, created_by) values ($1,$2,$2,'Hà Nội','npp_tinh','new',case when $3 then now() end,'test') returning id", [org, name, verified])).rows[0].id;
+      await c.query("insert into kmc.company_evidence (org_id, company_id, source_url, source_name, captured_at, fact, created_by) values ($1,$2,'https://x.vn/a','x',now(),'nguồn','test')", [org, id]);
+    });
+    await mk("kpi chua xac minh", false); await mk("kpi da xac minh", true);
+    const d1 = (await db((c) => weeklyKpi(c))).find((x) => x.key === "dealers_sourced")!;
+    expect(d1.actual - d0.actual).toBe(1);
+    expect(Number(d1.note!.match(/\d+/)![0]) - Number(d0.note!.match(/\d+/)![0])).toBe(2);
+  });
+  it("KPI chậm mà còn nhiều hồ sơ chờ → xác minh trước (W21), không đi tìm thêm cùng nhóm", async () => {
+    await db((c) => c.query("update kmc.tasks set status = 'cancelled' where status in ('queued','blocked')"));
+    await db((c) => c.query("insert into kmc.companies (org_id, legal_name, normalized_name, province, category, status, created_by) select $1, 'cho xac minh '||g, 'cho xac minh '||g, 'Hà Nội', 'nha_thau_pccc', 'new', 'test' from generate_series(1,40) g", [org]));
+    await setV3({ ...V3_ON, max_discover_per_day: 9 });
+    const n = async (wf: string) => (await q(org, "select 1 from kmc.tasks where workflow_id = $1 and created_by = 'agent:A01' and input_json->>'source' = 'engine:contractors_sourced'", [wf])).length;
+    const w15 = await n("W15");
+    const sun = new Date(Date.parse((await q<{ d: string }>(org, "select (date_trunc('week', now() at time zone 'Asia/Ho_Chi_Minh') + interval '13 days 3 hours')::text d"))[0].d.replace(" ", "T") + "Z"));
+    await runEngine(org, { force: true, now: sun });
+    expect(await n("W15")).toBe(w15);
+    expect((await q(org, "select 1 from kmc.tasks where workflow_id = 'W21' and created_by = 'agent:A01'")).length).toBeGreaterThan(0);
+  });
+  it("cơ hội = dự án/gói thầu rõ tỉnh, rõ ngày; tin không ngày hoặc không tỉnh không tính", async () => {
+    const opp = async () => (await db((c) => weeklyKpi(c))).find((x) => x.key === "opportunities")!.actual;
+    const today = new Date().toISOString().slice(0, 10), b0 = await opp();
+    const s = (n: string, p: object) => ({ type: "tender", title: `Gói thầu báo cháy ${n} tại Phú Thọ`, summary: "Hệ thống báo cháy trường học mới", source_url: `https://muasamcong.mpi.gov.vn/${n}`, date: today, province: "Phú Thọ", customer_category: "nha_thau_pccc", action: "Tìm nhà thầu dự thầu", ...p });
+    await db((c) => saveSignals(c, org, null, [s("opp-a", {}), s("opp-b", { date: null }), s("opp-c", { title: "Gói thầu báo cháy opp-c", province: "Phú Thọ" })] as never, today));
+    expect(await opp() - b0).toBe(1);
+  });
+  it("L8 — tỉnh phải có trong tin; gói bảo trì không giao việc; quy chuẩn lệch số hiệu hoặc không từ văn bản gốc thì đối chiếu trước", () => {
+    const now = new Date("2026-12-08T00:00:00Z");
+    const t = (o: object) => checkSignal({ type: "tender", title: "x", summary: "y", source_url: "https://a.vn/1", date: "2026-11-20", province: "Hà Nội", action: "Việc", ...o } as never, now);
+    const bv = t({ title: "Mời chào giá Bảo trì, bảo dưỡng Hệ thống PCCC Bệnh viện 71 Trung ương", date: "2026-07-20", source_url: "https://benhvien71tw.vn/a" });
+    expect(bv).toMatchObject({ province: null, stale: true, usable: false });
+    expect(t({ title: "Gói thầu báo cháy trường học tại Bắc Giang" })).toMatchObject({ province: "Bắc Ninh", usable: true }); // tên cũ → tỉnh mới, sửa tỉnh AI gắn sai
+    expect(t({ title: "Gói thầu BMS tòa nhà CMC Hà Nội" })).toMatchObject({ province: "Hà Nội", usable: true, agent: "A09" });
+    expect(t({ title: "Gói thầu BMS Hà Nội", date: null }).usable).toBe(false);
+    // 4 gói thầu thật trong hệ thống ngày 08/12/2026: đều phải bị loại
+    expect(t({ title: "Mời thầu Hệ thống BMS - Điện nhẹ, Dự án CMC tại Hà Nội", summary: "Nguồn đăng cách đây khoảng 492 ngày", date: null })).toMatchObject({ stale: true, usable: false });
+    expect(t({ title: "Mời thầu Hệ thống BMS, Dự án CMC tại Hà Nội", date: null, action: "Gói đã cũ; dùng làm mẫu chủ đầu tư" }).stale).toBe(true);
+    expect(t({ title: "Mời thầu Gói số 04 tại Hà Nội", summary: "Ban hành ngày 5/10/2026; phát hành hồ sơ từ 9/10/2026 đến trước 15h00 ngày 27/10/2026", date: "2026-10-05" }).stale).toBe(true);
+    expect(t({ title: "Chào giá PCCC Bệnh viện 71", summary: "Nguồn không ghi địa chỉ Hà Nội cụ thể trong đoạn trích." }).province).toBeNull();
+    expect(t({ title: "Gói thầu báo cháy Hà Nội", summary: "Phát hành từ 01/12/2026 đến trước 9h00 ngày 20/12/2026; thời gian thực hiện hợp đồng 320 ngày" })).toMatchObject({ stale: false, usable: true });
+    const r = (o: object) => checkSignal({ type: "regulation", title: "QCVN 10:2025/BCA", summary: "Quy chuẩn PCCC", source_url: "https://moc.gov.vn/a", date: "2026-11-20", action: "A03 viết bài", ...o } as never, now);
+    expect(r({})).toMatchObject({ agent: "A03", action: "A03 viết bài" });
+    const sai = r({ title: "QCVN 10:2026/BCA về trang bị PCCC", source_url: "https://kth-electric.com/a" });
+    expect(sai.agent).toBe("A01"); expect(sai.confidence).toBeLessThanOrEqual(0.3); expect(sai.action).toMatch(/Đối chiếu văn bản gốc/);
+    expect(r({ source_url: "https://pccc.vn/a" }).agent).toBe("A01");
+  });
+  it("L6 — CEO cần catalog/slide/video: không bao giờ ghi 'Hoàn thành'; việc chữ và câu hỏi không bị ảnh hưởng", () => {
+    expect(unsupportedDeliverable("phòng marketing chuẩn bị cho tôi bộ catalog hoàn thiện để gửi cho khách hàng")).toBe("catalog");
+    expect(unsupportedDeliverable("Làm cho anh video giới thiệu nhà máy")).toBe("video");
+    for (const x of ["soạn nội dung catalog cho dòng F120", "catalog hiện tại có lỗi gì không?", "Tìm thêm nhà thầu PCCC ở Bắc Ninh", "kế hoạch tuần này như nào"]) expect(unsupportedDeliverable(x)).toBeNull();
+    const a = { tra_loi: "Chưa có catalog để gửi khách anh ạ.", nhan_dinh: [], da_lam: [], chua_dat: [], ke_hoach: [], can_anh_quyet: [] };
+    expect(outcomeOf({ ket_qua: "du" }, "catalog")).toBe("none");
+    expect(outcomeOf({ ket_qua: "mot_phan" }, null)).toBe("partial"); expect(outcomeOf({}, null)).toBeUndefined();
+    expect(renderAnswer(a, "https://x", "none")).toMatch(/^TÌNH TRẠNG: CHƯA CÓ/);
+  });
+  it("L4 — việc đã xong hoặc đã hủy thì phiếu báo CEO tự đóng, không báo lặp", async () => {
+    for (const st of ["succeeded", "cancelled"]) {
+      const run = await db((c) => createWorkflowRun(c, { orgId: org, workflowId: "W21", params: {}, createdBy: "test", title: `L4 ${st}`, runKey: `l4:${st}` }));
+      await db(async (c) => {
+        const t = (await c.query("update kmc.tasks set status = 'blocked', last_error = 'PRICE_COMMIT' where id = $1 returning *", [run.rootId])).rows[0];
+        await escalateStuckTask(c, t, "blocked", { summary: "PRICE_COMMIT: cần CEO chốt giá", proposed_actions: [], missing_inputs: [] });
+        for (const x of st === "succeeded" ? ["queued", "running", "succeeded"] : [st]) await c.query("update kmc.tasks set status = $2 where id = $1", [run.rootId, x]);
+      });
+      expect((await q(org, "select 1 from kmc.approvals where target_id = $1 and status = 'pending'", [run.rootId])).length).toBe(1);
+      const n0 = (await q(org, "select 1 from kmc.a01_decisions where task_id = $1", [run.rootId])).length;
+      await a01SweepEscalations(org); await a01SweepEscalations(org);
+      expect((await q(org, "select 1 from kmc.approvals where target_id = $1 and status = 'pending'", [run.rootId])).length).toBe(0);
+      expect((await q(org, "select 1 from kmc.a01_decisions where task_id = $1", [run.rootId])).length).toBe(n0);
+    }
   });
 });
