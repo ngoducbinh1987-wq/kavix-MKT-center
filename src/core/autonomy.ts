@@ -72,6 +72,10 @@ const asRunnable = (p: Proposal) => {
 };
 
 async function record(c: PoolClient, t: Stuck, o: Outcome, detail: Record<string, unknown>) {
+  // Cùng việc, cùng quyết định, cùng lý do trong 24 giờ → không ghi lại (lỗi thật 07–09/12: 7.481 dòng "chạm hạn mức" lặp mỗi phút).
+  const dup = await c.query("select 1 from kmc.a01_decisions where task_id = $1 and action = $2 and reason = $3 and created_at > now() - interval '24 hours' limit 1",
+    [t.id, o.action, o.reason.slice(0, 1000)]);
+  if (dup.rowCount) return;
   await c.query(
     "insert into kmc.a01_decisions (org_id, task_id, root_id, agent_id, level, action, owner_role, reason, detail) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
     [t.org_id, t.id, t.root_id, t.agent_id, o.level, o.action, o.ownerRole ?? null, o.reason.slice(0, 1000), JSON.stringify(detail)],
@@ -128,6 +132,15 @@ export async function a01Resolve(c: PoolClient, t: Stuck, status: "blocked" | "n
 
   if (PROVIDER_ACCOUNT.test(summary) && /(HTTP 4\d\d|PROVIDER)/.test(summary)) {
     return done({ handled: false, level: "ceo", action: "escalate_ceo", ownerRole: "ceo", reason: "Tài khoản nhà cung cấp AI hết tiền hoặc khóa API bị từ chối" });
+  }
+
+  // Hết hạn mức NGÀY (toàn hệ thống hoặc của một chức danh): hạn mức tự mở lại lúc 0 giờ → A01 tự xếp chạy lại sau 0 giờ, không cần CEO.
+  // Hạn mức tháng / chưa duyệt / thiếu hạn mức vẫn chỉ CEO quyết.
+  if (/BUDGET_EXCEEDED:ai:(day|agent:[A-Z0-9]+:day)\b/.test(summary) && !/BUDGET_EXCEEDED:ai:month/.test(summary)) {
+    const ict = new Date(Date.now() + 7 * 3600_000);
+    const mins = Math.ceil((Date.UTC(ict.getUTCFullYear(), ict.getUTCMonth(), ict.getUTCDate() + 1, 0, 5) - ict.getTime()) / 60_000);
+    await requeue(c, t.id, mins, "Hết hạn mức AI ngày — A01 xếp chạy lại sau 0 giờ");
+    return done({ handled: true, level: "a01", action: "retry", reason: "Hết hạn mức AI ngày — tự chạy lại sau 0 giờ (hạn mức tháng còn), không cần CEO" }, { delay_min: mins });
   }
 
   if (CEO_CODES.test(code) || /BUDGET_(EXCEEDED|NOT_APPROVED|MISSING)/.test(summary)) {
