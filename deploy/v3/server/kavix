@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Lenh quan tri may chu KAVIX chay thu: kavix kiemtra | matkhau | saoluu | capnhat   (noi bo: caddy, guard)
+set -Eeuo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+cd /
+ETC=/etc/kavix
+APP=/opt/kavix/app
+NODE=/opt/kavix/node/bin/node
+HOST=$(cat $ETC/host)
+
+db() { runuser -u postgres -- psql -qAtX -d "$1" -c "$2" 2>/dev/null; }
+# Duong nhan quyen quan tri Paperclip: Paperclip in ra nhat ky luc khoi dong, het han sau 24 gio
+claim() { journalctl -u kavix-paperclip --since "-23 hours" -o cat --no-pager 2>/dev/null | sed -E 's/\x1b\[[0-9;]*m//g' | grep -oE 'board-claim/[a-f0-9]+\?code=[a-f0-9]+' | tail -1 || true; }
+claimed() { local n; n=$(db paperclip "select count(*) from instance_user_roles where role = 'instance_admin' and user_id <> 'local-board'") || return 1; [ "${n:-0}" -gt 0 ]; }
+
+caddy_write() {
+  local hash c="" t
+  hash=$(cat $ETC/web.hash 2>/dev/null || true)
+  claimed || c=$(claim)
+  t=$(mktemp)
+  {
+    cat <<X
+$HOST {
+	encode gzip
+	header X-Robots-Tag "noindex, nofollow"
+	@noibo path /api/v3/* /api/cron/*
+	respond @noibo 404
+	reverse_proxy 127.0.0.1:3000
+}
+$HOST:8443 {
+	encode gzip
+	header X-Robots-Tag "noindex, nofollow"
+	reverse_proxy 127.0.0.1:3100
+}
+$HOST:9443 {
+	header X-Robots-Tag "noindex, nofollow"
+X
+    if [ -n "$hash" ]; then
+      # route = chay dung thu tu: hoi mat khau TRUOC, roi moi chuyen huong (mac dinh Caddy lam nguoc lai)
+      printf '\troute {\n\t\tbasicauth {\n\t\t\tkavix %s\n\t\t}\n' "$hash"
+      [ -z "$c" ] || printf '\t\tredir /nhan-quyen https://%s:8443/%s 302\n' "$HOST" "$c"
+      printf '\t\treverse_proxy 127.0.0.1:5678\n\t}\n'
+    else
+      printf '\trespond "Chua dat mat khau" 403\n'
+    fi
+    echo "}"
+  } > "$t"
+  if ! cmp -s "$t" /etc/caddy/Caddyfile; then
+    install -o root -g caddy -m 640 "$t" /etc/caddy/Caddyfile
+    systemctl reload caddy 2>/dev/null || systemctl restart caddy
+  fi
+  rm -f "$t"
+}
+
+case "${1:-kiemtra}" in
+  caddy) caddy_write ;;
+
+  guard) # 5 phut/lan: co chu roi thi khoa dang ky Paperclip; chua co thi giu duong nhan quyen con han
+    if claimed; then
+      if ! grep -q SIGN_UP $ETC/pc.lock.env; then echo PAPERCLIP_AUTH_DISABLE_SIGN_UP=true > $ETC/pc.lock.env; systemctl restart kavix-paperclip; fi
+    elif [ -z "$(claim)" ]; then
+      systemctl restart kavix-paperclip; sleep 45
+    fi
+    caddy_write ;;
+
+  matkhau)
+    echo "Dat mat khau (go khong hien chu), toi thieu 12 ky tu."
+    read -rp "Email dang nhap: " em
+    read -rsp "Mat khau: " a; echo
+    read -rsp "Go lai: " b; echo
+    [ "$a" = "$b" ] || { echo "Hai lan khong giong nhau"; exit 1; }
+    [ ${#a} -ge 12 ] || { echo "Ngan hon 12 ky tu"; exit 1; }
+    # mat khau di qua stdin, khong hien trong danh sach tien trinh
+    printf '%s\n%s\n' "$em" "$a" | systemd-run -q --pipe --wait --collect -p User=kavix-kmc -p WorkingDirectory=$APP -p EnvironmentFile=$ETC/owner.env $NODE $APP/node_modules/tsx/dist/cli.mjs scripts/v3-set-password.ts
+    (umask 077; printf '%s\n' "$a" | caddy hash-password 2>/dev/null | grep -oE '\$2[aby]\$[^ ]+' | tail -1 > $ETC/web.hash)
+    unset a b
+    [ -s $ETC/web.hash ] || { echo "Loi bam mat khau"; exit 1; }
+    caddy_write
+    echo
+    echo "1. KMC ban thu : https://$HOST  (email + mat khau vua dat)"
+    echo "2. Paperclip   : https://$HOST:9443/nhan-quyen  (o hoi: kavix + mat khau, roi tao tai khoan)"
+    echo "3. n8n         : https://$HOST:9443  (o hoi: kavix + mat khau, roi tao tai khoan)" ;;
+
+  saoluu)
+    d=/var/backups/kavix; s=$(date +%Y%m%d-%H%M)
+    mkdir -p $d; chmod 700 $d; umask 077
+    for x in kmc paperclip; do runuser -u postgres -- pg_dump -Fc $x > $d/$x-"$s".dump; done
+    tar -czf $d/cauhinh-"$s".tgz -C / etc/kavix var/lib/kavix-n8n/.n8n var/lib/kavix-pc/data/instances/default/secrets 2>/dev/null || true
+    find $d -maxdepth 1 -type f \( -name '*.dump' -o -name '*.tgz' \) -mtime +7 -delete
+    echo "Da sao luu vao $d ($s)" ;;
+
+  capnhat) exec bash -c "curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/v3/deploy/v3/server/install.sh | bash" ;;
+
+  kiemtra)
+    bad=0
+    t() { if eval "$2" >/dev/null 2>&1; then echo "  DAT  $1"; else echo "  LOI  $1"; bad=1; fi; }
+    code() { curl -s -o /dev/null -m 10 -w '%{http_code}' "$1"; }
+    echo "Kiem tra $HOST"
+    for s in postgresql caddy kavix-kmc kavix-paperclip kavix-n8n kavix-tick.timer kavix-guard.timer kavix-backup.timer; do t "dich vu $s" "systemctl is-active -q $s"; done
+    t "KMC tra loi" "curl -fsS -m 10 http://127.0.0.1:3000/api/health"
+    t "Nhip KMC chay" "curl -K $ETC/tick.curl"
+    t "Paperclip o che do co dang nhap" "curl -fsS -m 10 http://127.0.0.1:3100/api/health | grep -q '\"authenticated\"'"
+    t "Paperclip chan nguoi chua dang nhap" '[ "$(code http://127.0.0.1:3100/api/companies)" = 403 ]'
+    t "n8n tra loi" "curl -fsS -m 10 http://127.0.0.1:5678/healthz"
+    t "HTTPS KMC" "for i in 1 2 3 4 5 6; do curl -fsS -m 10 https://$HOST/api/health && break; sleep 10; done; curl -fsS -m 10 https://$HOST/api/health"
+    t "HTTPS Paperclip" "curl -fsS -m 10 https://$HOST:8443/api/health"
+    t "n8n khong mo tu do" 'case "$(code https://$HOST:9443/)" in 401|403) true;; *) false;; esac'
+    t "Duong nhan quyen co khoa" 'case "$(code https://$HOST:9443/nhan-quyen)" in 401|403) true;; *) false;; esac'
+    t "API noi bo khong mo ra ngoai" '[ "$(code https://$HOST/api/v3/automation/status)" = 404 ]'
+    t "Chi 5 cong mo ra ngoai" "[ -z \"\$(ss -Hltn | awk '{print \$4}' | grep -vE '^127\\.|^\\[::1\\]|^\\[::ffff:127\\.' | grep -vE ':(22|80|443|8443|9443)\$')\" ]"
+    echo "  Dieu phoi: $(db kmc "select value->>'orchestrator' from kmc.org_settings where key = 'v3'")"
+    free -m | awk '/Mem:/{print "  RAM " $3 " / " $2 " MB"}'
+    df -h / | awk 'NR==2{print "  O dia " $3 " / " $2}'
+    exit $bad ;;
+
+  *) echo "kavix kiemtra | matkhau | saoluu | capnhat"; exit 1 ;;
+esac

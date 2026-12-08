@@ -1,0 +1,8 @@
+{
+  "name": "kavix-paperclip",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "paperclipai": "2026.1202.0"
+  }
+}
