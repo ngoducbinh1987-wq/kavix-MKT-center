@@ -228,9 +228,12 @@ X
     q systemctl reset-failed kavix-pc-init || true
     q systemd-run --unit=kavix-pc-init -p User=kavix-pc -p WorkingDirectory=/var/lib/kavix-pc -p EnvironmentFile=$ETC/pc.base.env $NODE $pc onboard -y --no-install-service
     wait_http http://127.0.0.1:3100/api/health
-    (umask 077; PAPERCLIP_URL=http://127.0.0.1:3100 KMC_URL=http://127.0.0.1:3000 V3_PAPERCLIP_TOKEN=$PC_TOKEN $NODE $APP/integrations/paperclip/provision.mjs $ETC/link.json.new >> $LOG 2>&1)
+    # Paperclip chi cho chinh nguoi dung chay no (kavix-pc) quyen quan tri noi bo, nen chay bang nguoi dung do, khong chay bang root
+    (umask 077; printf 'PAPERCLIP_URL=http://127.0.0.1:3100\nKMC_URL=http://127.0.0.1:3000\nV3_PAPERCLIP_TOKEN=%s\n' "$PC_TOKEN" > $ETC/prov.env)
+    run kavix-pc /var/lib/kavix-pc $ETC/prov.env $NODE $APP/integrations/paperclip/provision.mjs /var/lib/kavix-pc/link.json
     q systemctl stop kavix-pc-init
-    mv $ETC/link.json.new $ETC/link.json
+    install -o root -g root -m 600 /var/lib/kavix-pc/link.json $ETC/link.json
+    rm -f /var/lib/kavix-pc/link.json $ETC/prov.env
     write_env
   fi
   q systemctl enable kavix-kmc kavix-paperclip kavix-n8n
