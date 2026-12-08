@@ -8,6 +8,7 @@ import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, de
 import { syncGoogle, syncMeta } from "@/core/sync";
 import { assignmentSweep } from "@/core/ceo-assignments";
 import { emailNotifications } from "@/core/mailer";
+import { currentPlanner } from "@/v3/orchestrator";
 
 let stopping = false;
 const IDLE_MS = Number(process.env.WORKER_IDLE_MS ?? 30000); // fallback poll when no event arrives
@@ -35,7 +36,9 @@ async function loop() {
     try {
       if (Date.now() - lastMaint > 15_000) {
         const reaped = await maintenance();
-        const fired = await fireSchedules();
+        let kmcPlans = true; // chỉ một bộ điều phối: Paperclip giữ nhịp thì KMC không lập lịch
+        for (const id of await defaultOrgIds()) if ((await currentPlanner(id)) === "paperclip") kmcPlans = false;
+        const fired = kmcPlans ? await fireSchedules() : 0;
         const sent = await dispatchAllOutboxes();
         const b = await batchWork();
         for (const id of await defaultOrgIds()) {

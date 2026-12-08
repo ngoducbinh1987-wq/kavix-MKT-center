@@ -163,7 +163,7 @@ export async function ensureMonthPlan(c: PoolClient, orgId: string, today: strin
 export async function buildDayItems(c: PoolClient, today: string, goals: GoalStatus[]): Promise<{ items: DirItem[]; diagnoses: Diagnosis[] }> {
   const items: DirItem[] = [];
   const close = `${today}`;
-  for (const s of (await c.query(`select route_agent, kind, title, action, due_at from kmc.market_signals where status in ('new','in_progress') and due_at < ($1::date + 2)
+  for (const s of (await c.query(`select route_agent, kind, title, action, due_at from kmc.market_signals where status in ('new','in_progress') and due_at < ($1::date + 3)
                                     order by confidence desc, due_at limit 12`, [today])).rows)
     items.push({ role: s.route_agent === "A03" ? "marketing" : s.route_agent === "A01" ? "marketing" : "sales", agent: s.route_agent, task: `[${s.kind}] ${s.title}: ${s.action}`, metric: null, target: null,
       due: ictDate(new Date(s.due_at)), source: "Tín hiệu A02", auto: s.route_agent === "A07" });

@@ -131,11 +131,11 @@ export async function saveSignals(c: PoolClient, orgId: string, taskId: string |
     const ins = await c.query(
       `insert into kmc.market_signals (org_id, kind, title, summary, province, segment, product_line, source_url, source_host, published_on, confidence, confidence_basis,
           action, route_agent, due_at, status, linked_type, linked_id, scan_task_id, rule_version, hash)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, now() + make_interval(days => $15), $16, $17, $18, $19, $20, $21)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, $22::timestamptz + make_interval(days => $15), $16, $17, $18, $19, $20, $21)
        on conflict (org_id, hash) do nothing returning id`,
       [orgId, kind, x.title.slice(0, 240), x.summary.length >= 10 ? x.summary : `${x.summary} (${x.title})`, x.province ?? null, x.customer_category ?? null, x.product_line ?? null,
         x.source_url, hostOf(x.source_url), date, conf.value, conf.basis, x.action, r.agent, r.days, stale ? "expired" : linked ? "in_progress" : "new", linked ? "company" : null, linked, taskId,
-        SCAN_RULE_VERSION, sha256(normUrl(x.source_url) + "|" + x.title)]);
+        SCAN_RULE_VERSION, sha256(normUrl(x.source_url) + "|" + x.title), now.toISOString()]);
     if (ins.rowCount && !stale) { signals++; routed[r.agent] = (routed[r.agent] ?? 0) + 1; }
     if (kind === "competitor" || kind === "regulation") {
       const body = `${x.summary}\n\nNguồn: ${x.source_url}${x.date ? ` (${x.date})` : ""}\nĐộ tin cậy: ${conf.value} — ${conf.basis}\nĐề xuất: ${x.action}\n(A02 tự tìm ${day}, CHƯA XÁC MINH — cần người duyệt trước khi dùng làm căn cứ công bố)`;

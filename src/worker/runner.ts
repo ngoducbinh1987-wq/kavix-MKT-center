@@ -1,5 +1,6 @@
 import os from "node:os";
 import parser from "cron-parser";
+import { lastPaperclipBeat } from "@/v3/orchestrator";
 import { withOrg, withSystem } from "@/lib/db";
 import { AppError, randomToken, sha256 } from "@/lib/util";
 import { redactSecretsInText } from "@/lib/audit";
@@ -212,6 +213,9 @@ export async function fireSchedules(now = new Date()) {
     if (now.getTime() - prev.getTime() > 2 * 3600_000) continue;
     if (s.last_fired_for && new Date(s.last_fired_for) >= prev) continue;
     if (new Date(s.created_at) > prev) continue;
+    // Paperclip còn chạy sau giờ này → lịch đó do Paperclip lo, KMC không bắn lại (không chạy hai lần một việc khi đổi bộ điều phối).
+    const beat = await lastPaperclipBeat(s.org_id);
+    if (beat && beat >= prev) continue;
     const won = await withSystem("kmc_worker", async (c) => (await c.query("select kmc.mark_schedule_fired($1,$2) ok", [s.id, prev])).rows[0].ok);
     if (!won) continue;
     await withOrg({ orgId: s.org_id, actor: `system:schedule:${s.name}`, role: "kmc_worker" }, (c) =>

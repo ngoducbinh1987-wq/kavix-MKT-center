@@ -12,7 +12,7 @@ import { buildSystem, generateStructured, type AgentConfigRow } from "@/core/ai/
 import { estimateTokens } from "@/core/ai/context";
 import { AGENT_SEEDS } from "@/agents/configs";
 import { assertWorthSpending } from "@/v3/value";
-import { nextBudgetDay, runOnceFor, runOnce } from "@/worker/runner";
+import { nextBudgetDay, runOnceFor, runOnce, fireSchedules } from "@/worker/runner";
 import { tick } from "@/worker/tick";
 import { currentPlanner } from "@/v3/orchestrator";
 import { handleHeartbeat, openFromIssue, parseMarker, syncIssues, reportCosts, type PaperclipApi } from "@/v3/paperclip";
@@ -176,7 +176,29 @@ describe("Một bộ điều phối duy nhất", () => {
     const r = await tick({ windowMs: 1, maxTasks: 0 });
     expect(r.engine).toBe(0); expect(r.schedules).toBe(0);
     expect((await q(org, "select 1 from kmc.engine_runs")).length).toBe(before);
-    expect(await currentPlanner(org, new Date(Date.now() + 91 * 60_000))).toBe("kmc_fallback");
+    expect(await currentPlanner(org, new Date(Date.now() + 14 * 3600_000))).toBe("kmc_fallback");
+  });
+  it("khoảng trống bình thường của lịch Paperclip (2 giờ, ban đêm) KHÔNG làm KMC lập lịch chồng; lỡ hẹn thật mới thay", async () => {
+    await setV3({ ...V3_ON, orchestrator: "paperclip" });
+    await q(org, "update kmc.org_settings set updated_at = '2026-11-01' where key = 'v3'");
+    const beat = async (t: string) => { await q(org, "update kmc.orchestrator_heartbeats set status = 'ignored'"); await q(org, "insert into kmc.orchestrator_heartbeats (org_id, run_id, position_id, status, started_at) values ($1,$2,'P1','done',$3)", [org, `b-${t}`, t]); };
+    const at = (t: string) => currentPlanner(org, new Date(`${t}+07:00`));
+    await beat("2026-12-08T10:13:00+07:00");
+    for (const t of ["2026-12-08T11:44:00", "2026-12-08T12:04:00", "2026-12-08T13:30:00"]) expect(await at(t)).toBe("paperclip");
+    expect(await at("2026-12-08T13:36:00")).toBe("kmc_fallback"); // lỡ hẹn 12:05 quá 90 phút
+    await beat("2026-12-08T22:05:10+07:00");
+    for (const t of ["2026-12-09T01:00:00", "2026-12-09T06:00:00", "2026-12-09T07:30:00"]) expect(await at(t)).toBe("paperclip");
+    expect(await at("2026-12-09T07:36:00")).toBe("kmc_fallback"); // lỡ hẹn 06:05 sáng
+    await q(org, "update kmc.orchestrator_heartbeats set status = 'ignored'");
+  });
+  it("lịch đã do Paperclip chạy thì KMC không bắn lại; lịch sau nhịp cuối thì KMC bắn bù", async () => {
+    await q(org, "update kmc.orchestrator_heartbeats set status = 'ignored'"); await q(org, "update kmc.schedules set enabled = false");
+    await q(org, "insert into kmc.schedules (org_id, name, cron, workflow_id, params, enabled, created_at) values ($1,'thu-trung','13 10 * * *','W21','{}',true,'2026-11-01')", [org]);
+    await q(org, "insert into kmc.orchestrator_heartbeats (org_id, run_id, position_id, status, started_at) values ($1,'b-x','P3','done','2026-12-08T10:13:05+07:00')", [org]);
+    expect(await fireSchedules(new Date("2026-12-08T11:44:00+07:00"))).toBe(0);
+    await q(org, "update kmc.orchestrator_heartbeats set started_at = '2026-12-08T08:05:00+07:00' where run_id = 'b-x'");
+    expect(await fireSchedules(new Date("2026-12-08T11:44:00+07:00"))).toBe(1);
+    await q(org, "update kmc.orchestrator_heartbeats set status = 'ignored'"); await q(org, "update kmc.schedules set enabled = false where name = 'thu-trung'");
   });
   it("cùng runId gọi 2 lần → chỉ xử lý 1 lần; nhân sự lạ → bỏ qua", async () => {
     await setV3({ ...V3_ON, orchestrator: "paperclip" });

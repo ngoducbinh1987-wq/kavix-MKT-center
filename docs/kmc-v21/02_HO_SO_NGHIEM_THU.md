@@ -43,8 +43,22 @@ Doanh nghiệp tiềm năng: 27 → 44 (17 do A07 tự tìm, có URL nguồn). L
 
 - Chi AI hôm nay 57.325 đ; tháng 12: 66.563 đ / 2.000.000 đ. Lỗi gọi AI hôm nay 4/68 = 5,9% (mục tiêu < 5%).
 - Benchmark nội bộ (trước/sau KMC 2.0): token/bài −48,6% (`docs/kmc-v2/...`, RUNBOOK).
-- **Benchmark KMC vs Claude trực tiếp: đang chạy** — 21 cặp đã xếp lịch (đêm 08/12 và 09/12 để không vượt trần ngày 70.000 đ); 1 cặp đã xong:
-  - Kỹ thuật (câu sửa lỗi QA): KMC 1.912 đ, rule 100, giám khảo 5,0/10 — Claude trực tiếp 642 đ, rule 60 (2 số không có trong dữ liệu MES), giám khảo 8,8/10. Kết luận tạm: với câu hỏi kỹ thuật, KMC đắt hơn (do 1 lần gọi model mạnh bị lỗi định dạng 1.077 đ) nhưng không bịa số; giám khảo AI không phạt đủ lỗi bịa số → thước đo chính phải là rule bằng code.
+- **Benchmark KMC vs Claude trực tiếp — cập nhật 08/12/2026 09:45: 7/20 cặp hợp lệ đã xong** (4 cặp bị loại vì mẫu W09 là dữ liệu có cấu trúc / không dựng được mẫu; 11 cặp chạy đêm 09/12; thêm #23 lượt A07 08:47 ngày 08/12 và #24 câu hỏi W11 #5 để đủ 20).
+
+  | # | Loại | KMC (đ) | Trực tiếp (đ) | Rule code KMC / trực tiếp | Giám khảo KMC / trực tiếp |
+  |---|---|---|---|---|---|
+  | 1 | Bài viết | 1.405 | 1.997 | 50 / 0 | 4,8 / 8,3 |
+  | 3 | Kỹ thuật | 1.912 | 642 | 100 / 60 | 5,0 / 8,8 |
+  | 4 | Bài viết | 1.880 | 1.704 | 0 / 0 | 6,1 / 8,5 |
+  | 5 | Tìm doanh nghiệp | 660 | 3.536 | 78 / 67 | 3,3 / 8,0 |
+  | 6 | Bài viết | 2.267 | 1.776 | 75 / 0 | 7,4 / 8,4 |
+  | 8 | Bài viết | 1.394 | 1.962 | 100 / 0 | 5,5 / 8,8 |
+  | 9 | Kỹ thuật | 29 | 765 | 100 / 40 | 6,3 / 8,3 |
+  | **Cộng** | | **9.547** | **12.382** | **TB 71,9 / 23,9** | **TB 5,49 / 8,44** |
+
+  - Chi phí: KMC thấp hơn 22,9% (mục tiêu ≥ 30%) — **chưa đạt**.
+  - Chất lượng theo giám khảo mù: Claude trực tiếp tốt hơn ở **7/7 cặp** — **chưa đạt** điều kiện "không thấp hơn". Theo rule bằng code (claim đã duyệt, từ tuyệt đối, chữ nội bộ lọt ra bài) KMC tốt hơn rõ. Không đổi tiêu chí sau khi có kết quả: điều kiện nghiệm thu vẫn là chất lượng không thấp hơn theo giám khảo.
+  - Nguyên nhân đã tìm thấy ở cặp #1 (giám khảo nêu cụ thể): bước tự sửa lỗi (autoFix) cắt câu bên trong ô bảng → bảng vỡ, bảng F120 còn mỗi tiêu đề; bài lệch ý định từ khóa. **Đã sửa 08/12 (commit `1d1dbb6`)**: dòng bảng giữ/xóa nguyên dòng, bảng rỗng bị bỏ. Hai bài đã đăng trên kavix.vn kiểm tra không bị lỗi bảng. Cặp #5 (tìm doanh nghiệp): KMC rẻ hơn 5 lần nhưng hồ sơ kém (nhiều tên không thấy trên trang nguồn) — tiếp tục rà.
 
 ## 7. Tự đánh giá 6 nhóm
 
@@ -54,7 +68,7 @@ Doanh nghiệp tiềm năng: 27 → 44 (17 do A07 tự tìm, có URL nguồn). L
 | Khả năng tự chủ | 20 | 15 | Kế hoạch tuần, A07 hằng ngày, tự phục hồi, W13/W17/W18 tự mở. Trừ: vòng tối ưu chiến dịch chưa có dữ liệu thật; nhiều vòng mới chỉ có bằng chứng test |
 | Năng lực chuyên môn marketing | 20 | 13 | Bài chuyên gia có nghiên cứu nguồn; nháp đa kênh. Trừ: QA đạt lần đầu 67% (< 90%); 0 chiến dịch; mạng xã hội chưa kết nối |
 | Phát triển thị trường và hỗ trợ bán hàng | 20 | 13 | A07 tự tìm, kiểm chứng, giao Sales; A09 phương án tư vấn. Trừ: lần chạy đầu lẫn lỗi chất lượng; 0 lead thật; chưa có cơ hội nào được liên hệ |
-| Tối ưu token và chi phí | 10 | 7 | Định tuyến model, cache có điều kiện, batch, trần cứng. Trừ: benchmark trực tiếp chưa xong; cặp đầu tiên KMC đắt hơn |
+| Tối ưu token và chi phí | 10 | 6 | Định tuyến model, cache có điều kiện, batch, trần cứng. Trừ: benchmark 7/20 cặp — rẻ hơn 22,9% nhưng giám khảo đánh giá thấp hơn ở 7/7 cặp |
 | Độ ổn định và bảo mật | 10 | 8 | RLS 59/59, advisor 0, không lộ khóa trong Git, 199 test. Trừ: lỗi AI 5,9% > 5% |
 | **Tổng** | **100** | **73** | **Chưa đạt 85; 3 hạng mục dưới 80%** |
 

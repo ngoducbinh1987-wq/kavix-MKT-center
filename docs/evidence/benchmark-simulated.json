@@ -11,7 +11,7 @@
       "output_tokens": 1560,
       "cost_vnd": 312,
       "cost_per_passed": 78,
-      "p50_latency_ms": 24,
+      "p50_latency_ms": 19,
       "escalations": 0
     },
     {
@@ -24,7 +24,7 @@
       "output_tokens": 2160,
       "cost_vnd": 884,
       "cost_per_passed": 147.33333333333334,
-      "p50_latency_ms": 30,
+      "p50_latency_ms": 18,
       "escalations": 2
     },
     {
@@ -37,11 +37,11 @@
       "output_tokens": 1800,
       "cost_vnd": 1716,
       "cost_per_passed": 286,
-      "p50_latency_ms": 40,
+      "p50_latency_ms": 30,
       "escalations": 0
     }
   ],
-  "recommendation": "MÔ PHỎNG (nhà cung cấp giả) — chỉ kiểm tra bộ đo, KHÔNG dùng để chọn model. Đề xuất: \"cheap+escalate\" — đạt 100% ca, 147 đ/ca đạt, p50 30 ms.",
+  "recommendation": "MÔ PHỎNG (nhà cung cấp giả) — chỉ kiểm tra bộ đo, KHÔNG dùng để chọn model. Đề xuất: \"cheap+escalate\" — đạt 100% ca, 147 đ/ca đạt, p50 18 ms.",
   "rows": [
     {
       "config": "cheap-only",
@@ -53,7 +53,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 84
+      "latency_ms": 58
     },
     {
       "config": "cheap-only",
@@ -68,7 +68,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 27
+      "latency_ms": 21
     },
     {
       "config": "cheap-only",
@@ -80,7 +80,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 24
+      "latency_ms": 19
     },
     {
       "config": "cheap-only",
@@ -92,7 +92,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 23
+      "latency_ms": 18
     },
     {
       "config": "cheap-only",
@@ -104,7 +104,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 21
+      "latency_ms": 18
     },
     {
       "config": "cheap-only",
@@ -130,7 +130,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 20
+      "latency_ms": 17
     },
     {
       "config": "cheap+escalate",
@@ -142,7 +142,7 @@
       "input_tokens": 1400,
       "output_tokens": 560,
       "cost_vnd": 338,
-      "latency_ms": 54
+      "latency_ms": 43
     },
     {
       "config": "cheap+escalate",
@@ -154,7 +154,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 25
+      "latency_ms": 16
     },
     {
       "config": "cheap+escalate",
@@ -166,7 +166,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 28
+      "latency_ms": 18
     },
     {
       "config": "cheap+escalate",
@@ -178,7 +178,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 30
+      "latency_ms": 17
     },
     {
       "config": "cheap+escalate",
@@ -190,7 +190,7 @@
       "input_tokens": 1400,
       "output_tokens": 560,
       "cost_vnd": 338,
-      "latency_ms": 54
+      "latency_ms": 39
     },
     {
       "config": "strong-only",
@@ -202,7 +202,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 40
+      "latency_ms": 27
     },
     {
       "config": "strong-only",
@@ -214,7 +214,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 42
+      "latency_ms": 33
     },
     {
       "config": "strong-only",
@@ -226,7 +226,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 40
+      "latency_ms": 29
     },
     {
       "config": "strong-only",
@@ -238,7 +238,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 39
+      "latency_ms": 30
     },
     {
       "config": "strong-only",
@@ -250,7 +250,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 38
+      "latency_ms": 31
     },
     {
       "config": "strong-only",
@@ -262,7 +262,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 40
+      "latency_ms": 30
     }
   ]
 }

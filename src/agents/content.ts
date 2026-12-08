@@ -342,10 +342,28 @@ export function autoFix(body: string, findings: Finding[], cta: { text: string; 
     if (f.rule === "R10_PLACEHOLDER") s = s.replace(/lorem ipsum|\[điền[^\]]*\]|\bTODO\b|\bTBD\b|xxx+/gi, "");
   }
   if (kill.size) {
-    s = s.split("\n").map((line) => line.split(/(?<=[.!?])\s+/).filter((sent) => ![...kill].some((k) => sent.toLowerCase().includes(k.toLowerCase()))).join(" ")).join("\n");
+    const hit = (t: string) => [...kill].some((k) => t.toLowerCase().includes(k.toLowerCase()));
+    // Dòng bảng markdown giữ/xóa NGUYÊN DÒNG: cắt theo câu bên trong ô làm vỡ bảng (lỗi thật benchmark 08/12: hàng thiếu ô, bảng chỉ còn tiêu đề).
+    s = s.split("\n").map((line) => (/^\s*\|/.test(line) ? (hit(line) ? null : line) : line.split(/(?<=[.!?])\s+/).filter((sent) => !hit(sent)).join(" ")))
+      .filter((l): l is string => l !== null).join("\n");
   }
+  s = dropEmptyTables(s);
   if (findings.some((f) => f.rule === "R6_CTA_MISSING")) s += `\n\n**${cta.text}**${cta.url ? `: [${cta.text}](${cta.url})` : ""}`;
   return s.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** Bảng chỉ còn dòng tiêu đề (và dòng kẻ), không có dòng dữ liệu → bỏ cả bảng; không để bảng rỗng lên bài đăng. */
+export function dropEmptyTables(md: string): string {
+  const L = md.split("\n");
+  const isRow = (x: string | undefined) => x !== undefined && /^\s*\|.*\|\s*$/.test(x);
+  const isSep = (x: string | undefined) => x !== undefined && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(x);
+  const out: string[] = [];
+  for (let i = 0; i < L.length; i++) {
+    if (isRow(L[i]) && !isSep(L[i]) && isSep(L[i + 1]) && !(isRow(L[i + 2]) && !isSep(L[i + 2]))) { i++; continue; }
+    if (isSep(L[i]) && !isRow(L[i - 1])) continue;
+    out.push(L[i]);
+  }
+  return out.join("\n");
 }
 
 /** Áp danh sách sửa theo đoạn. Mọi đoạn find phải có đúng trong bài; thiếu một đoạn → không áp gì (để viết lại cả bài). */

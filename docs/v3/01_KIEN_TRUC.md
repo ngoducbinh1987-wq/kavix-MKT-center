@@ -11,7 +11,7 @@
 Paperclip và n8n cần tiến trình chạy liên tục nên không đặt trên Vercel được. Cả hai gọi KMC qua API có mã bí mật.
 
 ## Một bộ điều phối
-`org_settings.v3.orchestrator` = `kmc` hoặc `paperclip`. Khi là `paperclip`, tick của KMC không lập lịch, không chạy engine; chỉ thực thi hàng đợi. Paperclip im lặng 90 phút → KMC tự lập lịch lại. Mọi việc chạy qua `kmc.tasks` (khóa SKIP LOCKED + lease) nên không chạy trùng.
+`org_settings.v3.orchestrator` = `kmc` hoặc `paperclip`. Khi là `paperclip`, tick của KMC không lập lịch, không chạy engine; chỉ thực thi hàng đợi. Paperclip lỡ nhịp cố định (06:05–22:05, 2 giờ/lần) quá 90 phút → KMC tự lập lịch lại, và không bắn lại lịch có giờ trước nhịp Paperclip gần nhất. Mọi việc chạy qua `kmc.tasks` (khóa SKIP LOCKED + lease) nên không chạy trùng.
 
 ## 11 mã cũ → 7 vị trí (giữ nguyên mã, lịch sử, cấu hình)
 | Vị trí | Mã cũ | Trần AI/tháng |

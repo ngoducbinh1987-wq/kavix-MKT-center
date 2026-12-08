@@ -8,7 +8,7 @@ export interface V3Config {
   skills: boolean;
   /** Ai lập lịch + lập kế hoạch: kmc (engine + schedules) hoặc paperclip (nhịp + routine). Thực thi luôn qua hàng đợi KMC có khóa. */
   orchestrator: "kmc" | "paperclip";
-  /** Paperclip im lặng quá số phút này → KMC tự lập kế hoạch lại (không để phòng marketing đứng im). */
+  /** Paperclip lỡ hẹn nhịp cố định quá số phút này → KMC tự lập kế hoạch lại (không để phòng marketing đứng im). */
   paperclip_fallback_min: number;
   /** JSON sai định dạng → sửa bằng model rẻ thay vì trả tiền gọi lại từ đầu. */
   json_repair: boolean;
