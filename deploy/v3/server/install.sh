@@ -22,7 +22,7 @@ main() {
   touch $LOG; chmod 600 $LOG
   say() { echo; echo "== $*"; echo "== $(date +%T) $*" >> $LOG; }
   q() { "$@" >> $LOG 2>&1 </dev/null; }
-  trap 'echo; echo "!! LOI o dong $LINENO. Nhat ky:"; tail -15 $LOG' ERR
+  trap '[ "$BASHPID" = "$$" ] && { echo; echo "!! LOI o dong $LINENO. Nhat ky:"; tail -25 $LOG; }' ERR
 
   say "1/9 Goi he thong"
   for i in 1 2 3; do q apt-get -o DPkg::Lock::Timeout=300 update && break || sleep 10; done
@@ -98,7 +98,8 @@ main() {
       mkdir -p $to; q rm -f $to/.ok
       cp $src/$d/package.json $src/$d/package-lock.json $to/
       chown -R $u: $to
-      as $u $to npm ci --omit=dev --no-audit --no-fund
+      # Paperclip: "npm ci" bao lech danh sach goi (loi npm voi goi tuy chon theo he dieu hanh) -> "npm install --no-save" van cai dung phien ban trong package-lock.json
+      if [ $d = paperclip ]; then as $u $to npm install --omit=dev --no-save --no-audit --no-fund; else as $u $to npm ci --omit=dev --no-audit --no-fund; fi
       chown -R root:root $to; touch $to/.ok
     fi
   done
