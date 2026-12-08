@@ -32,9 +32,9 @@ Migration: `0028_v23_director_market.sql` (sha 779da902…417f), `0029_v23_exper
 |---|---|---|---|---|---|
 | Kiến trúc | 19 | 19 | Thêm 2 bảng có RLS, 2 migration có rollback, mọi phần mới là code/SQL kiểm thử được | — | 19 |
 | Tự vận hành | 16 | 18 | Production 07/12: engine tự lập 4 cấp kế hoạch, 36 mâu thuẫn, tự giao W22, W21, W19; tự phát hiện 3 lỗi thật và được sửa trong ngày | W22 chạy lại 08/12 07:40; chưa có 7 ngày vận hành liên tục | 17 |
-| Chuyên môn marketing | 16 | 18 | Hồ sơ năng lực, phương án 7 nhóm khách, đề 110 bài | **Điểm đề thực chiến (08–10/12)** — chưa có điểm hợp lệ nào | chưa chấm được |
+| Chuyên môn marketing | 16 | 18 | Hồ sơ năng lực, phương án 7 nhóm khách, đề 110 bài; điểm thi 4/11 chức danh: 81, 85, 74, 74 | 7 chức danh thi 09–10/12; mới 1/4 đạt ≥ 85 | 15 |
 | Phủ thị trường & bán hàng | 14 | 17 | Bản đồ 5 tỉnh × 7 nhóm, tín hiệu → việc, xác minh thật | Doanh nghiệp đã xác minh: **0**; lead thật: **0** | 15 |
-| Tối ưu token & chi phí | 6 | 9 | Thiết kế code-trước; chi tháng 79.249 đ / 2.000.000 đ; 7/20 cặp benchmark: rẻ hơn 22,9% | Giám khảo chọn Claude trực tiếp 7/7 cặp; 13 cặp chạy đêm 09/12 | 6 |
+| Tối ưu token & chi phí | 6 | 9 | Thiết kế code-trước; 17/20 cặp benchmark: rẻ hơn 16,1% | Giám khảo chọn Claude trực tiếp 17/17 cặp | 5 |
 | Ổn định & bảo mật | 8 | 9 | RLS 63/63, advisor 0, tách dữ liệu thử, việc lỗi không ghi là xong | Tỉ lệ lỗi AI tháng cao (W03: 30/103 lần gọi lỗi); 4 việc bảo mật chỉ CEO làm được | 8 |
 
 **Kết luận trung thực:** khoảng 80–84 điểm theo bằng chứng hôm nay. 90 điểm phụ thuộc 3 kết quả chưa có: điểm đề thực chiến ≥ 85 cho cả 11 chức danh, benchmark tiết kiệm ≥ 30% mà chất lượng không kém, và KPI kinh doanh có số thật (xác minh, lead).
@@ -51,7 +51,8 @@ Migration: `0028_v23_director_market.sql` (sha 779da902…417f), `0029_v23_exper
 | 10/12 20:30–20:36 | A09, A10, A11 |
 
   Lần chạy đầu 07/12 (A01, A02) **không hợp lệ**: hết hạn mức AI ngày 70.000 đ và giám khảo trả sai định dạng → hai bản ghi điểm 26 và 0 trong `kmc.agent_evals` là lỗi đo, không phải năng lực; đã sửa code để từ nay không ghi điểm khi bài chưa đủ. Chia 3 ngày để không vượt hạn mức ngày.
-- Benchmark 20 nhiệm vụ (cập nhật 08/12 09:45): 7/20 cặp hợp lệ xong — KMC 9.547 đ, Claude trực tiếp 12.382 đ (rẻ hơn 22,9%, mục tiêu ≥ 30%); giám khảo mù chọn Claude trực tiếp ở 7/7 cặp (điểm TB 5,49 so với 8,44) → **chưa đạt cả chi phí lẫn chất lượng**. Lỗi gốc tìm được ở bài viết: bước tự sửa làm vỡ bảng — đã sửa (`1d1dbb6`). 13 cặp còn lại chạy đêm 09/12. Chi tiết từng cặp: `docs/kmc-v21/02_HO_SO_NGHIEM_THU.md` mục 6.
+- Benchmark (09/12 06:45, `docs/kmc-v21/03_BENCHMARK.md`): 17/20 cặp hợp lệ — KMC rẻ hơn 16,1% (mục tiêu ≥ 30%), giám khảo mù chọn Claude trực tiếp **17/17** (TB 5,38 so với 8,60) → **chưa đạt**. Nguyên nhân chính: W11 trả lời kỹ thuật chỉ chép MES, không trả lời câu hỏi; W03 lệch dàn ý, nhiều bước, token gấp đôi.
+- Đề thực chiến (lần hợp lệ đầu, 08/12 20:30): A01 81, **A02 85 (đạt)**, A03 74, A04 74. Lỗi chấm đã thấy: code trừ điểm cả ngày tháng ("08", "12", "2026") như số lạ, và điều cấm bắt cả khi chức danh trích lại cụm từ để bỏ đi. Không sửa giữa đợt; điểm chính thức giữ nguyên, điểm tham khảo nếu không trừ ngày tháng: A01 83, A02 87, A03 76, A04 77 — chênh nhỏ, phần thiếu chủ yếu là chất lượng nội dung (A03/A04 chưa đủ cụ thể, sai độ dài). A05–A08 thi 09/12, A09–A11 thi 10/12.
 
 ## 4. Bằng chứng trên production (07/12/2026)
 
@@ -73,3 +74,8 @@ Dự kiến chi thường xuyên/tháng sau V2.3: A07 tìm (2 lượt/ngày) ~18
 | Đã xong về kỹ thuật (kiểm được ngay) | Cần thời gian chứng minh |
 |---|---|
 | Kế hoạch 4 cấp, chẩn đoán KPI, định tuyến tín hiệu, bản đồ thị trường, xác minh đăng ký, sổ mâu thuẫn + QA R9, tách dữ liệu thử, đề thi + cách chấm, hồ sơ năng lực | Điểm năng lực 11 chức danh (08–10/12); benchmark (08–09/12); 100 doanh nghiệp xác minh, 20 cơ hội, 10 lead, 8 bài, chiến dịch đo chuyển đổi (đến 05/01/2027); QA lần đầu ≥ 90%, lỗi AI < 5% (cần ≥ 7 ngày dữ liệu) |
+
+## 7. Lỗi production phát hiện và sửa 09/12
+
+- **Vòng lặp A01 "chạm hạn mức — báo CEO"**: từ 07/12, cứ mỗi phút ghi lại quyết định cho 3–6 vướng mắc hết hạn mức ngày (7.481 dòng, 360 dòng/giờ). Không tốn tiền AI, không gửi email hàng loạt, nhưng làm bẩn nhật ký. Sửa `f9cad84`: việc đã xong/đã chạy lại thì đóng vướng mắc; hết hạn mức **ngày** thì A01 tự xếp chạy lại sau 0 giờ, không báo CEO (hạn mức tháng vẫn báo CEO); không ghi trùng cùng việc + lý do trong 24 giờ. Đã kiểm trên production: dòng cuối 06:35, 6 vướng mắc cũ đã đóng đúng.
+- Gateway cắt mảng vượt giới hạn schema (giám khảo benchmark #15 trả 7 mục khi giới hạn 6).
