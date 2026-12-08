@@ -139,6 +139,13 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
         acceptance: ["Đầu ra do model của chức danh tạo thật", "Giám khảo không biết chức danh/phiên bản", "Lưu toàn bộ câu trả lời và điểm"], maxCostVnd: 25000, dueHours: 24 },
     ],
   },
+  W24: {
+    id: "W24", name: "A06 soạn bài Facebook chờ CEO duyệt", phase: "P1",
+    steps: [
+      { key: "draft", agent: "A06", title: "Soạn 1 bài Facebook từ bài đã đăng trên kavix.vn", objective: "Chọn bài chưa dùng, viết bài Facebook, qua luật kiểm rồi gửi CEO duyệt; duyệt xong hệ thống tự đăng 09:00 thứ Ba/Năm/Bảy", deps: [],
+        acceptance: ["Chỉ dùng ý có trong bài gốc", "Không nêu tiêu chuẩn, chứng nhận, giá", "CEO duyệt đúng phiên bản mới đăng", "Tối đa 3 bài chờ duyệt"], maxCostVnd: 3000, dueHours: 24 },
+    ],
+  },
   W13: {
     id: "W13", name: "Tối ưu chiến dịch không đạt KPI", phase: "P0",
     steps: [

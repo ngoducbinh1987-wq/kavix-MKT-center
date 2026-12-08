@@ -20,7 +20,7 @@ const TEAM = [
   ["P2", "Market Intelligence", "researcher", 250000, "Dự án, gói thầu, đối thủ, quy chuẩn có nguồn."],
   ["P3", "Lead & Channel Development", "general", 400000, "Tìm, xác minh, chấm điểm đại lý và nhà thầu. Không liên hệ khách."],
   ["P4", "Content & SEO", "general", 600000, "Bài kỹ thuật, SEO, chuyển đổi trên kavix.vn."],
-  ["P5", "Brand & Growth", "designer", 150000, "Nháp đa kênh, thương hiệu, đo chiến dịch. Không tự đăng."],
+  ["P5", "Brand & Growth", "designer", 150000, "Nháp đa kênh, thương hiệu, đo chiến dịch. Chỉ đăng bài CEO đã duyệt."],
   ["P6", "Technical Expert", "engineer", 150000, "Kỹ thuật cáp từ MES (chỉ đọc)."],
   ["P7", "Performance & QA", "qa", 150000, "Chất lượng, KPI, chi phí trên mỗi kết quả."],
 ];
@@ -32,6 +32,7 @@ const ROUTINES = [
   ["P3", "Tìm doanh nghiệp mới, chiều [kmc:W15]", "47 13 * * *"],
   ["P3", "Xác minh doanh nghiệp, sáng [kmc:W21]", "13 10 * * *"],
   ["P3", "Xác minh doanh nghiệp, chiều [kmc:W21]", "13 15 * * *"],
+  ["P5", "Soạn bài Facebook chờ CEO duyệt [kmc:W24]", "37 14 * * 1,3,5"],
   ["P6", "Ghi chú vật liệu thứ Hai [kmc:W12]", "30 8 * * 1"],
 ];
 const GOALS = ["20 đại lý, nhà phân phối mới mỗi tuần", "50 nhà thầu mới mỗi tuần", "10 cơ hội kinh doanh mỗi tuần", "5 bài SEO đạt chất lượng mỗi tuần", "1 báo cáo thị trường mỗi tuần"];

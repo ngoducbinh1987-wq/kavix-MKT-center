@@ -22,6 +22,14 @@ export async function setKillSwitch(c: PoolClient, orgId: string, scope: string,
         where org_id = $1 and status = 'pending' and ($3 = 'all' or scope->>'channel' = replace($3, 'channel:', ''))`,
       [orgId, reason, scope],
     );
+    // Bài mạng xã hội đang xếp lịch bị hủy theo: trả khung giờ, không hiện "đã lên lịch" nữa. Muốn đăng lại phải duyệt lại.
+    if (scope === "all" || scope === "channel:social") {
+      await c.query(
+        `with p as (update kmc.publications x set status = 'cancelled', error = 'kill switch: ' || $2 from kmc.outbox o
+            where x.org_id = $1 and o.org_id = $1 and o.action_type = 'publish_social' and o.status = 'blocked' and x.channel = 'facebook' and x.status = 'scheduled' and x.idempotency_key = o.idempotency_key
+            returning x.content_item_id)
+         update kmc.content_items set status = 'blocked' where id in (select content_item_id from p) and status = 'scheduled'`, [orgId, reason]);
+    }
   }
   await c.query(
     "insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,$3,'control_flag',$4,$5)",

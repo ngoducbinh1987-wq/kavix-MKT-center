@@ -56,6 +56,7 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
           <dt>Đối tượng</dt><dd>{a.target_type === "content_item" ? <Link href={`/content/${a.target_id}`}>{d.item?.title}</Link> : a.target_type === "task" ? <Link href={`/tasks/${a.target_id}`}>Kế hoạch</Link> : a.target_type} </dd>
           <dt>Hash</dt><dd><code>{a.artifact_hash}</code></dd>
           <dt>Kênh / môi trường</dt><dd>{a.scope?.channel ?? "—"} / {a.scope?.env ?? "—"}{a.scope?.wp_status ? ` (WordPress: ${a.scope.wp_status === "draft" ? "bản nháp" : a.scope.wp_status})` : ""}</dd>
+          {a.action_type === "publish_social" && (<><dt>Đăng lên</dt><dd>Trang Facebook {a.scope?.page}, khung 09:00 thứ Ba/Năm/Bảy gần nhất còn trống</dd><dt>Đường dẫn kèm bài</dt><dd>{String(a.scope?.link ?? "—")}</dd></>)}
           <dt>Một lần</dt><dd>{a.scope?.once ? "Có" : "Không"}</dd>
           {d.cost !== null && (<><dt>Chi phí AI đã dùng</dt><dd>{fmtVnd(d.cost)}</dd></>)}
           {a.approver && (<><dt>Người quyết định</dt><dd>{a.approver} · <When d={a.decided_at} />{a.decision_note && <div>{a.decision_note}</div>}</dd></>)}
@@ -71,7 +72,7 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
           <section className="card"><h2>Nội dung v{d.v.version}</h2>
             <div className="muted">Meta: {d.v.meta?.meta_title} — {d.v.meta?.meta_description}</div>
             <div className="divider" />
-            <div className="preview" dangerouslySetInnerHTML={{ __html: renderMarkdownToHtml(d.v.body) }} />
+            {a.action_type === "publish_social" ? <div className="preview" style={{ whiteSpace: "pre-wrap" }}>{d.v.body}</div> : <div className="preview" dangerouslySetInnerHTML={{ __html: renderMarkdownToHtml(d.v.body) }} />}
           </section>
           {d.prev && <section className="card"><h2>Khác biệt so với v{d.prev.version}</h2><Diff before={d.prev.body} after={d.v.body} /></section>}
         </>

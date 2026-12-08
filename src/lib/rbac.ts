@@ -15,7 +15,7 @@ export const PERMISSIONS = {
   "task.review": ["ceo", "marketing", "admin"],
   "approval.read": ["ceo", "admin", "marketing", "sales", "technical"],
   "approval.decide.publish_website": ["ceo", "marketing"],
-  "approval.decide.publish_social": ["ceo", "marketing"],
+  "approval.decide.publish_social": ["ceo"],
   "approval.decide.claim_new": ["ceo", "technical"],
   "approval.decide.outreach": ["ceo", "sales", "marketing"],
   "approval.decide.send_external": ["ceo", "sales", "marketing"],

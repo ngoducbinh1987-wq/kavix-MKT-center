@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lenh quan tri may chu KAVIX chay thu: kavix kiemtra | matkhau | ai | ai-tat | saoluu | capnhat   (noi bo: caddy, guard)
+# Lenh quan tri may chu KAVIX chay thu: kavix kiemtra | matkhau | ai | ai-tat | facebook | facebook-tat | saoluu | capnhat   (noi bo: caddy, guard)
 set -Eeuo pipefail
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 cd /
@@ -138,11 +138,32 @@ case "${1:-kiemtra}" in
 
   ai-tat) ai_off; echo "DA TAT AI." ;;
 
+  facebook) # ma truy cap Meta: go an, kiem tra quyen dang bai tren trang Kavix Viet Nam, khong dang gi
+    grep -q fb.env /etc/systemd/system/kavix-kmc.service || { echo "May chu chua co ban moi. Chay cap nhat truoc."; exit 1; }
+    echo "Dan MA TRUY CAP FACEBOOK (bat dau bang EAA). Khong hien chu la dung."
+    read -rsp "Ma: " k; echo
+    k=$(printf '%s' "$k" | tr -d '[:space:]')
+    [[ $k =~ ^EAA[A-Za-z0-9]{40,}$ ]] || { echo "Ma khong dung dang EAA..."; exit 1; }
+    fb() { printf 'header = "Authorization: Bearer %s"\n' "$k" | curl -sS -m 25 -K - "https://graph.facebook.com/v24.0/$1"; }
+    r=$(fb '1181988001674929?fields=id,name,access_token') || { echo "Khong goi duoc Facebook"; exit 1; }
+    case "$r" in *'"access_token"'*) ;; *) echo "Ma nay khong vao duoc trang Kavix Viet Nam. Kiem tra lai ma."; exit 1 ;; esac
+    r=$(fb me/permissions) || { echo "Khong goi duoc Facebook"; exit 1; }
+    printf '%s' "$r" | python3 -c 'import json,sys
+g={x["permission"] for x in json.load(sys.stdin).get("data",[]) if x["status"]=="granted"}
+m={"pages_manage_posts","pages_read_engagement"}-g
+print("Ma thieu quyen: "+", ".join(sorted(m))) if m else None
+sys.exit(1 if m else 0)' || exit 1
+    (umask 077; printf 'FB_ACCESS_TOKEN=%s\n' "$k" > $ETC/fb.env); unset k r
+    restart_kmc
+    echo; echo "DA KET NOI FACEBOOK. Chi bai CEO bam Duyet moi dang. Tat ngay: sudo kavix facebook-tat" ;;
+
+  facebook-tat) (umask 077; : > $ETC/fb.env); restart_kmc; echo "DA NGAT FACEBOOK." ;;
+
   saoluu)
     d=/var/backups/kavix; s=$(date +%Y%m%d-%H%M)
     mkdir -p $d; chmod 700 $d; umask 077
     for x in kmc paperclip; do runuser -u postgres -- pg_dump -Fc $x > $d/$x-"$s".dump; done
-    tar -czf $d/cauhinh-"$s".tgz --exclude=etc/kavix/ai.env -C / etc/kavix var/lib/kavix-n8n/.n8n var/lib/kavix-pc/data/instances/default/secrets 2>/dev/null || true
+    tar -czf $d/cauhinh-"$s".tgz --exclude=etc/kavix/ai.env --exclude=etc/kavix/fb.env -C / etc/kavix var/lib/kavix-n8n/.n8n var/lib/kavix-pc/data/instances/default/secrets 2>/dev/null || true
     find $d -maxdepth 1 -type f \( -name '*.dump' -o -name '*.tgz' \) -mtime +7 -delete
     echo "Da sao luu vao $d ($s)" ;;
 
@@ -166,10 +187,11 @@ case "${1:-kiemtra}" in
     t "API noi bo khong mo ra ngoai" '[ "$(code https://$HOST/api/v3/automation/status)" = 404 ]'
     t "Chi 5 cong mo ra ngoai" "[ -z \"\$(ss -Hltn | awk '{print \$4}' | grep -vE '^127\\.|^\\[::1\\]|^\\[::ffff:127\\.' | grep -vE ':(22|80|443|8443|9443)\$')\" ]"
     if [ -s $ETC/ai.env ]; then echo "  AI: BAT, tu tat $(date -d @"$(cat $ETC/ai.until 2>/dev/null || echo 0)" '+%H:%M %d/%m'), thang nay $(db kmc "select spent::int || ' / ' || limit_amount::int || ' d' from kmc.budgets where scope = 'ai:month' order by period_start desc limit 1")"; else echo "  AI: TAT"; fi
+    if [ -s $ETC/fb.env ]; then echo "  Facebook: DA KET NOI"; else echo "  Facebook: CHUA KET NOI"; fi
     echo "  Dieu phoi: $(db kmc "select value->>'orchestrator' from kmc.org_settings where key = 'v3'")"
     free -m | awk '/Mem:/{print "  RAM " $3 " / " $2 " MB"}'
     df -h / | awk 'NR==2{print "  O dia " $3 " / " $2}'
     exit $bad ;;
 
-  *) echo "kavix kiemtra | matkhau | ai | ai-tat | saoluu | capnhat"; exit 1 ;;
+  *) echo "kavix kiemtra | matkhau | ai | ai-tat | facebook | facebook-tat | saoluu | capnhat"; exit 1 ;;
 esac

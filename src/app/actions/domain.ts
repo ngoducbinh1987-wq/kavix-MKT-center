@@ -50,6 +50,8 @@ export async function requestContentApprovalAction(f: FormData) {
   return runAction(`/content/${id}`, async () => {
     const r = await db(u, async (c) => {
       const v = await latestVersion(c, id);
+      const ch = (await c.query("select channel from kmc.content_items where id = $1", [id])).rows[0]?.channel;
+      if (ch === "facebook") throw new AppError("CHANNEL", "Bài Facebook không đưa lên website. Muốn sửa: từ chối ở Hộp phê duyệt và ghi ý cần sửa.", 422);
       return requestApproval(c, { orgId: u.orgId, actionType: "publish_website", targetType: "content_item", targetId: id, hash: v.hash, scope: { channel: "wordpress", env: "staging", wp_status: "draft", once: true }, summary: `Duyệt "${v.title}" v${v.version} → bản nháp WordPress (không đăng live)`, requestedByUser: u.userId });
     });
     return r.duplicate ? "Đã có yêu cầu duyệt cho phiên bản này" : "Đã gửi duyệt";

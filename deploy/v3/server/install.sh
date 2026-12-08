@@ -121,7 +121,7 @@ main() {
     P -c "revoke connect on database ${x%%:*} from public"
   done
   P -c "grant connect on database kmc to kmc_app"
-  for f in ai.env pc.lock.env; do [ -f $ETC/$f ] || (umask 077; : > $ETC/$f); done
+  for f in ai.env fb.env pc.lock.env; do [ -f $ETC/$f ] || (umask 077; : > $ETC/$f); done
   keys() { python3 -c 'import json,os
 p="/etc/kavix/link.json"
 print(json.dumps({k:v["key"] for k,v in json.load(open(p))["agents"].items()} if os.path.exists(p) else {},separators=(",",":")))'; }
@@ -206,7 +206,7 @@ X
     } > "/etc/systemd/system/kavix-$1.service"
   }
   local pc=/opt/kavix/paperclip/node_modules/.bin/paperclipai n8=/opt/kavix/n8n/node_modules/.bin/n8n
-  unit kmc kavix-kmc $APP "$ETC/kmc.env $ETC/ai.env" "$NODE node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1" "$APP/.next /var/lib/kavix-kmc" 1500M
+  unit kmc kavix-kmc $APP "$ETC/kmc.env $ETC/ai.env $ETC/fb.env" "$NODE node_modules/next/dist/bin/next start -p 3000 -H 127.0.0.1" "$APP/.next /var/lib/kavix-kmc" 1500M
   unit paperclip kavix-pc /var/lib/kavix-pc "$ETC/pc.base.env $ETC/pc.env $ETC/pc.lock.env" "$NODE $pc run --no-repair" /var/lib/kavix-pc 2G
   unit n8n kavix-n8n /var/lib/kavix-n8n $ETC/n8n.env "$NODE $n8 start" /var/lib/kavix-n8n 2G
   job() { # ten, lenh, lich

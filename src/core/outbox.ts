@@ -1,7 +1,20 @@
+import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
 import { killSwitchActive, wpLiveAllowed } from "./control";
 import { renderMarkdownToHtml } from "./content";
+import { fbConfigFromEnv, publishPost } from "./adapters/facebook";
 import { upsertPost, wpCategoryFor, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
+
+/** Bài Facebook không đăng được: báo rõ, không để lịch hiện "sắp đăng" mãi. */
+async function blockSocial(c: PoolClient, orgId: string, o: { id: string; target_id: string; idempotency_key: string }, why: string) {
+  await c.query("update kmc.outbox set status = 'blocked', last_error = $2 where id = $1", [o.id, why]);
+  await c.query("update kmc.publications set status = 'cancelled', error = $2 where channel = 'facebook' and idempotency_key = $1", [o.idempotency_key, why]);
+  await c.query("update kmc.content_items set status = 'blocked' where id = $1 and status = 'scheduled'", [o.target_id]);
+  await c.query(
+    `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+     select $1, u.id, 'a01_assigned', 'Bài Facebook không đăng', $2, $3, $4 || ':' || u.id from kmc.users u where u.status = 'active' and u.role = 'ceo' on conflict do nothing`,
+    [orgId, why, `/content/${o.target_id}`, `fb-blocked:${o.id}`]);
+}
 
 /** Outbox dispatcher. Re-validates kill switch + approval + hash right before the side effect.
  *  'unknown' rows are reconciled (lookup) before any retry. */
@@ -23,12 +36,15 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
           if (!ap || !["approved", "used"].includes(ap.status) || ap.artifact_hash !== o.artifact_hash) return { blocked: "approval không còn hợp lệ" };
         }
         const v = o.payload?.version_id
-          ? (await c.query("select v.*, i.id as item_id, i.content_type from kmc.content_versions v join kmc.content_items i on i.id = v.content_item_id where v.id = $1", [o.payload.version_id])).rows[0]
+          ? (await c.query("select v.*, i.id as item_id, i.content_type, i.channel from kmc.content_versions v join kmc.content_items i on i.id = v.content_item_id where v.id = $1", [o.payload.version_id])).rows[0]
           : null;
         return { v, live: await wpLiveAllowed(c) };
       });
       if ("blocked" in prep) {
-        await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = $2 where id = $1", [o.id, prep.blocked]));
+        await withOrg(ctx, async (c) => {
+          if (o.action_type === "publish_social") await blockSocial(c, orgId, o, prep.blocked!);
+          else await c.query("update kmc.outbox set status = 'blocked', last_error = $2 where id = $1", [o.id, prep.blocked]);
+        });
         continue;
       }
       const v = prep.v;
@@ -62,6 +78,26 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
           await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','wordpress.upsert','outbox',$2,$3)",
             [orgId, o.id, JSON.stringify({ wp_id: res.id, link: res.link, reconciled: res.reconciled, env, site: cfg.baseUrl, draft_only: !!cfg.draftOnly })]);
         });
+      } else if (o.action_type === "publish_social") {
+        const cfg = fbConfigFromEnv();
+        // Hai khóa độc lập: phải có approval (đã kiểm ở trên) và phải là bài kênh Facebook.
+        const stop = !cfg ? "Máy chủ chưa có mã truy cập Facebook" : !o.approval_id || !v || v.hash !== o.artifact_hash || v.channel !== "facebook" ? "Thiếu phê duyệt hoặc sai nội dung" : null;
+        if (stop) {
+          await withOrg(ctx, (c) => blockSocial(c, orgId, o, stop));
+          continue;
+        }
+        const res = await publishPost(cfg!, { message: v.body, link: o.payload?.link ?? null });
+        await withOrg(ctx, async (c) => {
+          await c.query("update kmc.outbox set status = 'sent', external_id = $2, last_error = null where id = $1", [o.id, res.id]);
+          await c.query("update kmc.publications set status = 'published', external_id = $1, url = $2, published_at = now() where idempotency_key = $3 and channel = 'facebook'", [res.id, res.link, o.idempotency_key]);
+          await c.query("update kmc.content_items set status = 'published' where id = $1", [v.item_id]);
+          await c.query(
+            `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+             select $1, u.id, 'content_published', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','marketing') on conflict do nothing`,
+            [orgId, `Đã đăng Facebook: ${v.title}`.slice(0, 200), res.link, `/content/${v.item_id}`, `published:${o.idempotency_key}`]);
+          await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','facebook.publish','outbox',$2,$3)",
+            [orgId, o.id, JSON.stringify({ post_id: res.id, link: res.link, reconciled: res.reconciled })]);
+        });
       } else {
         await withOrg(ctx, (c) => c.query("update kmc.outbox set status = 'blocked', last_error = 'adapter chưa bật cho hành động này' where id = $1", [o.id]));
       }
@@ -69,17 +105,20 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
       const msg = e instanceof Error ? e.message : String(e);
       const unknown = e instanceof UnknownOutcomeError;
       await withOrg(ctx, async (c) => {
-        if (o.attempts >= 3 && !unknown) {
+        const social = o.action_type === "publish_social";
+        if (o.attempts >= 3 && (!unknown || (social && o.attempts >= 6))) {
+          if (social) await c.query("update kmc.publications set status = $2, error = $3 where channel = 'facebook' and idempotency_key = $1", [o.idempotency_key, unknown ? "unknown" : "failed", msg.slice(0, 500)]);
+          if (social) await c.query("update kmc.content_items set status = $2 where id = $1", [o.target_id, unknown ? "unknown" : "failed"]);
           await c.query("update kmc.outbox set status = 'dead_letter', last_error = $2 where id = $1", [o.id, msg]);
           await c.query("insert into kmc.dead_letters (org_id, source_type, source_id, reason) values ($1,'outbox',$2,$3)", [orgId, o.id, msg]);
           await c.query(
             `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
-             select $1, u.id, 'a01_assigned', 'Không đưa được bài lên kavix.vn sau 3 lần', $2, $3, $4 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','admin') on conflict do nothing`,
-            [orgId, msg.slice(0, 500), `/content/${o.target_id}`, `outbox:${o.id}`]);
+             select $1, u.id, 'a01_assigned', $5, $2, $3, $4 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','admin') on conflict do nothing`,
+            [orgId, msg.slice(0, 500), `/content/${o.target_id}`, `outbox:${o.id}`, social ? "Không đăng được bài Facebook" : "Không đưa được bài lên kavix.vn sau 3 lần"]);
         } else {
           await c.query(
             "update kmc.outbox set status = $2, last_error = $3, next_retry_at = now() + make_interval(secs => $4) where id = $1",
-            [o.id, unknown ? "unknown" : "failed", msg, Math.min(600, 2 ** o.attempts * 10)],
+            [o.id, unknown ? "unknown" : "failed", msg, Math.max(social ? 120 : 0, Math.min(600, 2 ** o.attempts * 10))],
           );
           if (!unknown) await c.query("update kmc.outbox set status = 'pending' where id = $1", [o.id]);
         }

@@ -93,6 +93,16 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
       }
     }
   }
+  if (ap.action_type === "publish_social" && ap.target_type === "content_item") {
+    const { scheduleSocial } = await import("./social");
+    if (decision === "approved") await scheduleSocial(c, who.orgId, `user:${who.userId}`, approvalId);
+    else {
+      await c.query("update kmc.content_items set status = 'cancelled' where id = $1", [ap.target_id]);
+      // Từ chối kèm ý sửa → A06 viết lại từ đúng bài gốc đó; "bỏ bài" → thôi.
+      if (ap.scope?.link && !/(hủy|huỷ|bỏ) bài|không (cần|viết|đăng)/i.test(note.normalize("NFC")))
+        await createWorkflowRun(c, { orgId: who.orgId, workflowId: "W24", params: { url: ap.scope.link, ceo_note: note.slice(0, 1000), priority: "ceo" }, createdBy: `user:${who.userId}`, ownerUserId: who.userId, runKey: `fb-reject:${approvalId}`, title: "Viết lại bài Facebook theo ý CEO" });
+    }
+  }
   // "Duyệt nội dung chính, viết bổ sung…": approved AND asked for more → keep the draft, have A04 extend it.
   const wantsMore = decision === "approved" && !!instructionFrom(note) && /(bổ sung|viết lại|viết thêm|sửa|thêm|hời hợt|chung chung|chuyên sâu|bỏ (câu|đoạn|phần))/i.test(note.normalize("NFC"));
   if (ap.target_type === "content_item" && ap.action_type === "publish_website" && (decision === "rejected" || wantsMore)) await reviseAfterRejection(c, who.orgId, approvalId, ap.target_id, note);

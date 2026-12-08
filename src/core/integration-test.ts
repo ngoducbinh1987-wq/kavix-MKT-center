@@ -4,11 +4,12 @@ import { testConnection, wpDraftConfig } from "./adapters/wordpress";
 import { serviceAccountFromEnv } from "./adapters/google";
 import { smtpConfigFromEnv, verifySmtp } from "./adapters/email";
 import { fetchProvider } from "./sync";
+import { fbConfigFromEnv, testPage } from "./adapters/facebook";
 import { metaAccountInfo, metaConfigFromEnv } from "./adapters/meta";
 import { aiMode, providerHeaders, providerUrl } from "./ai/gateway";
 import { AppError, ictDate } from "@/lib/util";
 
-export const TESTABLE = ["wordpress", "anthropic", "openai", "website_form", "gsc", "ga4", "email_internal", "meta_ads"];
+export const TESTABLE = ["wordpress", "anthropic", "openai", "website_form", "gsc", "ga4", "email_internal", "meta_ads", "facebook"];
 
 export async function testIntegration(c: PoolClient, provider: string): Promise<{ ok: boolean; detail: string }> {
   if (provider === "wordpress") {
@@ -53,6 +54,10 @@ export async function testIntegration(c: PoolClient, provider: string): Promise<
   if (provider === "email_internal") {
     const cfg = smtpConfigFromEnv();
     return cfg ? verifySmtp(cfg) : { ok: false, detail: "Chưa đặt SMTP_USER/SMTP_PASS trên máy chủ" };
+  }
+  if (provider === "facebook") {
+    const cfg = fbConfigFromEnv();
+    return cfg ? testPage(cfg).catch((e) => ({ ok: false, detail: String(e.message ?? e) })) : { ok: false, detail: "Chưa nhập mã truy cập Facebook trên máy chủ (FB_ACCESS_TOKEN)" };
   }
   if (provider === "meta_ads") {
     const cfg = metaConfigFromEnv();
