@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lenh quan tri may chu KAVIX chay thu: kavix kiemtra | matkhau | saoluu | capnhat   (noi bo: caddy, guard)
+# Lenh quan tri may chu KAVIX chay thu: kavix kiemtra | matkhau | ai | ai-tat | saoluu | capnhat   (noi bo: caddy, guard)
 set -Eeuo pipefail
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 cd /
@@ -57,10 +57,42 @@ X
   rm -f "$t"
 }
 
+# AI tren ban thu: tran 100.000 d/thang, 40.000 d/ngay, tu tat sau 3 ngay (CEO duyet 08/12/2026)
+restart_kmc() { systemctl restart kavix-kmc; for _ in $(seq 40); do curl -fsS -m 3 -o /dev/null http://127.0.0.1:3000/api/health 2>/dev/null && return 0; sleep 2; done; echo "KMC khong len"; return 1; }
+ai_off() { (umask 077; : > $ETC/ai.env); rm -f $ETC/ai.until; restart_kmc; }
+ai_setup() {
+  runuser -u postgres -- env PGCLIENTENCODING=UTF8 psql -qX -v ON_ERROR_STOP=1 -d kmc <<'SQL'
+do $$
+declare o uuid; a text; s record;
+begin
+  select id into strict o from kmc.organizations where slug = 'kavix';
+  select 'user:' || id into a from kmc.users where org_id = o and role = 'ceo' and status = 'active' order by created_at limit 1;
+  if a is null then raise exception 'Chua co tai khoan CEO: chay kavix matkhau truoc'; end if;
+  -- gia da xac minh 06/12/2026 tren trang gia chinh thuc (giong he thong that)
+  insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, source_ref, verified_by, cache_read_usd_per_mtok, cache_write_usd_per_mtok, batch_discount) values
+    (o, 'anthropic', 'claude-haiku-5-5', 0.1, 0.5, 26500, 'https://platform.claude.com/docs/en/about-claude/pricing (06/12/2026)', a, 0.01, 0.125, 0.5),
+    (o, 'anthropic', 'claude-sonnet-5-5', 2, 10, 26500, 'https://platform.claude.com/docs/en/about-claude/pricing (06/12/2026)', a, 0.1, 2.5, 0.5)
+    on conflict (org_id, provider, model) do nothing;
+  insert into kmc.model_routes (org_id, tier, provider, model, enabled, note, updated_by) values
+    (o, 'cheap', 'anthropic', 'claude-haiku-5-5', true, 'Mac dinh', a), (o, 'strong', 'anthropic', 'claude-sonnet-5-5', true, 'Chi khi duoc nang tang', a)
+    on conflict (org_id, tier) do nothing;
+  -- 5 tinh muc tieu CEO chot 06/12/2026 (giong he thong that)
+  insert into kmc.org_settings (org_id, key, value, status, updated_by) values (o, 'dealer_targets', '{"primary":["Ninh Bình","Phú Thọ","Hà Nội","Bắc Ninh","Thái Nguyên"],"secondary":[]}', 'approved', a) on conflict (org_id, key) do nothing;
+  for s in select * from (values ('ai:month', 100000), ('ai:day', 40000)) v(scope, lim)
+    union all select 'ai:agent:' || g.agent_id || ':day', case when g.agent_id = 'A04' then 30000 else 20000 end from (select distinct agent_id from kmc.agent_configs where org_id = o) g loop
+    insert into kmc.budgets (org_id, scope, limit_amount, period_start, approved_by) values (o, s.scope, s.lim, kmc.budget_period(s.scope), a)
+      on conflict (org_id, scope, period_start) do update set limit_amount = excluded.limit_amount, approved_by = excluded.approved_by, updated_at = now();
+  end loop;
+  insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values (o, a, 'budget.set', 'budget', 'ai:month', '{"limit":100000,"ai_day":40000,"note":"ban thu, 3 ngay"}');
+end $$;
+SQL
+}
+
 case "${1:-kiemtra}" in
   caddy) caddy_write ;;
 
   guard) # 5 phut/lan: co chu roi thi khoa dang ky Paperclip; chua co thi giu duong nhan quyen con han
+    if [ -s $ETC/ai.until ] && [ "$(date +%s)" -ge "$(cat $ETC/ai.until)" ]; then ai_off; fi
     if claimed; then
       if ! grep -q SIGN_UP $ETC/pc.lock.env; then echo PAPERCLIP_AUTH_DISABLE_SIGN_UP=true > $ETC/pc.lock.env; systemctl restart kavix-paperclip; fi
     elif [ -z "$(claim)" ]; then
@@ -86,11 +118,29 @@ case "${1:-kiemtra}" in
     echo "2. Paperclip   : https://$HOST:9443/nhan-quyen  (o hoi: kavix + mat khau, roi tao tai khoan)"
     echo "3. n8n         : https://$HOST:9443  (o hoi: kavix + mat khau, roi tao tai khoan)" ;;
 
+  ai)
+    echo "BAT AI CHO BAN THU: toi da 40.000 d/ngay, 100.000 d/thang, tu tat sau 3 ngay."
+    echo "Dan khoa AI (bat dau bang sk-ant-). Khong hien chu la dung."
+    read -rsp "Khoa: " k; echo
+    k=$(printf '%s' "$k" | tr -d '[:space:]')
+    [[ $k =~ ^sk-ant-[A-Za-z0-9_-]{20,}$ ]] || { echo "Khoa khong dung dang sk-ant-..."; exit 1; }
+    # khoa di qua stdin, khong hien trong danh sach tien trinh; goi danh sach model khong ton tien
+    r=$(printf 'header = "x-api-key: %s"\nheader = "anthropic-version: 2023-06-01"\n' "$k" | curl -sS -m 25 -K - -w '\n%{http_code}' 'https://api.anthropic.com/v1/models?limit=1000') || { echo "Khong goi duoc may chu AI"; exit 1; }
+    [ "${r##*$'\n'}" = 200 ] || { echo "Khoa bi tu choi (ma ${r##*$'\n'}). Kiem tra lai khoa."; exit 1; }
+    for m in claude-haiku-5-5 claude-sonnet-5-5; do case "$r" in *"$m"*) ;; *) echo "Luu y: khoa khong thay model $m" ;; esac; done
+    ai_setup
+    (umask 077; printf 'AI_MODE=real\nANTHROPIC_API_KEY=%s\n' "$k" > $ETC/ai.env); unset k r
+    date -d '+3 days' +%s > $ETC/ai.until
+    restart_kmc
+    echo; echo "DA BAT AI. Tu tat luc $(date -d @"$(cat $ETC/ai.until)" '+%H:%M %d/%m/%Y'). Tat ngay: sudo kavix ai-tat" ;;
+
+  ai-tat) ai_off; echo "DA TAT AI." ;;
+
   saoluu)
     d=/var/backups/kavix; s=$(date +%Y%m%d-%H%M)
     mkdir -p $d; chmod 700 $d; umask 077
     for x in kmc paperclip; do runuser -u postgres -- pg_dump -Fc $x > $d/$x-"$s".dump; done
-    tar -czf $d/cauhinh-"$s".tgz -C / etc/kavix var/lib/kavix-n8n/.n8n var/lib/kavix-pc/data/instances/default/secrets 2>/dev/null || true
+    tar -czf $d/cauhinh-"$s".tgz --exclude=etc/kavix/ai.env -C / etc/kavix var/lib/kavix-n8n/.n8n var/lib/kavix-pc/data/instances/default/secrets 2>/dev/null || true
     find $d -maxdepth 1 -type f \( -name '*.dump' -o -name '*.tgz' \) -mtime +7 -delete
     echo "Da sao luu vao $d ($s)" ;;
 
@@ -113,10 +163,11 @@ case "${1:-kiemtra}" in
     t "Duong nhan quyen co khoa" 'case "$(code https://$HOST:9443/nhan-quyen)" in 401|403) true;; *) false;; esac'
     t "API noi bo khong mo ra ngoai" '[ "$(code https://$HOST/api/v3/automation/status)" = 404 ]'
     t "Chi 5 cong mo ra ngoai" "[ -z \"\$(ss -Hltn | awk '{print \$4}' | grep -vE '^127\\.|^\\[::1\\]|^\\[::ffff:127\\.' | grep -vE ':(22|80|443|8443|9443)\$')\" ]"
+    if [ -s $ETC/ai.env ]; then echo "  AI: BAT, tu tat $(date -d @"$(cat $ETC/ai.until 2>/dev/null || echo 0)" '+%H:%M %d/%m'), thang nay $(db kmc "select spent::int || ' / ' || limit_amount::int || ' d' from kmc.budgets where scope = 'ai:month' order by period_start desc limit 1")"; else echo "  AI: TAT"; fi
     echo "  Dieu phoi: $(db kmc "select value->>'orchestrator' from kmc.org_settings where key = 'v3'")"
     free -m | awk '/Mem:/{print "  RAM " $3 " / " $2 " MB"}'
     df -h / | awk 'NR==2{print "  O dia " $3 " / " $2}'
     exit $bad ;;
 
-  *) echo "kavix kiemtra | matkhau | saoluu | capnhat"; exit 1 ;;
+  *) echo "kavix kiemtra | matkhau | ai | ai-tat | saoluu | capnhat"; exit 1 ;;
 esac
