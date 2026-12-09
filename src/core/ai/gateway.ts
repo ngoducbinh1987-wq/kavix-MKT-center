@@ -322,6 +322,9 @@ export function coerceToSchema(v: unknown, schema: object): unknown {
     const text = v;
     try { v = JSON.parse(text); } catch { const got = s.type === "array" && s.items?.type === "object" ? salvageObjects(text) : []; if (!got.length) return text; v = got; }
   }
+  // Mảng dài hơn giới hạn schema → giữ phần đầu (lỗi thật benchmark #15: giám khảo trả 7 mục "problems" khi giới hạn 6).
+  if (s.type === "array" && Array.isArray(v) && typeof (s as { maxItems?: number }).maxItems === "number" && v.length > (s as { maxItems: number }).maxItems)
+    v = v.slice(0, (s as { maxItems: number }).maxItems);
   if (s.type === "array" && Array.isArray(v)) return s.items ? v.map((x) => coerceToSchema(x, s.items!)) : v;
   if (s.type === "object" && s.properties && v && typeof v === "object" && !Array.isArray(v)) {
     const outp: Record<string, unknown> = {};

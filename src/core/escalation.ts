@@ -140,6 +140,13 @@ export async function a01SweepEscalations(orgId: string): Promise<number> {
         ],
       } as Pick<AgentOutput, "summary" | "proposed_actions" | "missing_inputs">;
       const task = { id: r.task_id, root_id: r.root_id ?? r.task_id, org_id: r.org_id, title: r.title, agent_id: r.agent_id, workflow_id: r.workflow_id };
+      // Việc đã xong / đã được chạy lại / đã hủy → vướng mắc không còn: đóng, không xử lý lại (trước đây ghi quyết định lặp mỗi phút).
+      if (!["blocked", "needs_review", "failed"].includes(r.status)) {
+        await c.query("update kmc.approvals set status = 'superseded', decision_note = $2, decided_at = now() where id = $1 and status = 'pending'", [r.id, `A01 đóng: việc đã ở trạng thái ${r.status}`]);
+        await c.query("update kmc.notifications set read_at = coalesce(read_at, now()) where link = $1", [`/approvals/${r.id}`]);
+        n++;
+        continue;
+      }
       const o = await a01Resolve(c, task, status, out);
       if (!o.handled) continue;
       await c.query("update kmc.approvals set status = 'superseded', decision_note = $2, decided_at = now() where id = $1 and status = 'pending'", [r.id, `A01 tự xử lý: ${o.reason}`.slice(0, 500)]);

@@ -218,6 +218,9 @@ describe("Gateway chuẩn hóa đầu ra model (lỗi thật 07/12)", () => {
     expect(S.safeParse(v).success).toBe(true);
     expect(v.note).toHaveLength(10);
     expect(v.items).toEqual([{ a: 1 }]);
+    const S2 = z.object({ problems: z.array(z.string()).max(2) });
+    const v2 = coerceToSchema({ problems: ["a", "b", "c"] }, z.toJSONSchema(S2, { io: "input" }) as object);
+    expect(S2.safeParse(v2).success).toBe(true);
   });
 });
 
@@ -244,5 +247,24 @@ describe("autoFix giữ nguyên cấu trúc bảng (lỗi thật benchmark 08/12
     expect(out).not.toContain("F120");
     expect(out).toContain("Câu khác giữ.");
     for (const l of out.split("\n").filter((x) => x.startsWith("|"))) expect(l.split("|").length).toBe(5);
+  });
+});
+
+describe("A01 không lặp vướng mắc hạn mức (lỗi thật 07–09/12: 7.481 dòng)", () => {
+  it("hết hạn mức ngày → tự xếp chạy lại sau 0 giờ, không báo CEO; gọi lại nhiều lần không ghi trùng", async () => {
+    const { a01Resolve } = await import("@/core/autonomy");
+    const t = (await q<{ id: string; root_id: string; org_id: string; title: string; agent_id: string; workflow_id: string }>(orgId,
+      "insert into kmc.tasks (org_id, workflow_id, step_key, agent_id, title, objective, status, due_at, max_cost_vnd, idempotency_key, created_by) values ($1,'W21','verify','A07','x','x','blocked', now() + interval '1 day', 5000, 'loop-test', 'test') returning id, coalesce(root_id, id) root_id, org_id, title, agent_id, workflow_id", [orgId]))[0];
+    for (let i = 0; i < 3; i++) {
+      await db(async (c) => { await c.query("update kmc.tasks set status = 'blocked' where id = $1", [t.id]); return a01Resolve(c, t, "blocked", { summary: "BUDGET_EXCEEDED: BUDGET_EXCEEDED:ai:day", proposed_actions: [], missing_inputs: [] }); });
+    }
+    const d = await q<{ action: string; level: string }>(orgId, "select action, level from kmc.a01_decisions where task_id = $1", [t.id]);
+    expect(d).toEqual([{ action: "retry", level: "a01" }]);
+    const st = await q<{ status: string; mins: number }>(orgId, "select status, (extract(epoch from next_run_at - now())/60)::float8 mins from kmc.tasks where id = $1", [t.id]);
+    expect(st[0].status).toBe("queued");
+    expect(st[0].mins).toBeGreaterThan(0);
+    expect(st[0].mins).toBeLessThanOrEqual(24 * 60 + 5);
+    const m = await db((c) => a01Resolve(c, t, "blocked", { summary: "BUDGET_EXCEEDED: BUDGET_EXCEEDED:ai:month", proposed_actions: [], missing_inputs: [] }));
+    expect(m.level).toBe("ceo");
   });
 });

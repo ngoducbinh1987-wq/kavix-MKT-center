@@ -73,8 +73,10 @@ const asRunnable = (p: Proposal) => {
 };
 
 async function record(c: PoolClient, t: Stuck, o: Outcome, detail: Record<string, unknown>) {
-  // Lỗi thật 07/12: việc chờ CEO bị quét lại mỗi phút → 477 dòng "escalate_ceo" giống hệt nhau trong 3 giờ. Cùng việc + cùng kết luận → chỉ ghi 1 lần/ngày.
-  if (o.action === "escalate_ceo" && (await c.query("select 1 from kmc.a01_decisions where task_id = $1 and action = $2 and reason = $3 and created_at > now() - interval '24 hours' limit 1", [t.id, o.action, o.reason.slice(0, 1000)])).rowCount) return;
+  // Cùng việc, cùng quyết định, cùng lý do trong 24 giờ → không ghi lại (lỗi thật 07–09/12: 7.481 dòng "chạm hạn mức" lặp mỗi phút).
+  const dup = await c.query("select 1 from kmc.a01_decisions where task_id = $1 and action = $2 and reason = $3 and created_at > now() - interval '24 hours' limit 1",
+    [t.id, o.action, o.reason.slice(0, 1000)]);
+  if (dup.rowCount) return;
   await c.query(
     "insert into kmc.a01_decisions (org_id, task_id, root_id, agent_id, level, action, owner_role, reason, detail) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
     [t.org_id, t.id, t.root_id, t.agent_id, o.level, o.action, o.ownerRole ?? null, o.reason.slice(0, 1000), JSON.stringify(detail)],
@@ -133,14 +135,13 @@ export async function a01Resolve(c: PoolClient, t: Stuck, status: "blocked" | "n
     return done({ handled: false, level: "ceo", action: "escalate_ceo", ownerRole: "ceo", reason: "Tài khoản nhà cung cấp AI hết tiền hoặc khóa API bị từ chối" });
   }
 
-  // Hạn mức ngày đã sang ngày mới (hoặc việc kẹt từ bản cũ): tự chạy lại sau 0 giờ, không cần CEO.
-  if (/BUDGET_EXCEEDED:ai:(day|agent:A\d\d:day)/.test(summary)) {
-    await c.query(`update kmc.tasks set status = 'queued', attempts = 0, lease_owner = null, last_error = 'Hết hạn mức AI ngày — tự chạy lại sau 0 giờ',
-                     next_run_at = (date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') + interval '1 day 5 minutes') at time zone 'Asia/Ho_Chi_Minh' where id = $1 and status in ('blocked','failed')`, [t.id]);
-    await c.query(`with recursive down(id) as (select task_id from kmc.task_dependencies where depends_on_id = $1
-        union select x.task_id from kmc.task_dependencies x join down on x.depends_on_id = down.id)
-      update kmc.tasks set status = 'queued', last_error = null where id in (select id from down) and status = 'blocked'`, [t.id]);
-    return done({ handled: true, level: "a01", action: "retry", reason: "Hết hạn mức AI ngày — tự chạy lại sau 0 giờ" });
+  // Hết hạn mức NGÀY (toàn hệ thống hoặc của một chức danh): hạn mức tự mở lại lúc 0 giờ → A01 tự xếp chạy lại sau 0 giờ, không cần CEO.
+  // Hạn mức tháng / chưa duyệt / thiếu hạn mức vẫn chỉ CEO quyết.
+  if (/BUDGET_EXCEEDED:ai:(day|agent:[A-Z0-9]+:day)\b/.test(summary) && !/BUDGET_EXCEEDED:ai:month/.test(summary)) {
+    const ict = new Date(Date.now() + 7 * 3600_000);
+    const mins = Math.ceil((Date.UTC(ict.getUTCFullYear(), ict.getUTCMonth(), ict.getUTCDate() + 1, 0, 5) - ict.getTime()) / 60_000);
+    await requeue(c, t.id, mins, "Hết hạn mức AI ngày — A01 xếp chạy lại sau 0 giờ");
+    return done({ handled: true, level: "a01", action: "retry", reason: "Hết hạn mức AI ngày — tự chạy lại sau 0 giờ (hạn mức tháng còn), không cần CEO" }, { delay_min: mins });
   }
 
   if (CEO_CODES.test(code) || /BUDGET_(EXCEEDED|NOT_APPROVED|MISSING)/.test(summary)) {
