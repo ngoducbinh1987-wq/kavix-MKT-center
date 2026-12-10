@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { out, notifyRoles, type Handler } from "./ctx";
 import { numbersNotInFacts } from "./technical";
-import { saveFacebookDraft } from "@/core/social";
+import { saveFacebookDraft, scheduleSocial } from "@/core/social";
 import { fbConfigFromEnv } from "@/core/adapters/facebook";
 import type { Finding } from "@/core/qa/rules";
 
@@ -61,10 +61,18 @@ export const a06Facebook: Handler = async (h) => {
     if (/https?:\/\//.test(message)) extra.push({ rule: "FB_URL", severity: "fail", message: "Không chèn đường dẫn vào lời bài" });
     const r = await h.db(async (c) => {
       const s = await saveFacebookDraft(c, h.orgId, { articleTitle: art.title, link: art.link, message, generatedBy: gen.mode, taskId: h.task.id, itemId, extraFindings: extra });
+      // CEO 10/12/2026 23:43: "tự viết, tự đăng bài trên facebook" → bài đã qua QA được duyệt theo ủy quyền thường trực (org_settings.fb_autopublish), xếp lịch đăng như CEO duyệt.
+      const auto = s.approvalId ? (await c.query("select (value->>'enabled')::boolean e from kmc.org_settings where key = 'fb_autopublish'")).rows[0]?.e === true : false;
+      if (s.approvalId && auto) {
+        await c.query(`update kmc.approvals set status = 'approved', approver_id = (select id from kmc.users where role = 'ceo' and status = 'active' order by created_at limit 1),
+                         decided_at = now(), decision_note = 'Tự duyệt theo ủy quyền CEO 10/12/2026 (fb_autopublish)' where id = $1 and status = 'pending'`, [s.approvalId]);
+        const at = await scheduleSocial(c, h.orgId, "system:fb-autopublish", s.approvalId);
+        return { ...s, autoAt: at };
+      }
       if (s.approvalId) await notifyRoles(c, h.orgId, ["ceo"], "approval_needed", `Chờ anh duyệt bài Facebook: ${art.title}`.slice(0, 200), message.slice(0, 500), `/approvals/${s.approvalId}`, `fb-approval:${s.approvalId}`);
-      return s;
+      return { ...s, autoAt: null as Date | null };
     });
-    if (r.approvalId) return out({ status: "succeeded", summary: `Đã soạn bài Facebook từ "${art.title}", chờ CEO duyệt.`, artifacts: [{ kind: "content_item", title: art.title, ref: r.itemId }] });
+    if (r.approvalId) return out({ status: "succeeded", summary: r.autoAt ? `Đã soạn bài Facebook từ "${art.title}", tự duyệt, đăng lúc ${r.autoAt.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}.` : `Đã soạn bài Facebook từ "${art.title}", chờ CEO duyệt.`, artifacts: [{ kind: "content_item", title: art.title, ref: r.itemId }] });
     itemId = r.itemId; problems = r.problems;
   }
   await h.db((c) => c.query("update kmc.content_items set status = 'blocked' where id = $1", [itemId]));
