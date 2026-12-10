@@ -143,6 +143,8 @@ export interface MetaLeadAdsPlan {
   type: "lead_ads"; name: string; dailyBudgetVnd: number; ageMin: number; ageMax: number; countries: string[];
   form: { name: string; questions: MetaLeadQuestion[]; privacyUrl: string; privacyText: string; thankYouTitle: string; thankYouBody: string; websiteUrl: string };
   ads: { name: string; imageUrl: string; message: string; headline: string; description: string; link: string; cta: "GET_QUOTE" | "SIGN_UP" | "LEARN_MORE" }[];
+  /** Lần trước dừng giữa chừng: dùng lại form / chiến dịch đã tạo, không tạo trùng. */
+  reuse?: { form_id?: string; campaign_id?: string };
 }
 
 export function validateLeadAdsPlan(p: MetaLeadAdsPlan) {
@@ -171,14 +173,16 @@ export async function metaCreateLeadAdsCampaign(cfg: MetaAdsConfig, p: MetaLeadA
     try { return await fn(); } catch (e) { throw new Error(`Bước "${label}": ${(e as Error).message}. Đã tạo: ${JSON.stringify(done)}`); }
   };
   const pageToken = await step("lấy mã trang", () => metaPageToken(cfg, f));
-  const form = await step("tạo form Lead Ads", () => graph<{ id: string }>(pageToken, "POST", `${cfg.pageId}/leadgen_forms`, {
+  const okId = (x?: string) => (x && /^\d{5,}$/.test(x) ? x : null);
+  const reForm = okId(p.reuse?.form_id), reCamp = okId(p.reuse?.campaign_id);
+  const form = reForm ? { id: reForm } : await step("tạo form Lead Ads", () => graph<{ id: string }>(pageToken, "POST", `${cfg.pageId}/leadgen_forms`, {
     name: p.form.name.slice(0, 100), locale: "vi_VN", block_display_for_non_targeted_viewer: "false",
     questions: JSON.stringify(p.form.questions.map((q) => (q.type === "CUSTOM" ? { type: "CUSTOM", key: q.key, label: q.label, ...(q.options ? { options: q.options } : {}) } : { type: q.type }))),
     privacy_policy: JSON.stringify({ url: p.form.privacyUrl, link_text: p.form.privacyText }),
     thank_you_page: JSON.stringify({ title: p.form.thankYouTitle, body: p.form.thankYouBody, button_type: "VIEW_WEBSITE", button_text: "Xem kavix.vn", website_url: p.form.websiteUrl }),
   }, f));
   done.form_id = form.id;
-  const camp = await step("tạo chiến dịch", () => graph<{ id: string }>(cfg.token, "POST", `${act}/campaigns`, {
+  const camp = reCamp ? { id: reCamp } : await step("tạo chiến dịch", () => graph<{ id: string }>(cfg.token, "POST", `${act}/campaigns`, {
     name: p.name.slice(0, 200), objective: "OUTCOME_LEADS", status: "PAUSED", special_ad_categories: "[]", is_adset_budget_sharing_enabled: "false",
   }, f));
   done.campaign_id = camp.id;

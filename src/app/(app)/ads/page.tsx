@@ -5,7 +5,7 @@ import { Flash, PageHead, When, Empty } from "@/components/ui";
 import { adCaps, monthSpend } from "@/v31/ads/guard";
 import { f120SearchPlan, F120_DEFAULTS } from "@/v31/ads/library";
 import { CONV_NAME } from "@/v31/ads/conversions";
-import { proposeF120SearchAction, proposeEnableAction, pauseCampaignAction, proposeMetaLeadAdsAction, subscribeLeadgenAction } from "@/app/actions/ads";
+import { proposeF120SearchAction, proposeEnableAction, pauseCampaignAction, proposeMetaLeadAdsAction, subscribeLeadgenAction, proposeBudgetAction } from "@/app/actions/ads";
 import { f120LeadAdsPlan, META_F120_DEFAULTS } from "@/v31/ads/meta_library";
 import { metaAdsConfigFromEnv } from "@/v31/ads/meta";
 import { fbConfigFromEnv } from "@/core/adapters/facebook";
@@ -61,7 +61,9 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
   const meta = metaAdsConfigFromEnv();
   const fbPost = !!fbConfigFromEnv();
   const mplan = f120LeadAdsPlan();
-  const hasMeta = d.camps.some((c) => c.platform === "meta" && c.name === mplan.name) || d.actions.some((a) => a.platform === "meta" && a.kind === "create_campaign" && ["proposed", "approved", "executed"].includes(a.status));
+  const lastMeta = d.actions.find((a) => a.platform === "meta" && a.kind === "create_campaign"); // mới nhất trước
+  const metaRetry = lastMeta?.status === "failed";
+  const hasMeta = !metaRetry && (d.camps.some((c) => c.platform === "meta" && c.name === mplan.name) || !!lastMeta);
   const secrets = { leads: !!process.env.META_APP_SECRET, verify: !!process.env.META_WEBHOOK_VERIFY_TOKEN || !!process.env.META_APP_SECRET };
 
   return (
@@ -129,7 +131,8 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
                 <td>{vnd(c.spend)} · {Number(c.clicks)} · {Number(c.conv)}</td>
                 <td>{isCeo && (["ENABLED", "ACTIVE"].includes(c.status)
                   ? <form action={pauseCampaignAction}><input type="hidden" name="platform" value={c.platform} /><input type="hidden" name="id" value={c.external_id} /><button className="btn small">Tạm dừng</button></form>
-                  : c.status === "PAUSED" ? <form action={proposeEnableAction}><input type="hidden" name="platform" value={c.platform} /><input type="hidden" name="id" value={c.external_id} /><button className="btn small primary">Đề nghị bật chạy</button></form> : null)}</td>
+                  : c.status === "PAUSED" ? <form action={proposeEnableAction}><input type="hidden" name="platform" value={c.platform} /><input type="hidden" name="id" value={c.external_id} /><button className="btn small primary">Đề nghị bật chạy</button></form> : null)}
+                  {isCeo && c.platform === "google" && <form action={proposeBudgetAction} className="row" style={{ gap: 4, marginTop: 4 }}><input type="hidden" name="id" value={c.external_id} /><input name="daily" type="number" min={10000} step={1000} defaultValue={Math.round(Number(c.daily ?? 0)) || 33000} style={{ width: 110 }} aria-label="Ngân sách ngày mới (đ)" /><button className="btn small">Đổi ngân sách</button></form>}</td>
               </tr>))}
             </tbody>
           </table></div>
@@ -189,7 +192,8 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
         {isCeo && !hasMeta && (
           <form action={proposeMetaLeadAdsAction} className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginTop: 10 }}>
             <label>Ngân sách ngày (đ)<input name="daily" type="number" min={10000} max={d.caps.meta.day ?? undefined} step={1000} defaultValue={Math.min(META_F120_DEFAULTS.dailyBudgetVnd, d.caps.meta.day ?? META_F120_DEFAULTS.dailyBudgetVnd)} /></label>
-            <button className="btn primary" disabled={!meta?.canWrite}>Gửi duyệt</button>
+            <button className="btn primary" disabled={!meta?.canWrite}>{metaRetry ? "Gửi duyệt lại (dùng lại phần đã tạo)" : "Gửi duyệt"}</button>
+            {metaRetry && lastMeta?.error && <span className="muted">Lần trước: {lastMeta.error.replace(/\. Đã tạo:.*$/, "")}</span>}
             {!meta?.canWrite && <span className="muted">Cần mã META_ADS_TOKEN trên máy chủ trước</span>}
           </form>
         )}

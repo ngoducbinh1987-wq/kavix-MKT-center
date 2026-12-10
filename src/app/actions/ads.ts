@@ -91,6 +91,10 @@ export async function proposeMetaLeadAdsAction(f: FormData) {
   const plan = f120LeadAdsPlan({ dailyBudgetVnd: p.data.daily });
   try { validateLeadAdsPlan(plan); } catch (e) { return back(null, (e as Error).message); }
   const r = await db(u, async (c) => {
+    // Lần trước Meta dừng giữa chừng (vd. trang chưa chấp nhận điều khoản Lead Ads) → dùng lại form và chiến dịch đã tạo.
+    const prev = (await c.query("select error from kmc.ad_actions where platform = 'meta' and kind = 'create_campaign' and status = 'failed' and payload->>'name' = $1 order by created_at desc limit 1", [plan.name])).rows[0]?.error as string | undefined;
+    const m2 = prev?.match(/Đã tạo: (\{.*\})\s*$/);
+    if (m2) { try { const j = JSON.parse(m2[1]) as { form_id?: string; campaign_id?: string }; if (j.form_id || j.campaign_id) plan.reuse = { form_id: j.form_id, campaign_id: j.campaign_id }; } catch { /* bỏ qua */ } }
     const x = await proposeAdAction(c, u.orgId, { platform: "meta", kind: "create_campaign", payload: plan as unknown as Record<string, unknown>, reason: leadAdsSummary(plan), by: `user:${u.userId}` });
     await audit({ orgId: u.orgId, actor: `user:${u.userId}` }, "ads.propose", "ad_action", x.id, "ok", { kind: "create_campaign", platform: "meta", daily: p.data.daily }, c);
     return x;
@@ -115,4 +119,24 @@ export async function subscribeLeadgenAction() {
     await audit({ orgId: u.orgId, actor: `user:${u.userId}` }, "meta.leadgen_subscribe", "integration", null, "ok", { page_id: m.pageId }, c);
   });
   return back("Đã khai báo webhook và đăng ký nhận lead từ trang Kavix Việt Nam");
+}
+
+/** CEO đổi ngân sách ngày của một chiến dịch Google (tăng → phiếu duyệt; KMC chỉ chạy khi tổng không vượt trần ngày). */
+export async function proposeBudgetAction(f: FormData) {
+  const u = await requireAction("budget.set");
+  const p = z.object({ id: z.string().regex(/^\d{1,30}$/), daily: z.coerce.number().int().min(10_000).max(5_000_000) }).safeParse({ id: s(f, "id"), daily: s(f, "daily") });
+  if (!p.success) return back(null, "Ngân sách ngày từ 10.000 đ");
+  const r = await db(u, async (c) => {
+    const camp = (await c.query("select name, meta->>'budget_id' budget_id from kmc.ad_entities where platform = 'google' and level = 'campaign' and external_id = $1", [p.data.id])).rows[0];
+    if (!camp?.budget_id) return { err: "Chưa có mã ngân sách của chiến dịch (chờ đồng bộ vài phút)" };
+    const caps = await adCaps(c, "google", new Date(Date.now() + 86400_000));
+    if (caps.day !== null && p.data.daily > caps.day) return { err: `Vượt trần Google ${caps.day.toLocaleString("vi-VN")} đ/ngày` };
+    const x = await proposeAdAction(c, u.orgId, { platform: "google", kind: "set_daily_budget", target: p.data.id, dailyBudgetVnd: p.data.daily, payload: { budget_id: camp.budget_id },
+      reason: `Đổi ngân sách "${camp.name}" thành ${p.data.daily.toLocaleString("vi-VN")} đ/ngày (CEO: tổng chiến dịch Google không quá trần ngày). KMC chỉ đổi khi tổng ngân sách không vượt trần ngày đang hiệu lực.`, by: `user:${u.userId}` });
+    await audit({ orgId: u.orgId, actor: `user:${u.userId}` }, "ads.propose", "ad_action", x.id, "ok", { kind: "set_daily_budget", target: p.data.id, daily: p.data.daily }, c);
+    return { dup: x.duplicate };
+  });
+  if ("err" in r && r.err) return back(null, r.err);
+  revalidatePath("/ads");
+  return back(r.dup ? "Đề nghị đổi ngân sách đã có, đang chờ duyệt" : "Đã gửi đề nghị đổi ngân sách vào mục Phê duyệt");
 }

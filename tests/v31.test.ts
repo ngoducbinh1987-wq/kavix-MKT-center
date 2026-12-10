@@ -392,3 +392,20 @@ describe("Webhook Lead Ads: mã xác minh suy từ App Secret", () => {
     expect(seen!.auth).toBe(`Bearer 1510629334253135|${"s".repeat(32)}`);
   });
 });
+
+describe("Lead Ads: dùng lại phần đã tạo khi lần trước dừng giữa chừng", () => {
+  it("có reuse → không tạo lại form và chiến dịch", async () => {
+    const plan = { ...f120LeadAdsPlan(), reuse: { form_id: "1721866036036084", campaign_id: "23861282454840797" } };
+    const urls: string[] = [];
+    let n = 500;
+    const f = (async (url: string | URL, init?: RequestInit) => {
+      urls.push(new URL(String(url)).pathname);
+      if (init?.method === "GET") return new Response(JSON.stringify({ access_token: "P" }));
+      if (String(url).includes("/adimages")) return new Response(JSON.stringify({ images: { a: { hash: `h${n++}` } } }));
+      return new Response(JSON.stringify({ id: String(n++) }));
+    }) as typeof fetch;
+    const r = await metaCreateLeadAdsCampaign({ token: "S", adAccountId: "1439239198376791", pageId: "1181988001674929", pageToken: null, canWrite: true }, plan, f, async () => Buffer.from("x"));
+    expect(urls.some((u) => u.endsWith("/leadgen_forms") || u.endsWith("/campaigns"))).toBe(false);
+    expect(r).toMatchObject({ form_id: "1721866036036084", campaign_id: "23861282454840797" });
+  });
+});
