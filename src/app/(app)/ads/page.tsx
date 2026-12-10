@@ -5,7 +5,10 @@ import { Flash, PageHead, When, Empty } from "@/components/ui";
 import { adCaps, monthSpend } from "@/v31/ads/guard";
 import { f120SearchPlan, F120_DEFAULTS } from "@/v31/ads/library";
 import { CONV_NAME } from "@/v31/ads/conversions";
-import { proposeF120SearchAction, proposeEnableAction, pauseCampaignAction } from "@/app/actions/ads";
+import { proposeF120SearchAction, proposeEnableAction, pauseCampaignAction, proposeMetaLeadAdsAction, subscribeLeadgenAction } from "@/app/actions/ads";
+import { f120LeadAdsPlan, META_F120_DEFAULTS } from "@/v31/ads/meta_library";
+import { metaAdsConfigFromEnv } from "@/v31/ads/meta";
+import { fbConfigFromEnv } from "@/core/adapters/facebook";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 const vnd = (n: number | string | null | undefined) => `${Math.round(Number(n ?? 0)).toLocaleString("vi-VN")} đ`;
@@ -48,12 +51,18 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
        select ad.*, l.n leads, l.q qualified, l.rfq, l.won, o.n orders, o.rev, ai.cost ai_cost from ad, l, o, ai`).catch(() => ({ rows: [{}] }))).rows[0] as Record<string, string | number>;
     const kw = (await c.query("select text, avg_monthly_searches, high_bid_vnd, intent from kmc.keyword_ideas where relevant order by avg_monthly_searches desc nulls last limit 12").catch(() => ({ rows: [] }))).rows as { text: string; avg_monthly_searches: number | null; high_bid_vnd: string | null; intent: string }[];
     const kwLast = (await c.query("select value from kmc.org_settings where key = 'kw_research_last'")).rows[0]?.value as { at?: string; ideas?: number; relevant?: number; proposed?: number; error?: string | null } | undefined;
-    return { caps, spent, integ, conv, camps, leads, actions, k, kw, kwLast };
+    const sub = (await c.query("select value from kmc.org_settings where key = 'meta_leadgen_subscribed'")).rows[0]?.value as { at?: string } | undefined;
+    return { caps, spent, integ, conv, camps, leads, actions, k, kw, kwLast, sub };
   });
   const isCeo = can(u.role, "budget.set");
   const plan = f120SearchPlan();
   const hasF120 = d.camps.some((c) => c.platform === "google" && c.name === plan.name) || d.actions.some((a) => a.kind === "create_campaign" && ["proposed", "approved"].includes(a.status));
   const lead = (p: string) => d.leads.find((l) => l.ad_platform === p);
+  const meta = metaAdsConfigFromEnv();
+  const fbPost = !!fbConfigFromEnv();
+  const mplan = f120LeadAdsPlan();
+  const hasMeta = d.camps.some((c) => c.platform === "meta" && c.name === mplan.name) || d.actions.some((a) => a.platform === "meta" && a.kind === "create_campaign" && ["proposed", "approved", "executed"].includes(a.status));
+  const secrets = { leads: !!process.env.META_APP_SECRET, verify: !!process.env.META_WEBHOOK_VERIFY_TOKEN };
 
   return (
     <>
@@ -150,6 +159,41 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
           </form>
         )}
         {hasF120 && <p className="muted">Chiến dịch này đã được đề xuất hoặc đã có trên tài khoản.</p>}
+      </section>
+
+      <section className="card">
+        <h3>Facebook — kết nối</h3>
+        <ul className="list">
+          <li>Đọc tài khoản quảng cáo: {meta ? <span className="chip ok">có</span> : <span className="chip bad">chưa</span>} · Tạo/bật quảng cáo (META_ADS_TOKEN): {meta?.canWrite ? <span className="chip ok">có</span> : <span className="chip warn">chưa có mã</span>}</li>
+          <li>Đăng bài trang Kavix Việt Nam (FB_ACCESS_TOKEN): {fbPost ? <span className="chip ok">có</span> : <span className="chip warn">chưa có mã</span>}</li>
+          <li>Nhận lead Facebook về CRM: App Secret {secrets.leads ? <span className="chip ok">có</span> : <span className="chip warn">chưa</span>} · mã xác minh webhook {secrets.verify ? <span className="chip ok">có</span> : <span className="chip warn">chưa</span>} · đăng ký trang {d.sub?.at ? <span className="chip ok">đã đăng ký <When d={d.sub.at} /></span> : <span className="chip warn">chưa</span>}
+            {can(u.role, "integration.manage") && meta && !d.sub?.at && <form action={subscribeLeadgenAction} style={{ display: "inline", marginLeft: 8 }}><button className="btn small">Đăng ký nhận lead</button></form>}
+          </li>
+        </ul>
+      </section>
+
+      <section className="card">
+        <h3>Chiến dịch Facebook Lead Ads — cáp tín hiệu PCCC F120 (nhà thầu PCCC, M&amp;E)</h3>
+        <p className="muted">Khách bấm quảng cáo → điền form ngay trên Facebook ({mplan.form.questions.length} ô) → lead vào thẳng CRM, chia Sales, hạn gọi lại. Ảnh thật nhà máy BMT. Bảng tin Facebook, Việt Nam, {mplan.ageMin}–{mplan.ageMax} tuổi. Tạo ở trạng thái <b>tạm dừng</b>; bật chạy là một phiếu duyệt riêng.</p>
+        <details>
+          <summary>Xem form và {mplan.ads.length} mẫu quảng cáo</summary>
+          <div className="muted" style={{ marginTop: 6 }}>Form: {mplan.form.questions.map((q) => q.label ?? ({ FULL_NAME: "Họ tên", PHONE: "Số điện thoại", COMPANY_NAME: "Công ty", CITY: "Tỉnh", EMAIL: "Email", CUSTOM: "" } as Record<string, string>)[q.type]).join(" · ")}. Cảm ơn: “{mplan.form.thankYouBody}”</div>
+          {mplan.ads.map((a) => (
+            <div key={a.name} style={{ marginTop: 8 }}>
+              <b>{a.name}</b> — <a href={a.imageUrl} target="_blank" rel="noopener">ảnh</a>
+              <div className="muted">Tiêu đề: {a.headline} · Mô tả: {a.description}</div>
+              <p style={{ whiteSpace: "pre-line", margin: "4px 0" }}>{a.message}</p>
+            </div>
+          ))}
+        </details>
+        {isCeo && !hasMeta && (
+          <form action={proposeMetaLeadAdsAction} className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginTop: 10 }}>
+            <label>Ngân sách ngày (đ)<input name="daily" type="number" min={10000} max={d.caps.meta.day ?? undefined} step={1000} defaultValue={Math.min(META_F120_DEFAULTS.dailyBudgetVnd, d.caps.meta.day ?? META_F120_DEFAULTS.dailyBudgetVnd)} /></label>
+            <button className="btn primary" disabled={!meta?.canWrite}>Gửi duyệt</button>
+            {!meta?.canWrite && <span className="muted">Cần mã META_ADS_TOKEN trên máy chủ trước</span>}
+          </form>
+        )}
+        {hasMeta && <p className="muted">Chiến dịch này đã được đề xuất hoặc đã có trên tài khoản.</p>}
       </section>
 
       <section className="card">

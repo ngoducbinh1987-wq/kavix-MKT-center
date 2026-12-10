@@ -2,7 +2,7 @@
 /**
  * Plugin Name: KAVIX → AI Marketing Center (webhook form)
  * Description: Gửi bản sao các form CF7 "Nhận báo giá KAVIX" (483), "Đăng ký làm đại lý" (640), "Đăng ký dự án" (641), "Liên hệ" (86) sang KAVIX AI Marketing Center qua webhook có ký HMAC. Không thay đổi form, không gửi gì cho khách.
- * Version: 0.4.0
+ * Version: 0.5.0
  * Author: KAVIX
  *
  * Cấu hình: Cài đặt → KAVIX Webhook (URL + khóa bí mật, khóa lưu ở wp_options, autoload=no, không hiển thị lại).
@@ -128,6 +128,21 @@ add_action('wp_footer', function () {
         . "for(var i=0;i<k.length;i++){var v=q.get(k[i]);if(v){document.cookie='kavix_'+k[i]+'='+encodeURIComponent(v.slice(0,200))+';max-age=7776000;path=/;samesite=lax'+s;}}}catch(e){}})();</script>\n";
 }, 99);
 
+// Meta Pixel (từ 0.5.0): PageView mọi trang + Lead khi form 483/640/641/86 gửi thành công. Mã Pixel lưu ở Cài đặt → KAVIX Webhook.
+function kavix_kmc_pixel_id(): string {
+    $id = (string) get_option('kavix_meta_pixel_id', '');
+    return preg_match('/^\d{10,20}$/', $id) ? $id : '';
+}
+add_action('wp_head', function () {
+    $id = kavix_kmc_pixel_id();
+    if ($id === '') { return; }
+    $forms = wp_json_encode(array_map('strval', array_keys(KAVIX_KMC_FORMS)));
+    echo "<script>!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');"
+        . "fbq('init','" . esc_js($id) . "');fbq('track','PageView');"
+        . "document.addEventListener('wpcf7mailsent',function(ev){try{var id=String(ev.detail&&ev.detail.contactFormId);if(" . $forms . ".indexOf(id)>-1){fbq('track','Lead',{content_name:'kavix-form-'+id});}}catch(e){}},false);</script>\n";
+    echo '<noscript><img height="1" width="1" style="display:none" alt="" src="https://www.facebook.com/tr?id=' . esc_attr($id) . '&ev=PageView&noscript=1"/></noscript>' . "\n";
+}, 5);
+
 // ---------------------------------------------------------------- settings page (admins only)
 add_action('admin_menu', function () {
     add_options_page('KAVIX Webhook', 'KAVIX Webhook', 'manage_options', 'kavix-kmc', 'kavix_kmc_settings_page');
@@ -137,6 +152,8 @@ function kavix_kmc_settings_page() {
     if (!current_user_can('manage_options')) { return; }
     $msg = '';
     if (isset($_POST['kavix_kmc_save']) && check_admin_referer('kavix_kmc_save')) {
+        $pixel = preg_replace('/\D/', '', (string) wp_unslash($_POST['kavix_meta_pixel_id'] ?? ''));
+        if ($pixel === '' || preg_match('/^\d{10,20}$/', $pixel)) { update_option('kavix_meta_pixel_id', $pixel, true); }
         $url = esc_url_raw(trim((string) wp_unslash($_POST['kavix_kmc_url'] ?? '')));
         if (stripos($url, 'https://') === 0) { update_option('kavix_kmc_url', $url, false); }
         $secret = trim((string) wp_unslash($_POST['kavix_kmc_secret'] ?? ''));
@@ -153,6 +170,7 @@ function kavix_kmc_settings_page() {
     echo '<form method="post">';
     wp_nonce_field('kavix_kmc_save');
     echo '<table class="form-table"><tr><th><label for="kavix_kmc_url">URL webhook</label></th><td><input type="url" class="regular-text code" id="kavix_kmc_url" name="kavix_kmc_url" value="' . esc_attr(kavix_kmc_url()) . '"' . (defined('KAVIX_KMC_WEBHOOK_URL') ? ' disabled' : '') . '></td></tr>';
+    echo '<tr><th><label for="kavix_meta_pixel_id">Mã Meta Pixel</label></th><td><input type="text" class="regular-text code" id="kavix_meta_pixel_id" name="kavix_meta_pixel_id" inputmode="numeric" value="' . esc_attr(kavix_kmc_pixel_id()) . '" placeholder="Để trống = không gắn Pixel"></td></tr>';
     echo '<tr><th><label for="kavix_kmc_secret">Khóa bí mật</label></th><td><input type="password" class="regular-text" id="kavix_kmc_secret" name="kavix_kmc_secret" autocomplete="new-password" placeholder="' . ($has ? 'Đã có khóa — để trống nếu không đổi' : 'Dán WEBHOOK_SECRET_WEBSITE_FORM') . '"' . (defined('KAVIX_KMC_WEBHOOK_SECRET') ? ' disabled' : '') . '></td></tr></table>';
     submit_button('Lưu', 'primary', 'kavix_kmc_save');
     echo '</form>';

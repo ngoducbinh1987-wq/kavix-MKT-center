@@ -33,9 +33,24 @@ export async function monthSpend(c: PoolClient, p: Platform, now = new Date()): 
 
 /** Tổng ngân sách ngày của các chiến dịch đang chạy (theo lần đồng bộ gần nhất), trừ chiến dịch đang được sửa. */
 export async function activeDailyBudget(c: PoolClient, p: Platform, exceptCampaign: string | null): Promise<number> {
+  // Meta thường đặt ngân sách ở nhóm quảng cáo (chiến dịch không có ngân sách) → lấy tổng ngân sách các nhóm đang chạy của chiến dịch đó.
   return Number((await c.query(
-    `select coalesce(sum((meta->>'daily_budget_vnd')::numeric),0) s from kmc.ad_entities
-      where platform = $1 and level = 'campaign' and status in ('ENABLED','ACTIVE') and external_id is distinct from $2`, [p, exceptCampaign])).rows[0].s);
+    `select coalesce(sum(coalesce(nullif((e.meta->>'daily_budget_vnd')::numeric, 0),
+              (select sum((g.meta->>'daily_budget_vnd')::numeric) from kmc.ad_entities g
+                where g.platform = e.platform and g.level = 'adgroup' and g.campaign_external_id = e.external_id and g.status in ('ENABLED','ACTIVE')), 0)),0) s
+       from kmc.ad_entities e
+      where e.platform = $1 and e.level = 'campaign' and e.status in ('ENABLED','ACTIVE') and e.external_id is distinct from $2`, [p, exceptCampaign])).rows[0].s);
+}
+
+/** Ngân sách ngày của một chiến dịch: của chiến dịch, hoặc tổng các nhóm (Meta đặt ngân sách ở nhóm). */
+export async function campaignDailyBudget(c: PoolClient, p: Platform, campaignId: string | null): Promise<number> {
+  if (!campaignId) return 0;
+  const r = (await c.query(
+    `select coalesce(nullif((e.meta->>'daily_budget_vnd')::numeric, 0),
+            (select sum((g.meta->>'daily_budget_vnd')::numeric) from kmc.ad_entities g
+              where g.platform = e.platform and g.level = 'adgroup' and g.campaign_external_id = e.external_id and g.status in ('ENABLED','ACTIVE')), 0) d
+       from kmc.ad_entities e where e.platform = $1 and e.level = 'campaign' and e.external_id = $2`, [p, campaignId])).rows[0];
+  return Number(r?.d ?? 0);
 }
 
 export interface Proposal { platform: Platform; kind: AdKind; target?: string | null; payload?: Record<string, unknown>; dailyBudgetVnd?: number | null; reason: string; by: string }
@@ -88,7 +103,7 @@ export async function checkAdAction(c: PoolClient, actionId: string, now = new D
   if (caps.day === null || caps.month === null) return { ok: false, code: "NO_BUDGET", reason: `CEO chưa đặt trần ngân sách ${a.platform === "google" ? "Google" : "Meta"} (ngày và tháng)`, action: a };
   const spent = await monthSpend(c, a.platform, now);
   if (spent >= caps.month) return { ok: false, code: "MONTH_CAP", reason: `Đã chi ${Math.round(spent).toLocaleString("vi-VN")} đ / trần tháng ${caps.month.toLocaleString("vi-VN")} đ`, action: a };
-  const daily = a.kind === "create_campaign" ? 0 : Number(a.daily_budget_vnd ?? (await c.query("select (meta->>'daily_budget_vnd')::numeric d from kmc.ad_entities where platform = $1 and level = 'campaign' and external_id = $2", [a.platform, a.target_external_id])).rows[0]?.d ?? 0);
+  const daily = a.kind === "create_campaign" ? 0 : Number(a.daily_budget_vnd ?? (await campaignDailyBudget(c, a.platform, a.target_external_id)));
   const total = (await activeDailyBudget(c, a.platform, a.target_external_id)) + daily;
   if (total > caps.day) return { ok: false, code: "DAY_CAP", reason: `Tổng ngân sách ngày sẽ là ${Math.round(total).toLocaleString("vi-VN")} đ, vượt trần ${caps.day.toLocaleString("vi-VN")} đ`, action: a };
   return { ok: true, action: a };

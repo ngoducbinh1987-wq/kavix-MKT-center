@@ -7,9 +7,10 @@ import { classifyLead, slaMinutes } from "@/v31/leads/classify";
 import { remindOverdueLeads } from "@/v31/leads/sla";
 import { ingestInboundLead, changeLeadStage, InboundLeadSchema } from "@/core/leads";
 import { opCreateSearchCampaign, opNegativeKeyword, gadsSearch, gadsConfigFromEnv, gadsMissing, Q, type SearchCampaignPlan } from "@/v31/ads/google";
-import { verifyMetaSignature, metaLeadToInbound } from "@/v31/ads/meta";
+import { verifyMetaSignature, metaLeadToInbound, metaCreateLeadAdsCampaign, validateLeadAdsPlan } from "@/v31/ads/meta";
 import { pullMeta, rollup } from "@/v31/ads/sync";
-import { proposeAdAction, runAdAction, overspendPauses } from "@/v31/ads/guard";
+import { proposeAdAction, runAdAction, overspendPauses, campaignDailyBudget } from "@/v31/ads/guard";
+import { f120LeadAdsPlan } from "@/v31/ads/meta_library";
 import { findWaste } from "@/v31/ads/waste";
 import { adsCycle } from "@/v31/ads/runner";
 import { f120SearchPlan, planSummary } from "@/v31/ads/library";
@@ -329,5 +330,48 @@ describe("Nghiên cứu từ khóa thật + 4 chiến dịch 60/25/10/5", () => 
     expect(kw.n).toBe(1);
     expect(await db((c) => researchAndPrepare(c, org, cfg, { ideas, propose }, new Date(t.getTime() + 86400_000)))).toMatchObject({ ran: false });
     expect((await db((c) => researchAndPrepare(c, org, cfg, { ideas, propose }, new Date(t.getTime() + 8 * 86400_000)))).proposed).toBe(0); // đã có phiếu
+  });
+});
+
+describe("Facebook Lead Ads F120 (CEO 10/12 23:06)", () => {
+  it("dựng đủ form → chiến dịch TẠM DỪNG → nhóm → ảnh → mẫu → quảng cáo; chỉ ảnh/đường dẫn kavix.vn", async () => {
+    const plan = f120LeadAdsPlan({ dailyBudgetVnd: 33_000 });
+    expect(() => validateLeadAdsPlan(plan)).not.toThrow();
+    expect(JSON.stringify(plan)).not.toMatch(/tốt nhất|hàng đầu|tuyệt đối|nhận mẫu|0965/i);
+    expect(() => validateLeadAdsPlan({ ...plan, ads: [{ ...plan.ads[0], imageUrl: "https://example.com/a.jpg" }] })).toThrow(/kavix\.vn/);
+    const calls: { url: string; token: string; body: Record<string, string> }[] = [];
+    let n = 100;
+    const f = (async (url: string | URL, init?: RequestInit) => {
+      const u = new URL(String(url)); const body = Object.fromEntries(new URLSearchParams(String(init?.body ?? "")));
+      calls.push({ url: u.pathname, token: String((init?.headers as Record<string, string>).Authorization), body });
+      if (init?.method === "GET") return new Response(JSON.stringify({ access_token: "PAGE-TOKEN" }));
+      if (u.pathname.endsWith("/adimages")) return new Response(JSON.stringify({ images: { "a.jpg": { hash: `h${n++}` } } }));
+      return new Response(JSON.stringify({ id: String(n++) }));
+    }) as typeof fetch;
+    const cfg = { token: "SYS", adAccountId: "1439239198376791", pageId: "1181988001674929", pageToken: null, canWrite: true };
+    const r = await metaCreateLeadAdsCampaign(cfg, plan, f, async () => Buffer.from("jpg"));
+    expect(r.ad_ids).toHaveLength(2);
+    const form = calls.find((c) => c.url.endsWith("/1181988001674929/leadgen_forms"))!;
+    expect(form.token).toBe("Bearer PAGE-TOKEN"); // form tạo bằng mã trang
+    expect(JSON.parse(form.body.questions).map((q: { type: string }) => q.type)).toContain("PHONE");
+    const camp = calls.find((c) => c.url.endsWith("/campaigns"))!;
+    expect(camp.body).toMatchObject({ objective: "OUTCOME_LEADS", status: "PAUSED" });
+    const adset = calls.find((c) => c.url.endsWith("/adsets"))!;
+    expect(adset.body).toMatchObject({ daily_budget: "33000", optimization_goal: "LEAD_GENERATION", destination_type: "ON_AD" });
+    const cr = calls.find((c) => c.url.endsWith("/adcreatives"))!;
+    expect(JSON.parse(cr.body.object_story_spec).link_data.call_to_action.value.lead_gen_form_id).toBe(r.form_id);
+    // lỗi giữa chừng: báo rõ bước và những gì đã tạo
+    const bad = (async (url: string | URL, init?: RequestInit) => (String(url).includes("/adsets") ? new Response(JSON.stringify({ error: { message: "Budget too low" } }), { status: 400 }) : f(url, init))) as typeof fetch;
+    await expect(metaCreateLeadAdsCampaign(cfg, plan, bad, async () => Buffer.from("x"))).rejects.toThrow(/tạo nhóm quảng cáo.*campaign_id/);
+  });
+  it("trần ngày Meta tính theo ngân sách nhóm quảng cáo khi chiến dịch không có ngân sách", async () => {
+    await asDefiner((c) => c.query(`insert into kmc.ad_entities (org_id, platform, level, external_id, campaign_external_id, name, status, meta) values
+      ($1,'meta','campaign','9001','9001','Lead F120','PAUSED','{"daily_budget_vnd":null}'),
+      ($1,'meta','adgroup','9002','9001','nhóm 1','ACTIVE','{"daily_budget_vnd":33000}')`, [org]));
+    expect(await db((c) => campaignDailyBudget(c, "meta", "9001"))).toBe(33000);
+    await budget("ads:meta:day", 30_000); await budget("ads:meta:month", 1_000_000);
+    const p = await db((c) => proposeAdAction(c, org, { platform: "meta", kind: "enable", target: "9001", dailyBudgetVnd: 33000, reason: "Bật Lead Ads F120", by: "user:test" }));
+    await approve(p.approvalId!);
+    expect(await db((c) => runAdAction(c, org, p.id, async () => ({})))).toMatchObject({ done: false, code: "DAY_CAP" });
   });
 });

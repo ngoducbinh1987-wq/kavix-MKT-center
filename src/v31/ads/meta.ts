@@ -3,6 +3,7 @@
    META_AD_ACCOUNT_ID, META_PAGE_ID, META_PAGE_TOKEN (leads_retrieval — đọc Lead Ads), META_APP_SECRET (ký webhook).
    File này chỉ gọi API; được ghi hay không do guard.ts quyết định. */
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { KAVIX_PAGE_ID } from "@/core/adapters/facebook";
 
 export const META_VERSION = (process.env.META_API_VERSION ?? "v25.0").trim();
 const GRAPH = () => `https://graph.facebook.com/${META_VERSION}`;
@@ -14,7 +15,8 @@ export function metaAdsConfigFromEnv(env: Record<string, string | undefined> = p
   const token = w || (env.META_ACCESS_TOKEN ?? "").trim();
   const acc = (env.META_AD_ACCOUNT_ID ?? "").trim().replace(/^act_/, "");
   if (!token || !/^\d{5,}$/.test(acc)) return null;
-  const page = (env.META_PAGE_ID ?? "").trim();
+  // Trang mặc định: Kavix Việt Nam (CEO cấp quyền 08/12/2026). META_PAGE_ID chỉ để đổi khi thật cần.
+  const page = (env.META_PAGE_ID ?? "").trim() || KAVIX_PAGE_ID;
   return { token, adAccountId: acc, pageId: /^\d{5,}$/.test(page) ? page : null, pageToken: (env.META_PAGE_TOKEN ?? "").trim() || null, canWrite: !!w };
 }
 
@@ -95,10 +97,104 @@ export function verifyMetaSignature(rawBody: string, header: string | null, appS
 }
 
 export interface MetaLead { id: string; created_time: string; ad_id?: string; adset_id?: string; campaign_id?: string; form_id?: string; field_data: { name: string; values: string[] }[] }
+/** Mã của trang: META_PAGE_TOKEN nếu có, không thì lấy từ mã người dùng hệ thống (cần quyền trên trang). */
+export async function metaPageToken(cfg: MetaAdsConfig, f: Fetch = fetch): Promise<string> {
+  if (cfg.pageToken) return cfg.pageToken;
+  if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
+  const r = await graph<{ access_token?: string }>(cfg.token, "GET", cfg.pageId, { fields: "access_token" }, f);
+  if (!r.access_token) throw new Error("Mã truy cập không có quyền trên trang Kavix Việt Nam");
+  return r.access_token;
+}
+
 export async function metaFetchLead(cfg: MetaAdsConfig, leadgenId: string, f: Fetch = fetch): Promise<MetaLead> {
-  if (!cfg.pageToken) throw new Error("Chưa có META_PAGE_TOKEN (leads_retrieval)");
   if (!/^\d{5,}$/.test(leadgenId)) throw new Error("Mã lead Meta không hợp lệ");
-  return graph<MetaLead>(cfg.pageToken, "GET", leadgenId, { fields: "id,created_time,ad_id,adset_id,campaign_id,form_id,field_data" }, f);
+  return graph<MetaLead>(await metaPageToken(cfg, f), "GET", leadgenId, { fields: "id,created_time,ad_id,adset_id,campaign_id,form_id,field_data" }, f);
+}
+
+/** Đăng ký ứng dụng nhận sự kiện "leadgen" của trang (một lần; gọi lại không sao). */
+export async function metaSubscribeLeadgen(cfg: MetaAdsConfig, f: Fetch = fetch) {
+  if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
+  return graph<{ success?: boolean }>(await metaPageToken(cfg, f), "POST", `${cfg.pageId}/subscribed_apps`, { subscribed_fields: "leadgen" }, f);
+}
+
+// ---------- Chiến dịch Lead Ads đầy đủ (form + chiến dịch + nhóm + ảnh + mẫu + quảng cáo) ----------
+export interface MetaLeadQuestion { type: "FULL_NAME" | "PHONE" | "COMPANY_NAME" | "CITY" | "EMAIL" | "CUSTOM"; key?: string; label?: string; options?: { key: string; value: string }[] }
+export interface MetaLeadAdsPlan {
+  type: "lead_ads"; name: string; dailyBudgetVnd: number; ageMin: number; ageMax: number; countries: string[];
+  form: { name: string; questions: MetaLeadQuestion[]; privacyUrl: string; privacyText: string; thankYouTitle: string; thankYouBody: string; websiteUrl: string };
+  ads: { name: string; imageUrl: string; message: string; headline: string; description: string; link: string; cta: "GET_QUOTE" | "SIGN_UP" | "LEARN_MORE" }[];
+}
+
+export function validateLeadAdsPlan(p: MetaLeadAdsPlan) {
+  const https = (u: string) => /^https:\/\/kavix\.vn\//.test(u);
+  if (p.type !== "lead_ads") throw new Error("Kế hoạch không phải Lead Ads");
+  if (!(p.dailyBudgetVnd >= 10_000)) throw new Error("Ngân sách ngày Meta tối thiểu 10.000 đ");
+  if (!(p.ageMin >= 18 && p.ageMax <= 65 && p.ageMin < p.ageMax)) throw new Error("Độ tuổi không hợp lệ");
+  if (!https(p.form.privacyUrl) || !https(p.form.websiteUrl)) throw new Error("Đường dẫn chính sách/website phải thuộc https://kavix.vn/");
+  if (!p.form.questions.some((q) => q.type === "PHONE")) throw new Error("Form phải có số điện thoại");
+  if (!p.ads.length || p.ads.length > 6) throw new Error("Cần 1–6 mẫu quảng cáo");
+  for (const a of p.ads) {
+    if (!https(a.imageUrl) || !https(a.link)) throw new Error(`Mẫu "${a.name}": ảnh và đường dẫn phải thuộc https://kavix.vn/`);
+    if (!a.message.trim() || a.message.length > 1500 || !a.headline.trim() || [...a.headline].length > 60) throw new Error(`Mẫu "${a.name}": nội dung hoặc tiêu đề không hợp lệ`);
+  }
+}
+
+/** Thực hiện sau khi CEO duyệt. Chiến dịch TẠM DỪNG (nhóm + quảng cáo để sẵn, chỉ chạy khi CEO duyệt bật chiến dịch).
+    Lỗi giữa chừng: các phần đã tạo vẫn ở chiến dịch tạm dừng, không chi tiền; lỗi ghi rõ bước. */
+export async function metaCreateLeadAdsCampaign(cfg: MetaAdsConfig, p: MetaLeadAdsPlan, f: Fetch = fetch, fetchImage: (url: string) => Promise<Buffer> = defaultFetchImage) {
+  if (!cfg.canWrite) throw new Error("Chưa có META_ADS_TOKEN quyền ads_management");
+  if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
+  validateLeadAdsPlan(p);
+  const act = `act_${cfg.adAccountId}`;
+  const done: Record<string, unknown> = {};
+  const step = async <T,>(label: string, fn: () => Promise<T>): Promise<T> => {
+    try { return await fn(); } catch (e) { throw new Error(`Bước "${label}": ${(e as Error).message}. Đã tạo: ${JSON.stringify(done)}`); }
+  };
+  const pageToken = await step("lấy mã trang", () => metaPageToken(cfg, f));
+  const form = await step("tạo form Lead Ads", () => graph<{ id: string }>(pageToken, "POST", `${cfg.pageId}/leadgen_forms`, {
+    name: p.form.name.slice(0, 100), locale: "vi_VN", block_display_for_non_targeted_viewer: "false",
+    questions: JSON.stringify(p.form.questions.map((q) => (q.type === "CUSTOM" ? { type: "CUSTOM", key: q.key, label: q.label, ...(q.options ? { options: q.options } : {}) } : { type: q.type }))),
+    privacy_policy: JSON.stringify({ url: p.form.privacyUrl, link_text: p.form.privacyText }),
+    thank_you_page: JSON.stringify({ title: p.form.thankYouTitle, body: p.form.thankYouBody, button_type: "VIEW_WEBSITE", button_text: "Xem kavix.vn", website_url: p.form.websiteUrl }),
+  }, f));
+  done.form_id = form.id;
+  const camp = await step("tạo chiến dịch", () => graph<{ id: string }>(cfg.token, "POST", `${act}/campaigns`, {
+    name: p.name.slice(0, 200), objective: "OUTCOME_LEADS", status: "PAUSED", special_ad_categories: "[]", is_adset_budget_sharing_enabled: "false",
+  }, f));
+  done.campaign_id = camp.id;
+  const adset = await step("tạo nhóm quảng cáo", () => graph<{ id: string }>(cfg.token, "POST", `${act}/adsets`, {
+    name: `${p.name} — nhóm 1`.slice(0, 200), campaign_id: camp.id, status: "ACTIVE", daily_budget: String(Math.round(p.dailyBudgetVnd)),
+    billing_event: "IMPRESSIONS", optimization_goal: "LEAD_GENERATION", bid_strategy: "LOWEST_COST_WITHOUT_CAP", destination_type: "ON_AD",
+    promoted_object: JSON.stringify({ page_id: cfg.pageId }),
+    targeting: JSON.stringify({ geo_locations: { countries: p.countries }, age_min: p.ageMin, age_max: p.ageMax, publisher_platforms: ["facebook"], facebook_positions: ["feed"] }),
+  }, f));
+  done.adset_id = adset.id;
+  const ads: string[] = [];
+  for (const a of p.ads) {
+    const bytes = await step(`tải ảnh ${a.name}`, () => fetchImage(a.imageUrl));
+    const img = await step(`đưa ảnh ${a.name} lên Meta`, () => graph<{ images?: Record<string, { hash: string }> }>(cfg.token, "POST", `${act}/adimages`, { bytes: bytes.toString("base64") }, f));
+    const hash = Object.values(img.images ?? {})[0]?.hash;
+    if (!hash) throw new Error(`Meta không trả mã ảnh cho ${a.name}. Đã tạo: ${JSON.stringify(done)}`);
+    const cr = await step(`tạo mẫu ${a.name}`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/adcreatives`, {
+      name: a.name.slice(0, 100),
+      object_story_spec: JSON.stringify({ page_id: cfg.pageId, link_data: { image_hash: hash, link: a.link, message: a.message, name: a.headline, description: a.description, call_to_action: { type: a.cta, value: { lead_gen_form_id: form.id } } } }),
+    }, f));
+    const ad = await step(`tạo quảng cáo ${a.name}`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/ads`, {
+      name: a.name.slice(0, 200), adset_id: adset.id, creative: JSON.stringify({ creative_id: cr.id }), status: "ACTIVE",
+    }, f));
+    ads.push(ad.id);
+    done.ad_ids = ads;
+  }
+  return { form_id: form.id, campaign_id: camp.id, adset_id: adset.id, ad_ids: ads, status: "PAUSED (chiến dịch)" };
+}
+
+async function defaultFetchImage(url: string): Promise<Buffer> {
+  if (!/^https:\/\/kavix\.vn\//.test(url)) throw new Error("Chỉ lấy ảnh từ kavix.vn");
+  const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  if (!r.ok) throw new Error(`Không tải được ảnh (${r.status})`);
+  const b = Buffer.from(await r.arrayBuffer());
+  if (b.length > 8_000_000) throw new Error("Ảnh quá 8 MB");
+  return b;
 }
 
 /** Đổi field_data của form Lead Ads sang lead KMC. Tên ô theo mẫu form Kavix (xem docs/v31/03_THU_VIEN_QUANG_CAO.md). */

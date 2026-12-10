@@ -7,7 +7,7 @@ import { researchAndPrepare } from "./research";
 import { proposeAdAction } from "./guard";
 import { uploadLeadConversions } from "./conversions";
 import { gadsConfigFromEnv, gadsMutate, opBudgetAmount, opCampaignStatus, opCreateSearchCampaign, opNegativeKeyword, type SearchCampaignPlan } from "./google";
-import { metaAdsConfigFromEnv, metaCreateCampaign, metaSetDailyBudget, metaSetStatus } from "./meta";
+import { metaAdsConfigFromEnv, metaCreateCampaign, metaCreateLeadAdsCampaign, metaSetDailyBudget, metaSetStatus, type MetaLeadAdsPlan } from "./meta";
 
 export const platformExecutor: Executor = async (a) => {
   if (a.platform === "google") {
@@ -27,6 +27,7 @@ export const platformExecutor: Executor = async (a) => {
   if (a.kind === "pause") return metaSetStatus(m, t, "PAUSED");
   if (a.kind === "enable") return metaSetStatus(m, t, "ACTIVE");
   if (a.kind === "set_daily_budget") return metaSetDailyBudget(m, t, Number(a.daily_budget_vnd));
+  if (a.kind === "create_campaign" && a.payload?.type === "lead_ads") return metaCreateLeadAdsCampaign(m, a.payload as unknown as MetaLeadAdsPlan);
   if (a.kind === "create_campaign") return metaCreateCampaign(m, a.payload as unknown as { name: string; objective: "OUTCOME_LEADS" });
   throw new Error(`Meta không hỗ trợ ${a.kind}`);
 };
