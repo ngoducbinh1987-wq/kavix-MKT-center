@@ -6,7 +6,7 @@ import { metaAdsConfigFromEnv, metaAdInsights, metaEntities, type MetaAdsConfig 
 import { ictDate } from "./guard";
 import type { PoolClient } from "pg";
 
-const EVERY_H = 6;
+const EVERY_H = 1; // CEO 10/12: kiểm tra chi phí, trạng thái chiến dịch mỗi giờ (Explorer: 2.880 thao tác/ngày, mỗi lần đồng bộ ~4 thao tác)
 type Row = { platform: "google" | "meta"; level: string; id: string; date: string; spend: number; impressions: number; clicks: number; conversions: number; leads: number };
 type Ent = { platform: "google" | "meta"; level: string; id: string; parent: string | null; campaign: string | null; name: string; status: string; meta: Record<string, unknown> };
 

@@ -35,7 +35,20 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
     const actions = (await c.query(
       `select a.id, a.platform, a.kind, a.status, a.reason, a.error, a.created_at, a.executed_at, p.status ap_status, p.id ap_id
          from kmc.ad_actions a left join kmc.approvals p on p.id = a.approval_id order by a.created_at desc limit 12`)).rows as { id: string; platform: string; kind: string; status: string; reason: string; error: string | null; created_at: Date; executed_at: Date | null; ap_status: string | null; ap_id: string | null }[];
-    return { caps, spent, integ, conv, camps, leads, actions };
+    // Bảng điều hành CEO: từ quảng cáo đến đơn hàng, 30 ngày, chỉ số liệu thật (Google Ads + CRM + sổ chi AI).
+    const k = (await c.query(
+      `with ad as (select coalesce(sum(spend_vnd),0) spend, coalesce(sum(clicks),0) clicks, coalesce(sum(impressions),0) impr, coalesce(sum(conversions),0) conv
+                     from kmc.ad_daily where platform = 'google' and level = 'campaign' and date >= current_date - 30),
+            l as (select count(*) n, count(*) filter (where stage in ('qualified','assigned','rfq','quoted','sample','negotiating','won')) q,
+                         count(*) filter (where lead_type = 'rfq' or stage in ('rfq','quoted','sample','negotiating','won')) rfq, count(*) filter (where stage = 'won') won
+                    from kmc.leads where not is_test and ad_platform = 'google' and created_at > now() - interval '30 days'),
+            o as (select count(*) n, coalesce(sum(o.actual_revenue),0) rev from kmc.orders o join kmc.leads ld on ld.id = o.lead_id
+                   where not ld.is_test and ld.ad_platform = 'google' and o.status = 'confirmed' and o.created_at > now() - interval '30 days'),
+            ai as (select coalesce(sum(cost_vnd),0) cost from kmc.llm_calls where created_at >= date_trunc('month', now()))
+       select ad.*, l.n leads, l.q qualified, l.rfq, l.won, o.n orders, o.rev, ai.cost ai_cost from ad, l, o, ai`).catch(() => ({ rows: [{}] }))).rows[0] as Record<string, string | number>;
+    const kw = (await c.query("select text, avg_monthly_searches, high_bid_vnd, intent from kmc.keyword_ideas where relevant order by avg_monthly_searches desc nulls last limit 12").catch(() => ({ rows: [] }))).rows as { text: string; avg_monthly_searches: number | null; high_bid_vnd: string | null; intent: string }[];
+    const kwLast = (await c.query("select value from kmc.org_settings where key = 'kw_research_last'")).rows[0]?.value as { at?: string; ideas?: number; relevant?: number; proposed?: number; error?: string | null } | undefined;
+    return { caps, spent, integ, conv, camps, leads, actions, k, kw, kwLast };
   });
   const isCeo = can(u.role, "budget.set");
   const plan = f120SearchPlan();
@@ -53,6 +66,34 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
         <div><span className="muted">Lead từ Google (30 ngày)</span><b>{lead("google")?.n ?? 0}</b><span className="muted">{lead("google")?.up ?? 0} đã gửi về Google</span></div>
         <div><span className="muted">Lead từ Meta (30 ngày)</span><b>{lead("meta")?.n ?? 0}</b></div>
       </div>
+
+      <section className="card">
+        <h3>Từ quảng cáo đến đơn hàng — Google, 30 ngày</h3>
+        {(() => {
+          const n = (x: unknown) => Number(x ?? 0);
+          const spend = n(d.k.spend), clicks = n(d.k.clicks), impr = n(d.k.impr), q = n(d.k.qualified), rev = n(d.k.rev);
+          const pct = (a: number, b: number) => (b > 0 ? `${((a / b) * 100).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%` : "—");
+          const per = (a: number, b: number) => (b > 0 ? vnd(a / b) : "—");
+          const rows: [string, string][] = [
+            ["Chi quảng cáo", vnd(spend)], ["Lượt bấm / hiển thị", `${clicks.toLocaleString("vi-VN")} / ${impr.toLocaleString("vi-VN")}`],
+            ["CTR (mục tiêu ≥ 7%)", pct(clicks, impr)], ["CPC", per(spend, clicks)],
+            ["Lead (CRM) / đủ điều kiện", `${n(d.k.leads)} / ${q}`], ["Tỷ lệ lead đủ điều kiện (mục tiêu ≥ 60%)", pct(q, n(d.k.leads))],
+            ["Chuyển đổi lead / lượt bấm (mục tiêu ≥ 5%)", pct(n(d.k.leads), clicks)], ["Chi / lead đủ điều kiện (mục tiêu ≤ 150.000 đ)", per(spend, q)],
+            ["Yêu cầu báo giá", String(n(d.k.rfq))], ["Đơn hàng / doanh thu", `${n(d.k.orders)} / ${vnd(rev)}`],
+            ["CPA (chi / đơn)", per(spend, n(d.k.orders))], ["ROAS", spend > 0 ? (rev / spend).toLocaleString("vi-VN", { maximumFractionDigits: 2 }) : "—"],
+            ["Chi phí AI vận hành tháng này", vnd(d.k.ai_cost)],
+          ];
+          return <table className="table"><tbody>{rows.map(([a, b]) => <tr key={a}><td>{a}</td><td><b>{b}</b></td></tr>)}</tbody></table>;
+        })()}
+        <p className="muted">Số liệu đồng bộ từ Google Ads mỗi giờ và từ CRM. Chưa có chiến dịch chạy thì để trống, không ước tính.</p>
+      </section>
+
+      <section className="card">
+        <h3>Từ khóa thật (Google Keyword Planner)</h3>
+        <p className="muted">{d.kwLast?.at ? <>Lần nghiên cứu gần nhất <When d={new Date(d.kwLast.at)} />: {d.kwLast.ideas ?? 0} ý tưởng, {d.kwLast.relevant ?? 0} đúng sản phẩm, {d.kwLast.proposed ?? 0} phiếu chiến dịch. {d.kwLast.error && <>Lỗi: {d.kwLast.error}</>}</> : "Chưa chạy (tự chạy 7 ngày/lần khi Google Ads API đã kết nối)."}</p>
+        {d.kw.length ? <table className="table"><thead><tr><th>Từ khóa</th><th>Lượt tìm/tháng</th><th>Giá đầu trang (cao)</th><th>Nhóm</th></tr></thead>
+          <tbody>{d.kw.map((r) => <tr key={r.text}><td>{r.text}</td><td>{r.avg_monthly_searches ?? "—"}</td><td>{r.high_bid_vnd ? vnd(r.high_bid_vnd) : "—"}</td><td>{r.intent}</td></tr>)}</tbody></table> : <Empty>Chưa có dữ liệu từ khóa.</Empty>}
+      </section>
 
       <section className="card">
         <h3>Kết nối Google Ads</h3>

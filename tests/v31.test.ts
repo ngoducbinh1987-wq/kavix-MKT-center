@@ -286,3 +286,48 @@ describe("Chiến dịch F120 từ thư viện + chuyển đổi Gửi form (CEO
     expect(await db((c) => uploadLeadConversions(c, org, cfg, { now: new Date(t0.getTime() + 8 * 3600_000), f }))).toMatchObject({ sent: 0 }); // không gửi lại
   });
 });
+
+describe("Nghiên cứu từ khóa thật + 4 chiến dịch 60/25/10/5", () => {
+  it("phân loại ý định, loại từ lạc đề; không có số liệu thật thì không chọn từ khóa", async () => {
+    const { intentOf, isRelevant, trialPlans } = await import("@/v31/ads/research");
+    expect(intentOf("giá cáp chống cháy 2x1.5")).toBe("mua");
+    expect(intentOf("cáp chống cháy chống nhiễu 2x1.5")).toBe("san_pham");
+    expect(intentOf("cáp kavix")).toBe("thuong_hieu");
+    expect(intentOf("đại lý cáp chống cháy")).toBe("dai_ly");
+    expect(isRelevant("cáp quang chống cháy")).toBe(false);
+    expect(isRelevant("dây tín hiệu báo cháy")).toBe(true);
+    const rows = [
+      { text: "giá cáp chống cháy", avg: 320, high: 9_000, intent: "mua" as const, relevant: true },
+      { text: "báo giá cáp tín hiệu báo cháy", avg: 40, high: 7_000, intent: "mua" as const, relevant: true },
+      { text: "cáp tín hiệu chống cháy 2x1.5", avg: 90, high: 5_000, intent: "san_pham" as const, relevant: true },
+      { text: "cáp chống cháy chống nhiễu 2x1.5", avg: 0, high: null, intent: "san_pham" as const, relevant: true },
+      { text: "cáp kavix", avg: null, high: null, intent: "thuong_hieu" as const, relevant: true },
+    ];
+    const p = trialPlans(rows, 100_000);
+    const by = Object.fromEntries(p.map((x) => [x.intent, x]));
+    expect(by.mua.plan.dailyBudgetVnd).toBe(60_000);
+    expect(by.san_pham.plan.dailyBudgetVnd).toBe(25_000);
+    expect(by.thuong_hieu.plan.dailyBudgetVnd).toBe(10_000);
+    expect(by.dai_ly.plan.dailyBudgetVnd).toBe(5_000);
+    expect(by.mua.plan.adGroups[0].keywords.map((k) => k.text)).toEqual(["giá cáp chống cháy", "báo giá cáp tín hiệu báo cháy"]);
+    expect(by.mua.plan.maxCpcVnd).toBe(9_000); // trung vị giá đầu trang cao của nhóm
+    expect(by.san_pham.plan.adGroups[0].keywords).toHaveLength(1); // 0 lượt tìm bị loại
+    expect(by.dai_ly.skipped).toMatch(/dữ liệu thật/);
+    expect(by.mua.plan.finalUrlSuffix).toContain("utm_campaign=kavix-mua");
+  });
+  it("chạy 7 ngày/lần, lưu từ khóa, chuẩn bị phiếu đúng 1 lần", async () => {
+    const { researchAndPrepare } = await import("@/v31/ads/research");
+    const cfg = { developerToken: "", clientId: "", clientSecret: "", refreshToken: "", customerId: "7874830498", loginCustomerId: null };
+    const ideas = async () => [{ text: "giá cáp chống cháy", avg: 320, competition: "HIGH", ci: 80, low: 3000, high: 9000 }, { text: "cáp quang", avg: 9000, competition: "LOW", ci: 1, low: 100, high: 500 }];
+    const plans: string[] = [];
+    const propose = async (pl: { name: string }) => { plans.push(pl.name); await db((c) => proposeAdAction(c, org, { platform: "google", kind: "create_campaign", payload: pl as unknown as Record<string, unknown>, reason: "thử nghiệm research", by: "agent:P3" })); };
+    const t = new Date("2026-12-11T01:00:00Z");
+    const r1 = await db((c) => researchAndPrepare(c, org, cfg, { ideas, propose }, t));
+    expect(r1).toMatchObject({ ran: true, ideas: 2, proposed: 1 });
+    expect(plans).toEqual(["KAVIX — Mua trực tiếp — Search"]);
+    const [kw] = await q<{ n: number }>(org, "select count(*)::int n from kmc.keyword_ideas where relevant");
+    expect(kw.n).toBe(1);
+    expect(await db((c) => researchAndPrepare(c, org, cfg, { ideas, propose }, new Date(t.getTime() + 86400_000)))).toMatchObject({ ran: false });
+    expect((await db((c) => researchAndPrepare(c, org, cfg, { ideas, propose }, new Date(t.getTime() + 8 * 86400_000)))).proposed).toBe(0); // đã có phiếu
+  });
+});

@@ -3,6 +3,8 @@ import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste } from "./waste";
+import { researchAndPrepare } from "./research";
+import { proposeAdAction } from "./guard";
 import { uploadLeadConversions } from "./conversions";
 import { gadsConfigFromEnv, gadsMutate, opBudgetAmount, opCampaignStatus, opCreateSearchCampaign, opNegativeKeyword, type SearchCampaignPlan } from "./google";
 import { metaAdsConfigFromEnv, metaCreateCampaign, metaSetDailyBudget, metaSetStatus } from "./meta";
@@ -29,7 +31,7 @@ export const platformExecutor: Executor = async (a) => {
   throw new Error(`Meta không hỗ trợ ${a.kind}`);
 };
 
-export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executor; sync?: boolean } = {}) {
+export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executor; sync?: boolean; research?: boolean } = {}) {
   const now = opts.now ?? new Date();
   const ctx = { orgId, actor: "system:ads", role: "kmc_worker" as const };
   const synced = opts.sync === false ? [] : await syncAds(orgId, { now });
@@ -38,6 +40,14 @@ export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executo
     const day = ictDate(now);
     const ran = (await c.query("select value->>'day' d from kmc.org_settings where key = 'ads_waste_last'")).rows[0]?.d;
     const waste = ran === day ? null : await proposeWaste(c, orgId, now);
+    // V3.1: nghiên cứu từ khóa thật mỗi 7 ngày + chuẩn bị 4 chiến dịch thử nghiệm (phiếu CEO duyệt; Google kiểm tra thử trước khi gửi duyệt).
+    const gr = opts.research === false ? null : gadsConfigFromEnv();
+    const research = gr ? await researchAndPrepare(c, orgId, gr, {
+      propose: async (plan, reason) => {
+        await gadsMutate(gr, opCreateSearchCampaign(gr, plan), { validateOnly: true });
+        return proposeAdAction(c, orgId, { platform: "google", kind: "create_campaign", payload: plan as unknown as Record<string, unknown>, reason, by: "agent:P3" });
+      },
+    }, now).catch((e) => ({ ran: false, error: (e as Error).message.slice(0, 300) })) : null;
     if (waste) await c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'ads_waste_last',$2,'approved','system:ads')
                               on conflict (org_id, key) do update set value = excluded.value, updated_at = now()`, [orgId, JSON.stringify({ day, ...waste })]);
     const pending = (await c.query(`select a.id from kmc.ad_actions a left join kmc.approvals p on p.id = a.approval_id
@@ -58,6 +68,6 @@ export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executo
         await c.query(`update kmc.org_settings set value = value || jsonb_build_object('last_error', $1::text, 'error_at', $2::text) where key = 'gads_conversion'`, [(e as Error).message.slice(0, 300), now.toISOString()]);
       }
     }
-    return { synced, paused: paused.length, waste, executed, blocked: results.filter((x) => !x.done).length, conversions };
+    return { synced, paused: paused.length, waste, research, executed, blocked: results.filter((x) => !x.done).length, conversions };
   });
 }
