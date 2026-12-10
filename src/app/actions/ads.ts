@@ -104,7 +104,7 @@ export async function subscribeLeadgenAction() {
   const u = await requireAction("integration.manage");
   const m = metaAdsConfigFromEnv();
   if (!m) return back(null, "Chưa kết nối Meta");
-  const base = "https://kavix-mkt-center.vercel.app" /* địa chỉ chính thức của KMC; Meta gọi về đây */ || (process.env.APP_URL ?? "").replace(/\/$/, "");
+  const base = (process.env.APP_URL || "https://kavix-mkt-center.vercel.app").replace(/\/$/, "");
   try { await metaSubscribeAppWebhook(`${base}/api/webhooks/meta-leadgen`); }
   catch (e) { return back(null, `Meta báo lỗi khi khai báo webhook của ứng dụng: ${(e as Error).message.slice(0, 300)}`); }
   try { await metaSubscribeLeadgen(m); }
