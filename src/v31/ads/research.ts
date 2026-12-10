@@ -88,8 +88,9 @@ export function trialPlans(rows: { text: string; avg: number | null; high: numbe
 
 /** Chạy mỗi 7 ngày khi Google Ads API đã kết nối: lấy ý tưởng từ khóa thật, lưu, rồi chuẩn bị 4 phiếu tạo chiến dịch (chỉ 1 lần, khi chưa có). */
 export async function researchAndPrepare(c: PoolClient, orgId: string, cfg: GadsConfig, deps: { ideas?: typeof keywordIdeas; propose: (plan: SearchCampaignPlan, reason: string) => Promise<unknown> }, now = new Date()) {
-  const last = (await c.query("select value from kmc.org_settings where key = 'kw_research_last'")).rows[0]?.value as { at?: string } | undefined;
-  if (last?.at && now.getTime() - new Date(last.at).getTime() < 7 * 86400_000) return { ran: false };
+  const last = (await c.query("select value from kmc.org_settings where key = 'kw_research_last'")).rows[0]?.value as { at?: string; error?: string | null } | undefined;
+  // Thành công: 7 ngày/lần. Lỗi (vd. Google chưa cấp quyền Basic): thử lại sau 6 giờ.
+  if (last?.at && now.getTime() - new Date(last.at).getTime() < (last.error ? 6 * 3600_000 : 7 * 86400_000)) return { ran: false };
   let ideas: Idea[] = [], error: string | null = null;
   try { ideas = await (deps.ideas ?? keywordIdeas)(cfg, SEEDS); await saveIdeas(c, orgId, ideas); } catch (e) { error = (e as Error).message.slice(0, 300); }
   const rows = (await c.query("select text, avg_monthly_searches avg, high_bid_vnd::float high, intent, relevant from kmc.keyword_ideas")).rows;
