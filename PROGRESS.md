@@ -20,7 +20,16 @@ Trọng tâm 90 ngày: **cáp tín hiệu PCCC KAVIX (dòng F120)**.
 
 ## Kế hoạch và tiến độ
 - [x] P0 Rà soát
-- [ ] P0 Ads engine (Google Ads API v26, Meta Marketing API v25): đọc, phát hiện lãng phí, thay đổi qua duyệt, trần cứng
-- [ ] P0 Lead-to-Deal: phân nhóm, ưu tiên, mã nhấp, chuyển Sales, nhắc SLA, Lead Ads → CRM
-- [ ] P0 Landing page + thư viện quảng cáo (chỉ thông tin đã duyệt)
-- [ ] P1 Phương án ngân sách 10/20/30 triệu, dashboard CEO, danh sách CEO cần xử lý
+- [x] P0 Ads engine (mã + kiểm thử với máy chủ giả; **chưa gọi API thật** vì thiếu khóa): Google Ads API v26 (GAQL đọc chiến dịch/từ khóa/cụm tìm kiếm, tạo chiến dịch Search nguyên khối ở trạng thái tạm dừng, tạm dừng/bật, ngân sách, phủ định); Meta Marketing API v25 (đọc mức quảng cáo, gộp nhóm/chiến dịch, tạo chiến dịch tạm dừng, tạm dừng/bật, ngân sách). Cổng an toàn: duyệt CEO + khớp nội dung + trần ngày/tháng riêng Google/Meta + kill switch; giảm chi làm ngay; chạm trần tháng tự dừng. Luật lãng phí waste-v1 theo lead CRM.
+- [x] P0 Lead-to-Deal: phân nhóm, ưu tiên, SLA 15 phút/2 giờ/24 giờ, nhắc 3 lần (Sales → Sales + CEO → CEO), mốc chuyển Sales và liên hệ lần đầu, mã nhấp quảng cáo gắn chiến dịch, Facebook Lead Ads → CRM (webhook có ký).
+- [x] P0 Thư viện quảng cáo + bố cục trang đích (dự thảo, chờ duyệt): docs/v31/02, 03
+- [x] P1 3 phương án ngân sách (giả định có ghi rõ): docs/v31/04; danh sách CEO: docs/v31/05
+- [ ] P1 Dashboard CEO theo kinh doanh (ngân sách, lead, báo giá, deal, doanh thu, chi/cơ hội)
+- [ ] P1 Single-pass Expert Engine + benchmark 50 nhiệm vụ (mục 12)
+- [ ] Lên production (chờ CEO duyệt mục 1 danh sách CEO)
+
+## Kiểm thử
+297/297 (thêm 10 bài V3.1: tests/v31.test.ts). Staging: migration 0031 lên/xuống/lên đạt. Build đạt.
+
+## Điểm nghiệm thu có bằng chứng (thang V3.1): ~28/100
+Chưa có chiến dịch, lead, deal thật → các mục kinh doanh gần 0. Không tự nâng điểm.
