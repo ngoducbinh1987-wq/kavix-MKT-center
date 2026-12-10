@@ -2,7 +2,7 @@
 /**
  * Plugin Name: KAVIX → AI Marketing Center (webhook form)
  * Description: Gửi bản sao các form CF7 "Nhận báo giá KAVIX" (483), "Đăng ký làm đại lý" (640), "Đăng ký dự án" (641), "Liên hệ" (86) sang KAVIX AI Marketing Center qua webhook có ký HMAC. Không thay đổi form, không gửi gì cho khách.
- * Version: 0.3.0
+ * Version: 0.4.0
  * Author: KAVIX
  *
  * Cấu hình: Cài đặt → KAVIX Webhook (URL + khóa bí mật, khóa lưu ở wp_options, autoload=no, không hiển thị lại).
@@ -17,6 +17,9 @@ const KAVIX_KMC_FORMS = [
     641 => 'project',            // Đăng ký dự án
     86  => 'contact',            // Form trang Liên hệ
 ];
+
+// Mã theo dõi lưu 90 ngày để gắn khách với quảng cáo: UTM + mã nhấp Google (gclid/gbraid/wbraid) + Meta (fbclid).
+const KAVIX_KMC_TRACK_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id', 'gclid', 'gbraid', 'wbraid', 'fbclid'];
 
 const KAVIX_KMC_DEFAULT_URL = 'https://kavix-mkt-center.vercel.app/api/webhooks/website_form?org=kavix';
 
@@ -71,7 +74,7 @@ add_action('wpcf7_mail_sent', function ($form) {
             'need' => trim('Đối tượng: ' . $g('customer-type') . "\nKhối lượng dự kiến: " . $g('estimated-length') . "\nCông trình: " . $g('project-name') . "\n" . sanitize_textarea_field((string) ($d['your-message'] ?? ''))),
         ];
     }
-    // Các form hiện CHƯA có ô đồng ý xử lý dữ liệu → consent=false. Thêm [acceptance] vào form để có consent rõ ràng.
+    // Ô đồng ý: [acceptance acceptance-consent] trong form (form 86 có từ 0.4.0). Form chưa có ô → consent=false.
     $payload['consent'] = !empty($d['acceptance-consent']);
     $payload['page_url'] = mb_substr(esc_url_raw((string) $sub->get_meta('url')), 0, 500);
     // CRM từ chối (422) nếu chữ quá dài → cắt bớt để không mất khách.
@@ -80,8 +83,8 @@ add_action('wpcf7_mail_sent', function ($form) {
     }
     $payload['submitted_at'] = gmdate('c');
     $payload['utm'] = [];
-    foreach (['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as $u) {
-        if (!empty($_COOKIE['kavix_' . $u])) { $payload['utm'][$u] = sanitize_text_field(wp_unslash($_COOKIE['kavix_' . $u])); }
+    foreach (KAVIX_KMC_TRACK_KEYS as $u) {
+        if (!empty($_COOKIE['kavix_' . $u])) { $payload['utm'][$u] = mb_substr(sanitize_text_field(wp_unslash($_COOKIE['kavix_' . $u])), 0, 200); }
     }
     // Deterministic event id: retries of the same submission are de-duplicated by the app.
     $payload['event_id'] = 'cf7-' . $id . '-' . substr(hash('sha256', $sub->get_meta('timestamp') . '|' . $payload['phone'] . '|' . $payload['email']), 0, 32);
@@ -106,14 +109,24 @@ function kavix_kmc_send(array $payload, int $attempt) {
 }
 add_action('kavix_kmc_retry', 'kavix_kmc_send', 10, 2);
 
-// Keep UTM parameters for 30 days so the lead can be attributed (first-party cookie, no personal data).
+// Giữ mã theo dõi 90 ngày (cookie của chính kavix.vn, không chứa dữ liệu cá nhân).
+// Ghi 2 lớp: PHP khi trang không lấy từ cache, và JS ở chân trang vì LiteSpeed Cache trả trang tĩnh (PHP không chạy).
 add_action('init', function () {
-    foreach (['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as $u) {
-        if (!empty($_GET[$u]) && !headers_sent()) {
-            setcookie('kavix_' . $u, substr(sanitize_text_field(wp_unslash($_GET[$u])), 0, 100), time() + 30 * DAY_IN_SECONDS, COOKIEPATH ?: '/', '', is_ssl(), true);
+    if (headers_sent()) { return; }
+    foreach (KAVIX_KMC_TRACK_KEYS as $u) {
+        if (!empty($_GET[$u])) {
+            setcookie('kavix_' . $u, substr(sanitize_text_field(wp_unslash($_GET[$u])), 0, 200), [
+                'expires' => time() + 90 * DAY_IN_SECONDS, 'path' => '/', 'secure' => is_ssl(), 'httponly' => false, 'samesite' => 'Lax',
+            ]);
         }
     }
 });
+
+add_action('wp_footer', function () {
+    $keys = wp_json_encode(KAVIX_KMC_TRACK_KEYS);
+    echo "<script>(function(){try{var q=new URLSearchParams(location.search),k=" . $keys . ",s=location.protocol==='https:'?';secure':'';"
+        . "for(var i=0;i<k.length;i++){var v=q.get(k[i]);if(v){document.cookie='kavix_'+k[i]+'='+encodeURIComponent(v.slice(0,200))+';max-age=7776000;path=/;samesite=lax'+s;}}}catch(e){}})();</script>\n";
+}, 99);
 
 // ---------------------------------------------------------------- settings page (admins only)
 add_action('admin_menu', function () {
@@ -136,7 +149,7 @@ function kavix_kmc_settings_page() {
     $has = strlen(kavix_kmc_secret()) >= 32;
     echo '<div class="wrap"><h1>KAVIX → AI Marketing Center</h1>';
     if ($msg) { echo '<div class="notice notice-info"><p>' . esc_html($msg) . '</p></div>'; }
-    echo '<p>Gửi bản sao form 483 (báo giá), 640 (đại lý), 641 (dự án), 86 (liên hệ) sang hệ thống CRM nội bộ. Không thay đổi form, không gửi gì cho khách.</p>';
+    echo '<p>Gửi bản sao form 483 (báo giá), 640 (đại lý), 641 (dự án), 86 (liên hệ) sang hệ thống CRM nội bộ, kèm UTM và mã nhấp quảng cáo (gclid/fbclid). Không gửi gì cho khách.</p>';
     echo '<form method="post">';
     wp_nonce_field('kavix_kmc_save');
     echo '<table class="form-table"><tr><th><label for="kavix_kmc_url">URL webhook</label></th><td><input type="url" class="regular-text code" id="kavix_kmc_url" name="kavix_kmc_url" value="' . esc_attr(kavix_kmc_url()) . '"' . (defined('KAVIX_KMC_WEBHOOK_URL') ? ' disabled' : '') . '></td></tr>';

@@ -29,7 +29,7 @@ Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, kh�
 
 ## 4. Nối form kavix.vn
 1. Sao lưu kavix.vn (All-in-One WP Migration → Xuất → Tệp) trước khi bật plugin.
-2. Plugin `kavix-kmc-webhook` 0.2.0: gói tại `https://kavix-mkt-center.vercel.app/downloads/kavix-kmc-webhook-0.2.0.zip` (sha256 `dde9bdb5…8b8097`, mã nguồn `integrations/wordpress/`). Cài: `wp plugin install <url>` hoặc Plugin → Cài mới → Tải lên.
+2. Plugin `kavix-kmc-webhook` 0.4.0 (10/12/2026: thêm gclid/gbraid/wbraid/fbclid/utm_id, cookie 90 ngày ghi bằng JS vì LiteSpeed Cache): gói tại `https://kavix-mkt-center.vercel.app/downloads/kavix-kmc-webhook-0.4.0.zip` (mã nguồn `integrations/wordpress/`, mã nguồn `integrations/wordpress/`). Cài: `wp plugin install <url>` hoặc Plugin → Cài mới → Tải lên.
 3. Kích hoạt → Cài đặt → KAVIX Webhook → dán `WEBHOOK_SECRET_WEBSITE_FORM` (giống trên Vercel). Chưa có khóa thì plugin không gửi gì.
 4. Thử: gửi 1 form nội bộ có ghi "TEST NỘI BỘ" → lead xuất hiện ở CRM → Lead; trang KAVIX Webhook hiện "HTTP 200".
 5. Gỡ: tắt plugin (form vẫn gửi email như cũ).

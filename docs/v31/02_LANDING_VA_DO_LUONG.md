@@ -21,7 +21,7 @@ Trạng thái: **DỰ THẢO, chưa sửa kavix.vn.** Khi CEO duyệt nội dung
 7. **Câu hỏi thường gặp:** chỉ trả lời từ catalogue.
 
 ## Theo dõi nguồn và chuyển đổi
-- Form web gửi kèm `utm_*`, `gclid`, `gbraid`, `wbraid`, `fbclid` (plugin `kavix-kmc-webhook` cần thêm 5 ô ẩn này). KMC đã tự đọc các mã này và gắn lead vào chiến dịch (V3.1).
+- Form web gửi kèm `utm_*`, `gclid`, `gbraid`, `wbraid`, `fbclid` (plugin `kavix-kmc-webhook` 0.4.0 lưu các mã này vào cookie và gửi kèm lead, 10/12/2026). KMC đã tự đọc các mã này và gắn lead vào chiến dịch (V3.1).
 - **GTM:** sự kiện `generate_lead` khi form gửi thành công. Gửi kèm `event_id` = mã sự kiện form, dùng cho chống đếm trùng.
 - **Google Ads:** chuyển đổi "Gửi form" nhập từ GA4. Không tạo thêm thẻ chuyển đổi Google Ads riêng cho cùng sự kiện, để không đếm hai lần.
 - **Meta:** Pixel đếm `Lead` trên trình duyệt; Conversions API gửi cùng `event_id` từ máy chủ, Meta tự gộp trùng. Lead Ads vào thẳng CRM qua webhook (V3.1, đã viết).
