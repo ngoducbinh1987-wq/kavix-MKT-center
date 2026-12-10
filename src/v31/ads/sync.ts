@@ -47,6 +47,9 @@ export async function pullGoogle(cfg: GadsConfig, from: string, to: string, f: t
   type S = { campaign: { id: string }; adGroup: { id: string }; searchTermView: { searchTerm: string }; segments: { date: string }; metrics: C["metrics"] };
   const ents: Ent[] = [], rows: Row[] = [];
   const m = (x: C["metrics"]) => ({ spend: toVnd(x.costMicros), impressions: Number(x.impressions ?? 0), clicks: Number(x.clicks ?? 0), conversions: Number(x.conversions ?? 0), leads: 0 });
+  // Danh sách chiến dịch KHÔNG kèm ngày: chiến dịch tạm dừng / chưa có lượt hiển thị vẫn phải hiện (GAQL có segments.date bỏ qua chúng).
+  for (const r of await gadsSearch<Omit<C, "segments" | "metrics">>(cfg, Q.campaignList, f)) ents.push({ platform: "google", level: "campaign", id: r.campaign.id, parent: null, campaign: r.campaign.id, name: r.campaign.name, status: r.campaign.status,
+    meta: { daily_budget_vnd: toVnd(r.campaignBudget?.amountMicros), budget_id: r.campaign.campaignBudget?.split("/").pop() ?? null } });
   for (const r of await gadsSearch<C>(cfg, Q.campaigns(from, to), f)) {
     ents.push({ platform: "google", level: "campaign", id: r.campaign.id, parent: null, campaign: r.campaign.id, name: r.campaign.name, status: r.campaign.status,
       meta: { daily_budget_vnd: toVnd(r.campaignBudget?.amountMicros), budget_id: r.campaign.campaignBudget?.split("/").pop() ?? null } });
