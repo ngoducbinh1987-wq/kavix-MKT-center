@@ -123,9 +123,39 @@ export async function reportCosts(orgId: string, pos: Position, companyId: strin
   return whole;
 }
 
+/** Mã nhân sự Paperclip ↔ vị trí, đọc từ biến PAPERCLIP_AGENT_IDS do lệnh `kavix noi-that` đặt ở Vercel:
+    {"company_id":"…","agents":{"P1":"…",…}}. Chỉ có mã, không có khóa. Thay cho `npm run v3:link` khi không vào được DB từ máy chủ Paperclip. */
+export function agentIdsFromEnv(raw = process.env.PAPERCLIP_AGENT_IDS): { companyId: string | null; agents: [string, string][] } {
+  let j: unknown;
+  try { j = JSON.parse(raw ?? "{}"); } catch { return { companyId: null, agents: [] }; }
+  const o = (j && typeof j === "object" ? j : {}) as { company_id?: unknown; agents?: unknown };
+  const companyId = typeof o.company_id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(o.company_id) ? o.company_id : null;
+  const agents = Object.entries(o.agents && typeof o.agents === "object" ? (o.agents as Record<string, unknown>) : {})
+    .filter((e): e is [string, string] => /^P[1-7]$/.test(e[0]) && typeof e[1] === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(e[1]));
+  return { companyId, agents };
+}
+
+/** Ghi liên kết nhân sự từ biến môi trường (chỉ ghi khi khác). Trả số dòng đã thêm/sửa. */
+export async function ensureAgentLinks(orgId: string, raw = process.env.PAPERCLIP_AGENT_IDS): Promise<number> {
+  const { companyId, agents } = agentIdsFromEnv(raw);
+  if (!agents.length) return 0;
+  const meta = JSON.stringify(companyId ? { company_id: companyId, source: "env" } : { source: "env" });
+  return withOrg(W(orgId), async (c) => {
+    let n = 0;
+    for (const [pid, id] of agents) n += (await c.query(
+      `insert into kmc.external_links (org_id, system, kind, external_id, local_ref, meta) values ($1,'paperclip','agent',$2,$3,$4::jsonb)
+       on conflict (org_id, system, kind, external_id) do update set local_ref = excluded.local_ref, meta = kmc.external_links.meta || excluded.meta, updated_at = now()
+       where kmc.external_links.local_ref is distinct from excluded.local_ref or not (kmc.external_links.meta @> excluded.meta)`,
+      [orgId, id, pid, meta])).rowCount ?? 0;
+    return n;
+  });
+}
+
 /** Một nhịp của Paperclip. Idempotent theo runId. */
 export async function handleHeartbeat(orgId: string, h: HeartbeatInput, opts: { api?: PaperclipApi | null; windowMs?: number; maxTasks?: number } = {}): Promise<HeartbeatResult> {
-  const link = await withOrg(W(orgId), async (c) => (await c.query("select local_ref, meta from kmc.external_links where system = 'paperclip' and kind = 'agent' and external_id = $1", [h.agentId])).rows[0]);
+  const findLink = () => withOrg(W(orgId), async (c) => (await c.query("select local_ref, meta from kmc.external_links where system = 'paperclip' and kind = 'agent' and external_id = $1", [h.agentId])).rows[0]);
+  let link = await findLink();
+  if (!link && (await ensureAgentLinks(orgId))) link = await findLink();
   const pos = link ? positionById(link.local_ref) : null;
   const planner = await currentPlanner(orgId);
   const accept = !!pos && planner !== "kmc";

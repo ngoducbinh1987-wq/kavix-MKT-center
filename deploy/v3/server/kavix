@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lenh quan tri may chu KAVIX chay thu: kavix kiemtra | matkhau | ai | ai-giahan [so ngay] | ai-tat | facebook | facebook-tat | saoluu | capnhat   (noi bo: caddy, guard)
+# Lenh quan tri may chu KAVIX chay thu: kavix kiemtra | matkhau | ai | ai-giahan [so ngay] | ai-tat | facebook | facebook-tat | noi-that | noi-thu | saoluu | capnhat   (noi bo: caddy, guard)
 set -Eeuo pipefail
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 cd /
@@ -90,6 +90,85 @@ end $$;
 SQL
 }
 
+# ---- Noi Paperclip + n8n vao he thong that (CEO duyet 10/12/2026) ----
+PCBIN=/opt/kavix/paperclip/node_modules/.bin/paperclipai
+N8BIN=/opt/kavix/n8n/node_modules/.bin/n8n
+runas() { local u=$1 d=$2 e=$3; shift 3; systemd-run -q --pipe --wait --collect -p User="$u" -p WorkingDirectory="$d" -p EnvironmentFile="$e" "$@" </dev/null; }
+upq() { for _ in $(seq 90); do curl -fsS -m 3 -o /dev/null "$1" 2>/dev/null && return 0; sleep 2; done; return 1; }
+pc_restore() { systemctl stop kavix-pc-init 2>/dev/null || true; systemctl start kavix-paperclip 2>/dev/null || true; systemctl start caddy 2>/dev/null || true; }
+# Tro 7 nhan su Paperclip + 8 workflow n8n vao KMC o dia chi $1 (ma nhip $2, ma n8n $3). Khoa nhan su giu nguyen.
+repoint() {
+  local url=$1 pct=$2 nt=$3 w=/var/lib/kavix-n8n ok=0
+  echo "  Paperclip: tro 7 nhan su vao $url"
+  # Che do quan tri noi bo chi bat trong luc sua, va tat cong web luc do de khong ai ben ngoai vao duoc.
+  trap pc_restore EXIT
+  systemctl stop caddy kavix-paperclip
+  systemctl stop kavix-pc-init 2>/dev/null || true; systemctl reset-failed kavix-pc-init 2>/dev/null || true
+  systemd-run -q --unit=kavix-pc-init -p User=kavix-pc -p WorkingDirectory=/var/lib/kavix-pc -p EnvironmentFile=$ETC/pc.base.env \
+    -p Environment=PAPERCLIP_DEPLOYMENT_MODE=local_trusted -p Environment=PAPERCLIP_BIND=loopback $NODE $PCBIN run --no-repair
+  if upq http://127.0.0.1:3100/api/health; then
+    install -m 600 $ETC/link.json /var/lib/kavix-pc/link.json; chown kavix-pc: /var/lib/kavix-pc/link.json
+    (umask 077; printf 'PAPERCLIP_URL=http://127.0.0.1:3100\nKMC_URL=%s\nV3_PAPERCLIP_TOKEN=%s\n' "$url" "$pct" > $ETC/prov.env)
+    runas kavix-pc /var/lib/kavix-pc $ETC/prov.env $NODE $APP/integrations/paperclip/provision.mjs /var/lib/kavix-pc/link.json >> /var/log/kavix-noi.log 2>&1 && ok=1
+    rm -f $ETC/prov.env
+    [ $ok = 1 ] && install -o root -g root -m 600 /var/lib/kavix-pc/link.json $ETC/link.json
+    rm -f /var/lib/kavix-pc/link.json
+  fi
+  pc_restore; trap - EXIT
+  [ $ok = 1 ] || { echo "LOI: khong sua duoc Paperclip (xem /var/log/kavix-noi.log, journalctl -u kavix-pc-init)"; return 1; }
+  upq http://127.0.0.1:3100/api/health || { echo "LOI: Paperclip khong len lai"; return 1; }
+  echo "  n8n: tro 8 workflow vao $url"
+  systemctl stop kavix-n8n
+  sed -i "s#^KMC_URL=.*#KMC_URL=$url#" $ETC/n8n.env
+  (umask 077; NT=$nt python3 -c 'import json,os
+print(json.dumps([{"id":"kmcAutomation01","name":"KMC automation","type":"httpHeaderAuth","data":{"name":"Authorization","value":"Bearer "+os.environ["NT"]}}]))' > $w/cred.json)
+  chown kavix-n8n: $w/cred.json
+  runas kavix-n8n $w $ETC/n8n.env $NODE $N8BIN import:credentials --input=$w/cred.json >> /var/log/kavix-noi.log 2>&1 || { rm -f $w/cred.json; systemctl start kavix-n8n; echo "LOI: khong doi duoc ma n8n"; return 1; }
+  rm -f $w/cred.json
+  systemctl start kavix-n8n
+  upq http://127.0.0.1:5678/healthz || { echo "LOI: n8n khong len lai"; return 1; }
+}
+# Ban thu tam dung / chay lai (giu khoa AI, giu du lieu)
+test_pause() { db kmc "insert into kmc.control_flags (org_id, scope, active, reason, set_by, set_at) select id, 'all', $1, '$2', 'system:kavix-cli', now() from kmc.organizations where slug = 'kavix' on conflict (org_id, scope) do update set active = excluded.active, reason = excluded.reason, set_by = excluded.set_by, set_at = now()" >/dev/null; }
+# Vercel: kiem tra ma + tim du an (check) hoac dat 5 bien moi truong (set). Ma Vercel chi nam trong bien VT cua lenh nay, khong ghi ra dia.
+vercel_py() {
+  python3 -I - "$@" <<'PY'
+import json, os, sys, urllib.request, urllib.error
+mode, proj = sys.argv[1], sys.argv[2]
+T = os.environ["VT"]
+def call(m, u, b=None):
+    r = urllib.request.Request(os.environ.get("VERCEL_API", "https://api.vercel.com") + u, method=m, data=None if b is None else json.dumps(b).encode(),
+                               headers={"Authorization": "Bearer " + T, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(r, timeout=30) as x: return x.status, json.loads(x.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b"{}")
+        except Exception: return e.code, {}
+    except Exception as e: sys.exit("Khong goi duoc Vercel: %s" % e)
+q = None
+s, _ = call("GET", "/v9/projects/%s" % proj)
+if s == 200: q = ""
+elif s in (401, 403) and not call("GET", "/v2/teams")[0] == 200: sys.exit("Ma Vercel bi tu choi (ma %s). Tao ma moi roi chay lai." % s)
+else:
+    s2, t = call("GET", "/v2/teams?limit=50")
+    for tm in (t.get("teams") or []):
+        if call("GET", "/v9/projects/%s?teamId=%s" % (proj, tm["id"]))[0] == 200: q = "teamId=" + tm["id"]; break
+if q is None: sys.exit("Ma Vercel nay khong thay du an %s. Khi tao ma, chon dung nhom (team) chua du an." % proj)
+if mode == "check": print("  Vercel: thay du an %s" % proj); sys.exit(0)
+link = json.load(open("/etc/kavix/link.json"))
+keys = {k: v["key"] for k, v in link["agents"].items()}
+ids = {"company_id": link["company_id"], "agents": {k: v["id"] for k, v in link["agents"].items()}}
+if len(keys) != 7 or not all(keys.values()): sys.exit("Thieu khoa nhan su Paperclip trong /etc/kavix/link.json")
+env = [("V3_PAPERCLIP_TOKEN", os.environ["PC_T"]), ("V3_AUTOMATION_TOKEN", os.environ["N8_T"]), ("PAPERCLIP_API_URL", os.environ["PC_URL"]),
+       ("PAPERCLIP_AGENT_KEYS", json.dumps(keys, separators=(",", ":"))), ("PAPERCLIP_AGENT_IDS", json.dumps(ids, separators=(",", ":")))]
+body = [{"key": k, "value": v, "type": "encrypted", "target": ["production"], "comment": "KMC V3 noi Paperclip/n8n (kavix noi-that)"} for k, v in env]
+s, r = call("POST", "/v10/projects/%s/env?upsert=true%s" % (proj, ("&" + q) if q else ""), body)
+if s not in (200, 201) or r.get("failed"):
+    sys.exit("Vercel khong nhan bien (ma %s): %s" % (s, json.dumps(r.get("failed") or r.get("error"), ensure_ascii=False)[:300]))
+print("  Vercel: da dat 5 bien cho he thong that (%s)" % ", ".join(k for k, _ in env))
+PY
+}
+
 case "${1:-kiemtra}" in
   caddy) caddy_write ;;
 
@@ -169,6 +248,39 @@ sys.exit(1 if m else 0)' || exit 1
 
   facebook-tat) (umask 077; : > $ETC/fb.env); restart_kmc; echo "DA NGAT FACEBOOK." ;;
 
+  noi-that) # CEO duyet 10/12/2026: noi Paperclip + n8n cua may chu nay vao he thong that (Vercel + Supabase), KMC that thuc thi
+    PROD=${2:-https://kavix-mkt-center.vercel.app}; PROD=${PROD%/}; VPROJ=${3:-kavix-mkt-center}
+    [[ $PROD =~ ^https://[A-Za-z0-9.-]+$ ]] || { echo "Dia chi he thong that khong dung"; exit 1; }
+    [ -s $ETC/link.json ] || { echo "Chua co 7 nhan su Paperclip. Chay: sudo kavix capnhat"; exit 1; }
+    grep -q '^KMC_URL=' $ETC/n8n.env || { echo "May chu chua co ban moi. Chay: sudo kavix capnhat"; exit 1; }
+    curl -fsS -m 20 -o /dev/null "$PROD/api/health" || { echo "Khong vao duoc he thong that $PROD"; exit 1; }
+    echo "NOI PAPERCLIP + n8n VAO HE THONG THAT: $PROD"
+    echo "Dan MA VERCEL (vercel.com > Account Settings > Tokens > Create). Khong hien chu la dung."
+    read -rsp "Ma: " VT; echo
+    VT=$(printf '%s' "$VT" | tr -d '[:space:]'); export VT
+    [ ${#VT} -ge 20 ] || { echo "Ma qua ngan"; exit 1; }
+    vercel_py check "$VPROJ" || exit 1
+    [ -s $ETC/prod.env ] && . $ETC/prod.env
+    PROD_PC_TOKEN=${PROD_PC_TOKEN:-$(openssl rand -hex 32)}; PROD_N8N_TOKEN=${PROD_N8N_TOKEN:-$(openssl rand -hex 32)}
+    (umask 077; printf 'PROD_URL=%s\nPROD_PC_TOKEN=%s\nPROD_N8N_TOKEN=%s\n' "$PROD" "$PROD_PC_TOKEN" "$PROD_N8N_TOKEN" > $ETC/prod.env)
+    PC_T=$PROD_PC_TOKEN N8_T=$PROD_N8N_TOKEN PC_URL="https://$HOST:8443" vercel_py set "$VPROJ" || exit 1
+    unset VT
+    repoint "$PROD" "$PROD_PC_TOKEN" "$PROD_N8N_TOKEN" || exit 1
+    test_pause true 'Da noi Paperclip/n8n vao he thong that (kavix noi-that); ban thu tam dung de khong chay trung'
+    db kmc "insert into kmc.audit_logs (org_id, actor, action, detail) select id, 'system:kavix-cli', 'v3.connect_production', jsonb_build_object('kmc_url', '$PROD') from kmc.organizations where slug = 'kavix'" >/dev/null || true
+    echo
+    echo "XONG PHAN MAY CHU. Paperclip va n8n da tro vao $PROD."
+    echo "Ban thu (KMC tren may nay) da tam dung, khoa AI giu nguyen."
+    echo "Bao Claude: \"da noi\" de Claude cap nhat he thong that va chuyen dieu phoi sang Paperclip."
+    echo "Quay lai nhu cu: sudo kavix noi-thu" ;;
+
+  noi-thu) # tro Paperclip + n8n ve KMC ban thu tren may nay (lui lai noi-that)
+    . $ETC/secrets
+    repoint http://127.0.0.1:3000 "$PC_TOKEN" "$N8N_TOKEN" || exit 1
+    rm -f $ETC/prod.env
+    test_pause false 'Da tro Paperclip/n8n ve ban thu (kavix noi-thu)'
+    echo "DA TRO VE BAN THU. Bao Claude de he thong that dung lai KMC tu dieu phoi." ;;
+
   saoluu)
     d=/var/backups/kavix; s=$(date +%Y%m%d-%H%M)
     mkdir -p $d; chmod 700 $d; umask 077
@@ -198,10 +310,11 @@ sys.exit(1 if m else 0)' || exit 1
     t "Chi 5 cong mo ra ngoai" "[ -z \"\$(ss -Hltn | awk '{print \$4}' | grep -vE '^127\\.|^\\[::1\\]|^\\[::ffff:127\\.' | grep -vE ':(22|80|443|8443|9443)\$')\" ]"
     if [ -s $ETC/ai.env ]; then echo "  AI: BAT, tu tat $(date -d @"$(cat $ETC/ai.until 2>/dev/null || echo 0)" '+%H:%M %d/%m'), thang nay $(db kmc "select spent::int || ' / ' || limit_amount::int || ' d' from kmc.budgets where scope = 'ai:month' order by period_start desc limit 1")"; else echo "  AI: TAT"; fi
     if [ -s $ETC/fb.env ]; then echo "  Facebook: DA KET NOI"; else echo "  Facebook: CHUA KET NOI"; fi
+    if [ -s $ETC/prod.env ]; then echo "  Paperclip + n8n: NOI VAO HE THONG THAT $(. $ETC/prod.env; echo "$PROD_URL"); ban thu tam dung"; else echo "  Paperclip + n8n: noi vao ban thu tren may nay"; fi
     echo "  Dieu phoi: $(db kmc "select value->>'orchestrator' from kmc.org_settings where key = 'v3'")"
     free -m | awk '/Mem:/{print "  RAM " $3 " / " $2 " MB"}'
     df -h / | awk 'NR==2{print "  O dia " $3 " / " $2}'
     exit $bad ;;
 
-  *) echo "kavix kiemtra | matkhau | ai | ai-giahan [so ngay] | ai-tat | facebook | facebook-tat | saoluu | capnhat"; exit 1 ;;
+  *) echo "kavix kiemtra | matkhau | ai | ai-giahan [so ngay] | ai-tat | facebook | facebook-tat | noi-that | noi-thu | saoluu | capnhat"; exit 1 ;;
 esac

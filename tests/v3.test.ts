@@ -15,7 +15,7 @@ import { assertWorthSpending } from "@/v3/value";
 import { nextBudgetDay, runOnceFor, runOnce, fireSchedules } from "@/worker/runner";
 import { tick } from "@/worker/tick";
 import { currentPlanner } from "@/v3/orchestrator";
-import { handleHeartbeat, openFromIssue, parseMarker, syncIssues, reportCosts, type PaperclipApi } from "@/v3/paperclip";
+import { handleHeartbeat, openFromIssue, parseMarker, syncIssues, reportCosts, agentIdsFromEnv, ensureAgentLinks, type PaperclipApi } from "@/v3/paperclip";
 import { POST_ACTIONS, GET_ACTIONS, classifyNews, auditPage, newLines, pageText, decideByRegistry } from "@/v3/automation";
 import { bearerOk } from "@/v3/auth";
 import { remember, recall } from "@/v3/memory";
@@ -218,6 +218,21 @@ describe("Một bộ điều phối duy nhất", () => {
     expect(one.status).toBe("done");
     expect((await handleHeartbeat(org, { agentId: AG, runId: "r-1" }, { api: null, maxTasks: 0 })).status).toBe("duplicate");
     expect((await handleHeartbeat(org, { agentId: "khong-co", runId: "r-2" }, { api: null })).status).toBe("ignored");
+  });
+  it("nối hệ thống thật: mã nhân sự lấy từ PAPERCLIP_AGENT_IDS (không có khóa); dữ liệu bẩn bị loại; ghi lại không tạo dòng mới", async () => {
+    const P2 = "22222222-2222-4222-8222-222222222222";
+    expect(agentIdsFromEnv("không phải JSON").agents).toEqual([]);
+    expect(agentIdsFromEnv(JSON.stringify({ company_id: "c 1;drop", agents: { P2, P9: "x", P1: 5, P3: "a'b" } }))).toEqual({ companyId: null, agents: [["P2", P2]] });
+    const raw = JSON.stringify({ company_id: "c2", agents: { P2 } });
+    expect(await ensureAgentLinks(org, raw)).toBe(1);
+    expect(await ensureAgentLinks(org, raw)).toBe(0);
+    expect(await q(org, "select local_ref, meta->>'company_id' c from kmc.external_links where external_id = $1", [P2])).toEqual([{ local_ref: "P2", c: "c2" }]);
+    await setV3({ ...V3_ON, orchestrator: "paperclip" });
+    const P5 = "55555555-5555-4555-8555-555555555555";
+    const prev = process.env.PAPERCLIP_AGENT_IDS;
+    process.env.PAPERCLIP_AGENT_IDS = JSON.stringify({ company_id: "c2", agents: { P5 } });
+    try { expect(await handleHeartbeat(org, { agentId: P5, runId: "r-env" }, { api: null, maxTasks: 0 })).toMatchObject({ status: "done", position: "P5" }); }
+    finally { if (prev === undefined) delete process.env.PAPERCLIP_AGENT_IDS; else process.env.PAPERCLIP_AGENT_IDS = prev; }
   });
   it("phiếu chỉ mở quy trình trong quyền vị trí, đúng một lần; phiếu tự do → CMO phân rã (W10)", async () => {
     expect(parseMarker('Tìm [kmc:W15 {"province":"Hà Nội","category":"nha_thau_pccc"}]')).toEqual({ workflow: "W15", params: { province: "Hà Nội", category: "nha_thau_pccc" } });

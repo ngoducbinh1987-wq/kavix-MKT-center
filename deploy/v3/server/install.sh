@@ -63,6 +63,8 @@ main() {
   fi
   # shellcheck disable=SC1091
   . $ETC/secrets
+  # Da noi Paperclip + n8n vao he thong that (kavix noi-that) thi cap nhat giu nguyen ket noi do
+  PROD_URL=""; PROD_N8N_TOKEN=""; [ -s $ETC/prod.env ] && . $ETC/prod.env
   HOST=${KAVIX_HOST:-$(cat $ETC/host 2>/dev/null || true)}
   if [ -z "$HOST" ]; then
     IP=$(curl -4fsS -m 15 https://api.ipify.org || ip -4 route get 1.1.1.1 | sed -nE 's/.* src ([0-9.]+).*/\1/p')
@@ -181,7 +183,7 @@ N8N_BLOCK_ENV_ACCESS_IN_NODE=false
 N8N_RUNNERS_ENABLED=true
 GENERIC_TIMEZONE=Asia/Ho_Chi_Minh
 EXECUTIONS_DATA_MAX_AGE=168
-KMC_URL=http://127.0.0.1:3000
+KMC_URL=${PROD_URL:-http://127.0.0.1:3000}
 X
       printf 'header = "Authorization: Bearer %s"\nurl = "http://127.0.0.1:3000/api/cron/tick"\nmax-time = 310\nsilent\nfail\noutput = "/dev/null"\n' "$CRON_TOKEN" > $ETC/tick.curl
     )
@@ -253,7 +255,7 @@ json.dump({"company_id":d["company_id"],"agents":{k:{"id":v["id"],"key":""} for 
   local w=/var/lib/kavix-n8n
   mkdir -p $w/wf
   cp $APP/integrations/n8n/workflows/N0*.json $w/wf/
-  (umask 077; N8N_TOKEN=$N8N_TOKEN python3 -c 'import json,os
+  (umask 077; N8N_TOKEN=${PROD_N8N_TOKEN:-$N8N_TOKEN} python3 -c 'import json,os
 print(json.dumps([{"id":"kmcAutomation01","name":"KMC automation","type":"httpHeaderAuth","data":{"name":"Authorization","value":"Bearer "+os.environ["N8N_TOKEN"]}}]))' > $w/cred.json)
   chown -R kavix-n8n: $w/wf $w/cred.json
   run kavix-n8n $w $ETC/n8n.env $NODE $n8 import:credentials --input=$w/cred.json
