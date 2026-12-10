@@ -126,9 +126,10 @@ export const GET_ACTIONS: Record<string, (c: PoolClient, orgId: string) => Promi
       approvals_pending: await one("select count(*) n from kmc.approvals where status = 'pending' and expires_at > now()"),
       cost_unknown: await one("select count(*) n from kmc.cost_reservations where status = 'unknown'"),
       kill_switch: await one("select count(*) n from kmc.control_flags where scope = 'all' and active"),
+      engine_limit_min: engineLimitMin((await c.query("select value->>'orchestrator' o, (value->>'enabled')::boolean e from kmc.org_settings where key = 'v3'")).rows.some((r) => r.e && r.o === "paperclip")),
     };
     const alerts = [
-      ...(s.engine_min_ago !== null && s.engine_min_ago > 60 ? [`Vòng tự chủ ngừng ${s.engine_min_ago} phút`] : []),
+      ...(s.engine_min_ago !== null && s.engine_min_ago > s.engine_limit_min ? [`Vòng tự chủ ngừng ${s.engine_min_ago} phút`] : []),
       ...(s.leads_overdue ? [`${s.leads_overdue} lead quá hạn liên hệ`] : []),
       ...(s.dead_letters ? [`${s.dead_letters} mục lỗi hẳn chờ xử lý`] : []),
       ...(s.cost_unknown ? ["Có lượt gọi AI chưa rõ chi phí — AI đang tạm dừng"] : []),
@@ -136,6 +137,19 @@ export const GET_ACTIONS: Record<string, (c: PoolClient, orgId: string) => Promi
     return { ...s, ok: alerts.length === 0, alerts };
   },
 };
+
+/** Ngưỡng báo "vòng tự chủ ngừng" (phút). KMC tự điều phối: vòng chạy 15 phút/lần → báo sau 60 phút.
+    Paperclip điều phối: vòng mở theo nhịp CMO "5 6-22/2" giờ Việt Nam (integrations/paperclip/provision.mjs) → chỉ báo khi
+    nhịp gần nhất đã qua 30 phút mà vòng chưa chạy từ lúc đó; ban đêm không báo. */
+export function engineLimitMin(paperclip: boolean, now = new Date()): number {
+  if (!paperclip) return 60;
+  const vn = new Date(now.getTime() + 7 * 3600_000);
+  const mins = vn.getUTCHours() * 60 + vn.getUTCMinutes();
+  const beats = [6, 8, 10, 12, 14, 16, 18, 20, 22].map((h) => h * 60 + 5);
+  const last = beats.filter((b) => b <= mins).pop();
+  const since = last === undefined ? mins + 24 * 60 - beats[beats.length - 1] : mins - last;
+  return since + (since >= 30 ? 10 : 130);
+}
 
 /** Quy trình n8n được phép kích hoạt theo sự kiện (không quy trình nào liên hệ khách / đăng bài) + trần lần/ngày. */
 const TRIGGERABLE: Record<string, number> = { W15: 3, W19: 2, W21: 3, W17: 6 };

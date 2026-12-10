@@ -16,7 +16,7 @@ import { nextBudgetDay, runOnceFor, runOnce, fireSchedules } from "@/worker/runn
 import { tick } from "@/worker/tick";
 import { currentPlanner } from "@/v3/orchestrator";
 import { handleHeartbeat, openFromIssue, parseMarker, syncIssues, reportCosts, agentIdsFromEnv, ensureAgentLinks, type PaperclipApi } from "@/v3/paperclip";
-import { POST_ACTIONS, GET_ACTIONS, classifyNews, auditPage, newLines, pageText, decideByRegistry } from "@/v3/automation";
+import { POST_ACTIONS, GET_ACTIONS, classifyNews, auditPage, newLines, pageText, decideByRegistry, engineLimitMin } from "@/v3/automation";
 import { bearerOk } from "@/v3/auth";
 import { remember, recall } from "@/v3/memory";
 import { packFromMemory } from "@/agents/article_research";
@@ -514,5 +514,20 @@ describe("Sửa lỗi nêu trong hồ sơ đánh giá 08/12/2026", () => {
       expect((await q(org, "select 1 from kmc.approvals where target_id = $1 and status = 'pending'", [run.rootId])).length).toBe(0);
       expect((await q(org, "select 1 from kmc.a01_decisions where task_id = $1", [run.rootId])).length).toBe(n0);
     }
+  });
+});
+
+describe("Cảnh báo vòng tự chủ khi Paperclip điều phối", () => {
+  const at = (h: number, m: number) => new Date(Date.UTC(2026, 11, 10, h - 7, m));
+  it("KMC tự điều phối: 60 phút", () => expect(engineLimitMin(false, at(20, 0))).toBe(60));
+  it("đúng nhịp thì không báo; lỡ nhịp quá 30 phút thì báo; ban đêm không báo", () => {
+    // 21:00, nhịp 20:05 đã chạy → vòng chạy cách 55 phút < ngưỡng 65
+    expect(engineLimitMin(true, at(21, 0))).toBe(65);
+    // 21:00, nhịp 20:05 lỡ → vòng gần nhất 18:05 = 175 phút > 65 → báo
+    expect(175 > engineLimitMin(true, at(21, 0))).toBe(true);
+    // 20:20: nhịp 20:05 mới qua 15 phút → chưa báo dù vòng gần nhất 18:05 (135 phút)
+    expect(135 > engineLimitMin(true, at(20, 20))).toBe(false);
+    // 03:00 đêm: nhịp gần nhất 22:05 hôm trước (295 phút) → ngưỡng 305, không báo
+    expect(engineLimitMin(true, at(3, 0))).toBe(305);
   });
 });
