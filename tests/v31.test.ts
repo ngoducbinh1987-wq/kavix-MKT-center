@@ -1,0 +1,191 @@
+/* KMC V3.1 — Lead-to-Deal + Ads engine. Postgres thật; Google Ads / Meta là máy chủ giả (không gọi ra ngoài, không chi tiền). */
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { createHmac } from "node:crypto";
+import { withOrg, closePool } from "@/lib/db";
+import { resetDb, makeUser, q, asDefiner } from "./helpers";
+import { classifyLead, slaMinutes } from "@/v31/leads/classify";
+import { remindOverdueLeads } from "@/v31/leads/sla";
+import { ingestInboundLead, changeLeadStage, InboundLeadSchema } from "@/core/leads";
+import { opCreateSearchCampaign, opNegativeKeyword, gadsSearch, type SearchCampaignPlan } from "@/v31/ads/google";
+import { verifyMetaSignature, metaLeadToInbound } from "@/v31/ads/meta";
+import { pullMeta, rollup } from "@/v31/ads/sync";
+import { proposeAdAction, runAdAction, overspendPauses } from "@/v31/ads/guard";
+import { findWaste } from "@/v31/ads/waste";
+import { adsCycle } from "@/v31/ads/runner";
+
+let org = "", ceo = "", sales = "";
+const db = <T,>(f: Parameters<typeof withOrg<T>>[1]) => withOrg<T>({ orgId: org, actor: "system:test", role: "kmc_worker" }, f);
+const lead = (over: Record<string, unknown>) => InboundLeadSchema.parse({ event_id: `ev-${Math.random().toString(36).slice(2, 10)}`, form: "contact", consent: true, ...over });
+const budget = (scope: string, limit: number) => asDefiner((c) => c.query(
+  "insert into kmc.budgets (org_id, scope, limit_amount, period_start, approved_by) values ($1,$2,$3,'2026-12-01','ceo:test')", [org, scope, limit]));
+const approve = (id: string) => asDefiner((c) => c.query("update kmc.approvals set status = 'approved', approver_id = $2, decided_at = now() where id = $1", [id, ceo]));
+
+beforeAll(async () => {
+  org = await resetDb();
+  ceo = await makeUser(org, "ceo@v31.test", "ceo", { salesLead: true });
+  sales = await makeUser(org, "sales@v31.test", "sales", { provinces: ["Hà Nội"] });
+});
+afterAll(async () => { await closePool(); });
+
+describe("Lead-to-Deal: phân loại bằng luật", () => {
+  it("nhà thầu xin báo giá có số lượng → Gấp; đại lý → Quan tâm; mã nhấp Google/Meta", () => {
+    const a = classifyLead({ form: "rfq", need: "Nhà thầu PCCC cần báo giá 2000m cáp tín hiệu chống cháy cho dự án chung cư", utm: { gclid: "Cj0KCQiA_abc123", utm_campaign: "pccc-search", utm_id: "123456" } });
+    expect(a).toMatchObject({ segment: "nha_thau", priority: "hot", ad_platform: "google", ad_campaign_external_id: "123456", utm_campaign: "pccc-search" });
+    expect(a.click_ids).toEqual({ gclid: "Cj0KCQiA_abc123" });
+    const b = classifyLead({ form: "dealer_application", need: "Cửa hàng điện muốn làm đại lý", page_url: "https://kavix.vn/dai-ly/?fbclid=IwAR0xyz987" });
+    expect(b).toMatchObject({ segment: "dai_ly", priority: "warm", ad_platform: "meta" });
+    expect(classifyLead({ form: "dealer_application", need: "Công ty là nhà phân phối vật tư điện miền Bắc" }).segment).toBe("npp");
+    expect(classifyLead({ form: "contact", need: "Xin chào" })).toMatchObject({ segment: "khac", priority: "cold", ad_platform: null });
+    // mã nhấp chứa ký tự lạ bị bỏ (không đưa rác vào CRM)
+    expect(classifyLead({ form: "contact", utm: { gclid: "<script>" } }).click_ids).toEqual({});
+    expect(slaMinutes("hot", null)).toBe(15);
+    expect(slaMinutes("hot", { priority_minutes: { hot: 30 } })).toBe(30);
+    expect(slaMinutes("hot", { priority_minutes: { hot: 1 } })).toBe(15);
+  });
+
+  it("lead vào CRM: chia Sales đúng tỉnh, hạn liên hệ theo ưu tiên, nhắc quá hạn 3 lần rồi dừng; liên hệ xong thì hết nhắc", async () => {
+    const r = await db((c) => ingestInboundLead(c, org, "website_form", "h1", lead({ form: "rfq", province: "Hà Nội", phone: "0912345678", need: "Báo giá gấp 500 m cáp báo cháy", utm: { fbclid: "IwAR0abcdef" } })));
+    const [l] = await q<{ segment: string; priority: string; ad_platform: string; sales_owner: string; mins: number; handoff: boolean }>(org,
+      "select segment, priority, ad_platform, sales_owner, round(extract(epoch from sla_due_at - created_at)/60)::int mins, handoff_at is not null handoff from kmc.leads where id = $1", [r.leadId]);
+    expect(l).toMatchObject({ priority: "hot", ad_platform: "meta", sales_owner: sales, mins: 15, handoff: true });
+    const n1 = await q<{ title: string }>(org, "select title from kmc.notifications where user_id = $1 and kind = 'lead_assigned'", [sales]);
+    expect(n1[0].title).toMatch(/^\[Gấp\] Lead mới/);
+    const t0 = Date.now();
+    const at = (m: number) => new Date(t0 + m * 60_000);
+    expect(await db((c) => remindOverdueLeads(c, org, at(10)))).toBe(0);
+    expect(await db((c) => remindOverdueLeads(c, org, at(16)))).toBe(1);    // lần 1: Sales
+    expect(await db((c) => remindOverdueLeads(c, org, at(20)))).toBe(0);    // chưa tới lần 2
+    expect(await db((c) => remindOverdueLeads(c, org, at(31)))).toBe(1);    // lần 2: Sales + CEO
+    expect(await db((c) => remindOverdueLeads(c, org, at(46)))).toBe(1);    // lần 3: CEO
+    expect(await db((c) => remindOverdueLeads(c, org, at(300)))).toBe(0);   // dừng
+    const sla = await q<{ user_id: string }>(org, "select user_id from kmc.notifications where dedupe_key like $1", [`lead:${r.leadId}:sla:%`]);
+    expect(sla.filter((x) => x.user_id === sales)).toHaveLength(2);
+    expect(sla.filter((x) => x.user_id === ceo)).toHaveLength(2);
+    await db((c) => changeLeadStage(c, { userId: sales, role: "sales", orgId: org }, r.leadId!, "qualifying", "Đã gọi"));
+    const [f] = await q<{ ok: boolean }>(org, "select first_contact_at is not null ok from kmc.leads where id = $1", [r.leadId]);
+    expect(f.ok).toBe(true);
+  });
+});
+
+describe("Google Ads: dựng lệnh đúng chuẩn, chiến dịch mới luôn tạm dừng", () => {
+  const plan: SearchCampaignPlan = {
+    name: "KAVIX — Cáp tín hiệu PCCC — Search", dailyBudgetVnd: 300_000, maxCpcVnd: 8_000, finalUrl: "https://kavix.vn/cap-tin-hieu-pccc/",
+    geoTargetConstants: ["geoTargetConstants/2704"], languageConstants: ["languageConstants/1040"], negatives: ["tuyển dụng", "miễn phí"],
+    adGroups: [{ name: "Cáp tín hiệu PCCC", keywords: [{ text: "cáp tín hiệu chống cháy", match: "PHRASE" }], headlines: ["Cáp Tín Hiệu PCCC KAVIX", "Báo Giá Trong Ngày", "Nhà Máy BMT Sản Xuất"], descriptions: ["Cáp tín hiệu chống cháy cho hệ thống báo cháy. Gửi yêu cầu để nhận báo giá.", "Hồ sơ kỹ thuật đầy đủ."] }],
+  };
+  it("một lô nguyên khối: ngân sách → chiến dịch PAUSED → tiêu chí → nhóm → từ khóa → quảng cáo", () => {
+    const ops = opCreateSearchCampaign({ customerId: "7874830498" }, plan) as Record<string, any>[];
+    expect(ops[1].campaignOperation.create).toMatchObject({ status: "PAUSED", advertisingChannelType: "SEARCH", networkSettings: { targetContentNetwork: false } });
+    expect(ops[0].campaignBudgetOperation.create.amountMicros).toBe("300000000000");
+    expect(ops.filter((o) => o.campaignCriterionOperation?.create?.negative)).toHaveLength(2);
+    expect(ops.at(-1)!.adGroupAdOperation.create.ad.finalUrls).toEqual(["https://kavix.vn/cap-tin-hieu-pccc/"]);
+  });
+  it("chặn: trang đích ngoài kavix.vn, tiêu đề > 30 ký tự, phủ định rỗng", () => {
+    expect(() => opCreateSearchCampaign({ customerId: "1" }, { ...plan, finalUrl: "https://evil.example/" })).toThrow(/kavix\.vn/);
+    expect(() => opCreateSearchCampaign({ customerId: "1" }, { ...plan, adGroups: [{ ...plan.adGroups[0], headlines: ["x".repeat(31), "a", "b"] }] })).toThrow(/30 ký tự/);
+    expect(() => opNegativeKeyword({ customerId: "1" }, "123", " ")).toThrow();
+  });
+  it("đọc GAQL tự lật trang, gửi developer-token", async () => {
+    const seen: Record<string, string>[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      if (String(url).includes("oauth2")) return new Response(JSON.stringify({ access_token: "at", expires_in: 3600 }));
+      seen.push(init.headers as Record<string, string>);
+      const b = JSON.parse(String(init.body));
+      return new Response(JSON.stringify(b.pageToken ? { results: [{ n: 2 }] } : { results: [{ n: 1 }], nextPageToken: "p2" }));
+    }) as unknown as typeof fetch;
+    const rows = await gadsSearch({ developerToken: "dev", clientId: "c", clientSecret: "s", refreshToken: "r", customerId: "7874830498", loginCustomerId: null }, "SELECT x", f);
+    expect(rows).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(seen[0]["developer-token"]).toBe("dev");
+  });
+});
+
+describe("Cổng an toàn quảng cáo: duyệt + trần cứng + kill switch", () => {
+  const exec = async () => ({ ok: true });
+  it("tăng chi: chờ duyệt → chưa có trần thì chặn → có trần thì chạy → vượt trần ngày thì chặn; giảm chi chạy ngay", async () => {
+    await asDefiner((c) => c.query("insert into kmc.ad_entities (org_id, platform, level, external_id, campaign_external_id, name, status, meta) values ($1,'google','campaign','111','111','A','ENABLED','{\"daily_budget_vnd\":200000}'),($1,'google','campaign','222','222','B','PAUSED','{\"daily_budget_vnd\":150000}')", [org]));
+    const p1 = await db((c) => proposeAdAction(c, org, { platform: "google", kind: "enable", target: "222", reason: "Bật chiến dịch B sau khi CEO duyệt", by: "agent:P3" }));
+    expect(p1.approvalId).toBeTruthy();
+    expect(await db((c) => runAdAction(c, org, p1.id, exec))).toMatchObject({ done: false, code: "APPROVAL_REQUIRED" });
+    await approve(p1.approvalId!);
+    expect(await db((c) => runAdAction(c, org, p1.id, exec))).toMatchObject({ done: false, code: "NO_BUDGET" });
+    // đề xuất y hệt khi bản cũ còn mở → dùng lại, không tạo phiếu duyệt thứ hai
+    expect(await db((c) => proposeAdAction(c, org, { platform: "google", kind: "enable", target: "222", reason: "Bật lại", by: "agent:P3" }))).toMatchObject({ id: p1.id, duplicate: true });
+    await budget("ads:google:day", 300_000); await budget("ads:google:month", 9_000_000);
+    expect(await db((c) => runAdAction(c, org, p1.id, exec))).toMatchObject({ done: false, code: "DAY_CAP" }); // 200k + 150k > 300k, vẫn chờ
+    await asDefiner((c) => c.query("update kmc.budgets set limit_amount = 400000 where scope = 'ads:google:day'"));
+    const p3 = p1;
+    expect(await db((c) => runAdAction(c, org, p3.id, exec))).toMatchObject({ done: true });
+    const [ap] = await q<{ status: string }>(org, "select status from kmc.approvals where id = $1", [p3.approvalId]);
+    expect(ap.status).toBe("used");
+    // kill switch quảng cáo: chặn tăng chi, vẫn cho tạm dừng
+    await asDefiner((c) => c.query("update kmc.control_flags set active = true, reason = 'test' where org_id = $1 and scope = 'ads'", [org]));
+    const p4 = await db((c) => proposeAdAction(c, org, { platform: "google", kind: "set_daily_budget", target: "111", dailyBudgetVnd: 100_000, payload: { budget_id: "9" }, reason: "Giảm ngân sách A", by: "agent:P1" }));
+    await approve(p4.approvalId!);
+    expect(await db((c) => runAdAction(c, org, p4.id, exec))).toMatchObject({ done: false, code: "KILL_SWITCH" });
+    const p5 = await db((c) => proposeAdAction(c, org, { platform: "google", kind: "pause", target: "111", reason: "Tạm dừng A", by: "agent:P7" }));
+    expect(p5.approvalId).toBeNull();
+    expect(await db((c) => runAdAction(c, org, p5.id, exec))).toMatchObject({ done: true });
+    await asDefiner((c) => c.query("update kmc.control_flags set active = false where org_id = $1 and scope = 'ads'", [org]));
+    // sửa nội dung sau khi duyệt → không chạy
+    const p6 = await db((c) => proposeAdAction(c, org, { platform: "google", kind: "enable", target: "111", reason: "Bật lại A", by: "agent:P1" }));
+    await approve(p6.approvalId!);
+    await asDefiner((c) => c.query("update kmc.ad_actions set payload = '{\"x\":1}' where id = $1", [p6.id]));
+    expect(await db((c) => runAdAction(c, org, p6.id, exec))).toMatchObject({ done: false, code: "HASH_MISMATCH" });
+  });
+  it("chi tháng chạm trần → tự đề xuất tạm dừng mọi chiến dịch đang chạy; vòng quảng cáo thực hiện ngay", async () => {
+    await asDefiner((c) => c.query("insert into kmc.ad_daily (org_id, platform, level, external_id, date, spend_vnd) values ($1,'google','campaign','222','2026-12-05',9100000)", [org]));
+    const ids = await db((c) => overspendPauses(c, org, "google", new Date("2026-12-10T05:00:00Z")));
+    expect(ids).toHaveLength(1); // chỉ A đang ở trạng thái chạy theo lần đồng bộ gần nhất
+    const calls: string[] = [];
+    const r = await adsCycle(org, { now: new Date("2026-12-10T05:00:00Z"), sync: false, exec: async (a) => { calls.push(`${a.kind}:${a.target_external_id}`); return {}; } });
+    expect(calls).toContain("pause:111");
+    expect(calls.some((x) => x.startsWith("enable") || x.startsWith("set_daily_budget"))).toBe(false); // chạm trần tháng: không tăng chi
+    expect(r.executed).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("Luật chi lãng phí (theo lead thật)", () => {
+  it("phủ định cụm tìm kiếm lạc đề, chỉ xem lại cụm có từ sản phẩm, tạm dừng quảng cáo Meta; không đụng cái có lead", () => {
+    const base = { campaign: "111", conversions: 0, platformLeads: 0, crmLeads: 0, targetCpl: null };
+    const f = findWaste([
+      { ...base, platform: "google", level: "search_term", id: "a", name: "tuyển dụng thợ điện", spend: 350_000 },
+      { ...base, platform: "google", level: "search_term", id: "b", name: "cáp chống cháy giá rẻ", spend: 350_000 },
+      { ...base, platform: "meta", level: "ad", id: "c", name: "QC 1", spend: 400_000 },
+      { ...base, platform: "meta", level: "ad", id: "d", name: "QC 2", spend: 900_000, crmLeads: 1 },
+      { ...base, platform: "google", level: "search_term", id: "e", name: "xyz", spend: 100_000 },
+      { ...base, platform: "meta", level: "ad", id: "g", name: "QC 3", spend: 400_000, targetCpl: 200_000 },
+    ]);
+    expect(f.map((x) => `${x.row.id}:${x.action}`)).toEqual(["a:add_negative_keyword", "b:review", "c:pause"]);
+  });
+});
+
+describe("Meta: Lead Ads và đồng bộ", () => {
+  it("chữ ký webhook đúng/sai; lead đổi đúng sang CRM, email sai bị bỏ", () => {
+    process.env.META_APP_SECRET = "sec";
+    const raw = '{"a":1}';
+    expect(verifyMetaSignature(raw, "sha256=" + createHmac("sha256", "sec").update(raw).digest("hex"))).toBe(true);
+    expect(verifyMetaSignature(raw, "sha256=00")).toBe(false);
+    const x = metaLeadToInbound({ id: "9001", created_time: "2026-12-10T01:00:00+0000", campaign_id: "777", field_data: [
+      { name: "full_name", values: ["Anh Tuấn"] }, { name: "phone_number", values: ["0912000111"] }, { name: "email", values: ["không phải email"] },
+      { name: "ban_la", values: ["Đại lý"] }, { name: "tinh_thanh", values: ["Bắc Ninh"] }] });
+    expect(InboundLeadSchema.parse(x)).toMatchObject({ event_id: "meta_lead:9001", form: "dealer_application", email: null, utm: { utm_source: "facebook", utm_id: "777" } });
+  });
+  it("đồng bộ Meta: mức quảng cáo → gộp nhóm và chiến dịch theo ngày; từ chối tài khoản không phải VND", async () => {
+    const cfg = { token: "t", adAccountId: "1439239198376791", pageId: null, pageToken: null, canWrite: false };
+    const mk = (currency: string) => (async (url: URL | string) => {
+      const u = new URL(String(url));
+      if (u.pathname.endsWith("/campaigns")) return new Response(JSON.stringify({ data: [{ id: "c1", name: "C", effective_status: "ACTIVE", daily_budget: "200000" }] }));
+      if (u.pathname.endsWith("/adsets")) return new Response(JSON.stringify({ data: [{ id: "s1", name: "S", effective_status: "ACTIVE", campaign_id: "c1" }] }));
+      if (u.pathname.endsWith("/insights")) return new Response(JSON.stringify({ data: [
+        { date_start: "2026-12-09", ad_id: "a1", ad_name: "A1", adset_id: "s1", campaign_id: "c1", spend: "100", clicks: "2", actions: [{ action_type: "lead", value: "1" }] },
+        { date_start: "2026-12-09", ad_id: "a2", ad_name: "A2", adset_id: "s1", campaign_id: "c1", spend: "50", clicks: "1" }] }));
+      return new Response(JSON.stringify({ currency }));
+    }) as unknown as typeof fetch;
+    const r = await pullMeta(cfg, "2026-12-01", "2026-12-10", mk("VND"));
+    const camp = r.rows.find((x) => x.level === "campaign")!;
+    expect(camp).toMatchObject({ id: "c1", spend: 150, clicks: 3, leads: 1 });
+    expect(r.ents.find((e) => e.level === "campaign")!.meta).toMatchObject({ daily_budget_vnd: 200000 });
+    await expect(pullMeta(cfg, "2026-12-01", "2026-12-10", mk("USD"))).rejects.toThrow(/VND/);
+    expect(rollup([], () => "x", "campaign")).toEqual([]);
+  });
+});

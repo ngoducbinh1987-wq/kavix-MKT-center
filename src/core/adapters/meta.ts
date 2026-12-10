@@ -4,7 +4,8 @@
  *  Nothing here creates, edits or pays for ads. */
 import type { MetricRow } from "./google";
 
-export const GRAPH = "https://graph.facebook.com/v21.0";
+// v21.0 bị Meta gỡ ngày 21/01/2027 → dùng v25.0 (ổn định).
+export const GRAPH = `https://graph.facebook.com/${(process.env.META_API_VERSION ?? "v25.0").trim()}`;
 
 export interface MetaConfig { token: string; adAccountId: string }
 
