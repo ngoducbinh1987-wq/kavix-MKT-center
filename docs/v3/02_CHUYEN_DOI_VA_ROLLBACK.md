@@ -1,6 +1,14 @@
 # KMC V3.0 — Chuyển đổi production và rollback
 
-Chưa làm bước nào dưới đây trên production. Cần CEO duyệt. Thứ tự bắt buộc.
+Thứ tự bắt buộc.
+
+**Trạng thái production (CEO duyệt 09/12/2026: chuyển sang V3, KMC điều phối):**
+- Bước 1 xong 09/12 09:2x: bản sao toàn bộ `kmc` + `kmc_meta` trong schema `kmc_bak_20261209` (64 bảng, 18.212 dòng, khớp 100%).
+- Bước 2 xong 09/12: migration 0030 (staging up/down/up đạt; production 11 thành viên, 7 vị trí, tổng trần 2.000.000 đ; cố vấn bảo mật Supabase 0 cảnh báo).
+- Bước 3 xong 09/12: `dev` = 1458897 (v3 gộp dev, giữ sửa lỗi f9cad84). Kiểm thử 284/284, build đạt.
+- Bước 4 xong 10/12 17:4x: `org_settings.v3` bật (orchestrator = kmc), A01 bật lại, 8 lịch cũ bật lại, gỡ dừng khẩn cấp `all`. 12 việc đánh giá V2.3 (benchmark W16, thi W23) đã hủy.
+- Bước 5: đang theo dõi 48 giờ. Bước 6–9 (Paperclip, n8n) chưa làm.
+- Lùi về trạng thái dừng: bật lại `control_flags` scope `all`. Lùi về V2.3: `org_settings.v3.enabled = false`.
 
 | # | Việc | Kiểm tra xong khi | Lùi lại |
 |---|---|---|---|
