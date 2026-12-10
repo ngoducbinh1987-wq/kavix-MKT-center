@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { withOrg, withSystem } from "@/lib/db";
 import { sha256 } from "@/lib/util";
 import { InboundLeadSchema, ingestInboundLead } from "@/core/leads";
-import { metaAdsConfigFromEnv, metaFetchLead, metaLeadToInbound, verifyMetaSignature } from "@/v31/ads/meta";
+import { metaAdsConfigFromEnv, metaFetchLead, metaLeadToInbound, metaWebhookVerifyToken, verifyMetaSignature } from "@/v31/ads/meta";
 import { kickAfterResponse } from "@/worker/kick-after";
 
 /* V3.1 — Facebook Lead Ads → CRM KMC trong vài giây. Meta gọi webhook "leadgen" của trang Kavix Việt Nam.
@@ -12,7 +12,7 @@ import { kickAfterResponse } from "@/worker/kick-after";
 
 export async function GET(req: Request) {
   const u = new URL(req.url);
-  const want = process.env.META_WEBHOOK_VERIFY_TOKEN ?? "";
+  const want = metaWebhookVerifyToken();
   const got = u.searchParams.get("hub.verify_token") ?? "";
   const ok = !!want && want.length === got.length && timingSafeEqual(Buffer.from(want), Buffer.from(got));
   if (u.searchParams.get("hub.mode") === "subscribe" && ok) return new NextResponse(u.searchParams.get("hub.challenge") ?? "", { status: 200 });

@@ -375,3 +375,20 @@ describe("Facebook Lead Ads F120 (CEO 10/12 23:06)", () => {
     expect(await db((c) => runAdAction(c, org, p.id, async () => ({})))).toMatchObject({ done: false, code: "DAY_CAP" });
   });
 });
+
+describe("Webhook Lead Ads: mã xác minh suy từ App Secret", () => {
+  it("không cần CEO tự đặt META_WEBHOOK_VERIFY_TOKEN; khai báo webhook ứng dụng đúng tham số", async () => {
+    const { metaWebhookVerifyToken, metaSubscribeAppWebhook } = await import("@/v31/ads/meta");
+    const env = { META_APP_SECRET: "s".repeat(32) };
+    const tok = metaWebhookVerifyToken(env);
+    expect(tok).toHaveLength(40);
+    expect(metaWebhookVerifyToken({ ...env, META_WEBHOOK_VERIFY_TOKEN: "own" })).toBe("own");
+    expect(metaWebhookVerifyToken({})).toBe("");
+    let seen: { url: string; body: Record<string, string>; auth: string } | null = null;
+    const f = (async (url: string | URL, init?: RequestInit) => { seen = { url: String(url), body: Object.fromEntries(new URLSearchParams(String(init?.body))), auth: String((init?.headers as Record<string, string>).Authorization) }; return new Response(JSON.stringify({ success: true })); }) as typeof fetch;
+    await metaSubscribeAppWebhook("https://kavix-mkt-center.vercel.app/api/webhooks/meta-leadgen", env, f);
+    expect(seen!.url).toContain("/1510629334253135/subscriptions");
+    expect(seen!.body).toMatchObject({ object: "page", fields: "leadgen", verify_token: tok });
+    expect(seen!.auth).toBe(`Bearer 1510629334253135|${"s".repeat(32)}`);
+  });
+});

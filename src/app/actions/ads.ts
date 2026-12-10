@@ -8,7 +8,7 @@ import { requireAction, db } from "@/lib/session";
 import { audit } from "@/lib/audit";
 import { proposeAdAction, adCaps, campaignDailyBudget } from "@/v31/ads/guard";
 import { f120LeadAdsPlan, leadAdsSummary } from "@/v31/ads/meta_library";
-import { metaAdsConfigFromEnv, metaSubscribeLeadgen, validateLeadAdsPlan } from "@/v31/ads/meta";
+import { metaAdsConfigFromEnv, metaSubscribeAppWebhook, metaSubscribeLeadgen, validateLeadAdsPlan } from "@/v31/ads/meta";
 import { f120SearchPlan, planSummary } from "@/v31/ads/library";
 import { gadsConfigFromEnv, gadsMutate, opCreateSearchCampaign } from "@/v31/ads/google";
 
@@ -104,12 +104,15 @@ export async function subscribeLeadgenAction() {
   const u = await requireAction("integration.manage");
   const m = metaAdsConfigFromEnv();
   if (!m) return back(null, "Chưa kết nối Meta");
+  const base = "https://kavix-mkt-center.vercel.app" /* địa chỉ chính thức của KMC; Meta gọi về đây */ || (process.env.APP_URL ?? "").replace(/\/$/, "");
+  try { await metaSubscribeAppWebhook(`${base}/api/webhooks/meta-leadgen`); }
+  catch (e) { return back(null, `Meta báo lỗi khi khai báo webhook của ứng dụng: ${(e as Error).message.slice(0, 300)}`); }
   try { await metaSubscribeLeadgen(m); }
-  catch (e) { return back(null, `Meta báo lỗi: ${(e as Error).message.slice(0, 300)}`); }
+  catch (e) { return back(null, `Meta báo lỗi khi đăng ký trang: ${(e as Error).message.slice(0, 300)}`); }
   await db(u, async (c) => {
     await c.query("insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'meta_leadgen_subscribed',$2,'approved',$3) on conflict (org_id, key) do update set value = excluded.value, updated_at = now()",
-      [u.orgId, JSON.stringify({ at: new Date().toISOString(), page_id: m.pageId }), `user:${u.userId}`]);
+      [u.orgId, JSON.stringify({ at: new Date().toISOString(), page_id: m.pageId, app_webhook: true }), `user:${u.userId}`]);
     await audit({ orgId: u.orgId, actor: `user:${u.userId}` }, "meta.leadgen_subscribe", "integration", null, "ok", { page_id: m.pageId }, c);
   });
-  return back("Đã đăng ký nhận lead từ trang Kavix Việt Nam");
+  return back("Đã khai báo webhook và đăng ký nhận lead từ trang Kavix Việt Nam");
 }

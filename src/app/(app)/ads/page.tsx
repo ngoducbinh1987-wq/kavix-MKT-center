@@ -51,7 +51,7 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
        select ad.*, l.n leads, l.q qualified, l.rfq, l.won, o.n orders, o.rev, ai.cost ai_cost from ad, l, o, ai`).catch(() => ({ rows: [{}] }))).rows[0] as Record<string, string | number>;
     const kw = (await c.query("select text, avg_monthly_searches, high_bid_vnd, intent from kmc.keyword_ideas where relevant order by avg_monthly_searches desc nulls last limit 12").catch(() => ({ rows: [] }))).rows as { text: string; avg_monthly_searches: number | null; high_bid_vnd: string | null; intent: string }[];
     const kwLast = (await c.query("select value from kmc.org_settings where key = 'kw_research_last'")).rows[0]?.value as { at?: string; ideas?: number; relevant?: number; proposed?: number; error?: string | null } | undefined;
-    const sub = (await c.query("select value from kmc.org_settings where key = 'meta_leadgen_subscribed'")).rows[0]?.value as { at?: string } | undefined;
+    const sub = (await c.query("select value from kmc.org_settings where key = 'meta_leadgen_subscribed'")).rows[0]?.value as { at?: string; app_webhook?: boolean } | undefined;
     return { caps, spent, integ, conv, camps, leads, actions, k, kw, kwLast, sub };
   });
   const isCeo = can(u.role, "budget.set");
@@ -62,7 +62,7 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
   const fbPost = !!fbConfigFromEnv();
   const mplan = f120LeadAdsPlan();
   const hasMeta = d.camps.some((c) => c.platform === "meta" && c.name === mplan.name) || d.actions.some((a) => a.platform === "meta" && a.kind === "create_campaign" && ["proposed", "approved", "executed"].includes(a.status));
-  const secrets = { leads: !!process.env.META_APP_SECRET, verify: !!process.env.META_WEBHOOK_VERIFY_TOKEN };
+  const secrets = { leads: !!process.env.META_APP_SECRET, verify: !!process.env.META_WEBHOOK_VERIFY_TOKEN || !!process.env.META_APP_SECRET };
 
   return (
     <>
@@ -166,8 +166,8 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
         <ul className="list">
           <li>Đọc tài khoản quảng cáo: {meta ? <span className="chip ok">có</span> : <span className="chip bad">chưa</span>} · Tạo/bật quảng cáo (META_ADS_TOKEN): {meta?.canWrite ? <span className="chip ok">có</span> : <span className="chip warn">chưa có mã</span>}</li>
           <li>Đăng bài trang Kavix Việt Nam (FB_ACCESS_TOKEN): {fbPost ? <span className="chip ok">có</span> : <span className="chip warn">chưa có mã</span>}</li>
-          <li>Nhận lead Facebook về CRM: App Secret {secrets.leads ? <span className="chip ok">có</span> : <span className="chip warn">chưa</span>} · mã xác minh webhook {secrets.verify ? <span className="chip ok">có</span> : <span className="chip warn">chưa</span>} · đăng ký trang {d.sub?.at ? <span className="chip ok">đã đăng ký <When d={d.sub.at} /></span> : <span className="chip warn">chưa</span>}
-            {can(u.role, "integration.manage") && meta && !d.sub?.at && <form action={subscribeLeadgenAction} style={{ display: "inline", marginLeft: 8 }}><button className="btn small">Đăng ký nhận lead</button></form>}
+          <li>Nhận lead Facebook về CRM: App Secret {secrets.leads ? <span className="chip ok">có</span> : <span className="chip warn">chưa</span>} · mã xác minh webhook {secrets.verify ? <span className="chip ok">có</span> : <span className="chip warn">chưa</span>} · webhook + đăng ký trang {d.sub?.app_webhook ? <span className="chip ok">đã đăng ký <When d={d.sub.at} /></span> : <span className="chip warn">chưa</span>}
+            {can(u.role, "integration.manage") && meta && secrets.leads && !d.sub?.app_webhook && <form action={subscribeLeadgenAction} style={{ display: "inline", marginLeft: 8 }}><button className="btn small">Đăng ký nhận lead</button></form>}
           </li>
         </ul>
       </section>

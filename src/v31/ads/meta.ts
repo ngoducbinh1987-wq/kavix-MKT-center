@@ -111,6 +111,26 @@ export async function metaFetchLead(cfg: MetaAdsConfig, leadgenId: string, f: Fe
   return graph<MetaLead>(await metaPageToken(cfg, f), "GET", leadgenId, { fields: "id,created_time,ad_id,adset_id,campaign_id,form_id,field_data" }, f);
 }
 
+export const KAVIX_META_APP_ID = "1510629334253135"; // ứng dụng KAVIX Marketing Center
+/** Mã xác minh webhook: META_WEBHOOK_VERIFY_TOKEN nếu có, không thì suy ra từ App Secret (không cần CEO tự đặt thêm mã). */
+export function metaWebhookVerifyToken(env: Record<string, string | undefined> = process.env): string {
+  const own = (env.META_WEBHOOK_VERIFY_TOKEN ?? "").trim();
+  if (own) return own;
+  const secret = (env.META_APP_SECRET ?? "").trim();
+  return secret ? createHmac("sha256", secret).update("kmc-meta-leadgen-webhook").digest("hex").slice(0, 40) : "";
+}
+
+/** Khai báo webhook "leadgen" của ứng dụng (đối tượng Page) trỏ về KMC. Meta gọi GET xác minh ngay lúc này. */
+export async function metaSubscribeAppWebhook(callbackUrl: string, env: Record<string, string | undefined> = process.env, f: Fetch = fetch) {
+  const appId = (env.META_APP_ID ?? "").trim() || KAVIX_META_APP_ID;
+  const secret = (env.META_APP_SECRET ?? "").trim();
+  if (!secret) throw new Error("Chưa có META_APP_SECRET");
+  if (!/^https:\/\//.test(callbackUrl)) throw new Error("Địa chỉ webhook phải là https");
+  return graph<{ success?: boolean }>(`${appId}|${secret}`, "POST", `${appId}/subscriptions`, {
+    object: "page", callback_url: callbackUrl, fields: "leadgen", include_values: "true", verify_token: metaWebhookVerifyToken(env),
+  }, f);
+}
+
 /** Đăng ký ứng dụng nhận sự kiện "leadgen" của trang (một lần; gọi lại không sao). */
 export async function metaSubscribeLeadgen(cfg: MetaAdsConfig, f: Fetch = fetch) {
   if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
