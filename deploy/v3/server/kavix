@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lenh quan tri may chu KAVIX chay thu: kavix kiemtra | matkhau | ai | ai-tat | facebook | facebook-tat | saoluu | capnhat   (noi bo: caddy, guard)
+# Lenh quan tri may chu KAVIX chay thu: kavix kiemtra | matkhau | ai | ai-giahan [so ngay] | ai-tat | facebook | facebook-tat | saoluu | capnhat   (noi bo: caddy, guard)
 set -Eeuo pipefail
 [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
 cd /
@@ -136,6 +136,16 @@ case "${1:-kiemtra}" in
     restart_kmc
     echo; echo "DA BAT AI. Tu tat luc $(date -d @"$(cat $ETC/ai.until)" '+%H:%M %d/%m/%Y'). Tat ngay: sudo kavix ai-tat" ;;
 
+  ai-giahan) # CEO duyet 10/12/2026: gia han AI dang bat, giu khoa va tran chi (100.000 d/thang, 40.000 d/ngay)
+    n=${2:-14}
+    { [[ $n =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le 21 ]; } || { echo "So ngay phai tu 1 den 21"; exit 1; }
+    [ -s $ETC/ai.env ] || { echo "AI dang TAT, khoa da xoa. Bat lai bang: sudo kavix ai"; exit 1; }
+    date -d "+$n days" +%s > $ETC/ai.until
+    db kmc "insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) select id, 'system:kavix-cli', 'ai.extend', 'budget', 'ai:month', jsonb_build_object('days', $n, 'note', 'CEO duyet gia han 10/12/2026') from kmc.organizations where slug = 'kavix'" >/dev/null || true
+    echo "DA GIA HAN AI $n ngay. Tu tat luc $(TZ=Asia/Ho_Chi_Minh date -d @"$(cat $ETC/ai.until)" '+%H:%M %d/%m/%Y') (gio Viet Nam). Tran chi giu nguyen: 40.000 d/ngay, 100.000 d/thang."
+    echo "Da chi thang nay: $(db kmc "select spent::int || ' / ' || limit_amount::int || ' d' from kmc.budgets where scope = 'ai:month' order by period_start desc limit 1")"
+    echo "Tat ngay: sudo kavix ai-tat" ;;
+
   ai-tat) ai_off; echo "DA TAT AI." ;;
 
   facebook) # ma truy cap Meta: go an, kiem tra quyen dang bai tren trang Kavix Viet Nam, khong dang gi
@@ -193,5 +203,5 @@ sys.exit(1 if m else 0)' || exit 1
     df -h / | awk 'NR==2{print "  O dia " $3 " / " $2}'
     exit $bad ;;
 
-  *) echo "kavix kiemtra | matkhau | ai | ai-tat | facebook | facebook-tat | saoluu | capnhat"; exit 1 ;;
+  *) echo "kavix kiemtra | matkhau | ai | ai-giahan [so ngay] | ai-tat | facebook | facebook-tat | saoluu | capnhat"; exit 1 ;;
 esac

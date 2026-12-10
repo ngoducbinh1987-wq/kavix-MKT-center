@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: KAVIX → AI Marketing Center (webhook form)
- * Description: Gửi bản sao các form CF7 "Nhận báo giá KAVIX" (483), "Đăng ký làm đại lý" (640), "Đăng ký dự án" (641) sang KAVIX AI Marketing Center qua webhook có ký HMAC. Không thay đổi form, không gửi gì cho khách.
- * Version: 0.2.0
+ * Description: Gửi bản sao các form CF7 "Nhận báo giá KAVIX" (483), "Đăng ký làm đại lý" (640), "Đăng ký dự án" (641), "Liên hệ" (86) sang KAVIX AI Marketing Center qua webhook có ký HMAC. Không thay đổi form, không gửi gì cho khách.
+ * Version: 0.3.0
  * Author: KAVIX
  *
  * Cấu hình: Cài đặt → KAVIX Webhook (URL + khóa bí mật, khóa lưu ở wp_options, autoload=no, không hiển thị lại).
@@ -15,6 +15,7 @@ const KAVIX_KMC_FORMS = [
     483 => 'rfq',                // Nhận báo giá KAVIX
     640 => 'dealer_application', // Đăng ký làm đại lý
     641 => 'project',            // Đăng ký dự án
+    86  => 'contact',            // Form trang Liên hệ
 ];
 
 const KAVIX_KMC_DEFAULT_URL = 'https://kavix-mkt-center.vercel.app/api/webhooks/website_form?org=kavix';
@@ -45,6 +46,22 @@ add_action('wpcf7_mail_sent', function ($form) {
             'province' => $g('dealer-location'), 'company_name' => $g('dealer-company'),
             'need' => trim($g('dealer-demand') . "\n" . sanitize_textarea_field((string) ($d['dealer-note'] ?? ''))),
         ];
+    } elseif ($type === 'project') {
+        // Form 641 dùng tên ô riêng (project-*); project-name là HỌ TÊN khách, project-title mới là tên công trình.
+        $payload = [
+            'form' => $type,
+            'contact_name' => $g('project-name'), 'phone' => $g('project-phone'), 'email' => $g('project-email') ?: null,
+            'province' => $g('project-location'), 'company_name' => null,
+            'product_interest' => $g('project-product'),
+            'need' => trim('Đối tượng: ' . $g('project-customer') . "\nCông trình: " . $g('project-title') . "\nĐịa điểm: " . $g('project-location') . "\nKhối lượng dự kiến: " . $g('project-quantity') . "\nThời gian cần hàng: " . $g('project-time') . "\n" . sanitize_textarea_field((string) ($d['project-note'] ?? ''))),
+        ];
+    } elseif ($type === 'contact') {
+        $payload = [
+            'form' => $type,
+            'contact_name' => $g('your-name'), 'phone' => $g('your-phone'), 'email' => null,
+            'province' => $g('dia-chi'), 'company_name' => null,
+            'need' => trim('Địa chỉ: ' . $g('dia-chi') . "\n" . sanitize_textarea_field((string) ($d['noi-dung'] ?? ''))),
+        ];
     } else {
         $payload = [
             'form' => $type,
@@ -56,7 +73,11 @@ add_action('wpcf7_mail_sent', function ($form) {
     }
     // Các form hiện CHƯA có ô đồng ý xử lý dữ liệu → consent=false. Thêm [acceptance] vào form để có consent rõ ràng.
     $payload['consent'] = !empty($d['acceptance-consent']);
-    $payload['page_url'] = esc_url_raw((string) $sub->get_meta('url'));
+    $payload['page_url'] = mb_substr(esc_url_raw((string) $sub->get_meta('url')), 0, 500);
+    // CRM từ chối (422) nếu chữ quá dài → cắt bớt để không mất khách.
+    foreach (['contact_name' => 120, 'phone' => 30, 'province' => 80, 'company_name' => 200, 'product_interest' => 300, 'need' => 2000] as $k => $max) {
+        if (isset($payload[$k])) { $payload[$k] = mb_substr($payload[$k], 0, $max); }
+    }
     $payload['submitted_at'] = gmdate('c');
     $payload['utm'] = [];
     foreach (['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'] as $u) {
@@ -115,7 +136,7 @@ function kavix_kmc_settings_page() {
     $has = strlen(kavix_kmc_secret()) >= 32;
     echo '<div class="wrap"><h1>KAVIX → AI Marketing Center</h1>';
     if ($msg) { echo '<div class="notice notice-info"><p>' . esc_html($msg) . '</p></div>'; }
-    echo '<p>Gửi bản sao form 483 (báo giá), 640 (đại lý), 641 (dự án) sang hệ thống CRM nội bộ. Không thay đổi form, không gửi gì cho khách.</p>';
+    echo '<p>Gửi bản sao form 483 (báo giá), 640 (đại lý), 641 (dự án), 86 (liên hệ) sang hệ thống CRM nội bộ. Không thay đổi form, không gửi gì cho khách.</p>';
     echo '<form method="post">';
     wp_nonce_field('kavix_kmc_save');
     echo '<table class="form-table"><tr><th><label for="kavix_kmc_url">URL webhook</label></th><td><input type="url" class="regular-text code" id="kavix_kmc_url" name="kavix_kmc_url" value="' . esc_attr(kavix_kmc_url()) . '"' . (defined('KAVIX_KMC_WEBHOOK_URL') ? ' disabled' : '') . '></td></tr>';
