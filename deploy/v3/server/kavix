@@ -169,6 +169,33 @@ print("  Vercel: da dat 5 bien cho he thong that (%s)" % ", ".join(k for k, _ in
 PY
 }
 
+# Dat bien moi truong cho he thong that tren Vercel (khong in gia tri). Doi so: ten du an; bien lay tu file JSON $VSET
+vercel_env_py() {
+  python3 -I - "$@" <<'PY'
+import json, os, sys, urllib.request, urllib.error
+proj = sys.argv[1]; T = os.environ["VT"]; items = json.load(open(os.environ["VSET"]))
+def call(m, u, b=None):
+    r = urllib.request.Request(os.environ.get("VERCEL_API", "https://api.vercel.com") + u, method=m, data=None if b is None else json.dumps(b).encode(),
+                               headers={"Authorization": "Bearer " + T, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(r, timeout=30) as x: return x.status, json.loads(x.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b"{}")
+        except Exception: return e.code, {}
+q = None
+if call("GET", "/v9/projects/%s" % proj)[0] == 200: q = ""
+else:
+    for tm in (call("GET", "/v2/teams?limit=50")[1].get("teams") or []):
+        if call("GET", "/v9/projects/%s?teamId=%s" % (proj, tm["id"]))[0] == 200: q = "teamId=" + tm["id"]; break
+if q is None: sys.exit("Ma Vercel bi tu choi hoac khong thay du an %s" % proj)
+body = [{"key": k, "value": v, "type": "encrypted", "target": ["production"], "comment": "KMC V3.1 quang cao (kavix ma-quang-cao)"} for k, v in items.items() if v]
+if not body: sys.exit("Khong co ma nao de dat")
+s, r = call("POST", "/v10/projects/%s/env?upsert=true%s" % (proj, ("&" + q) if q else ""), body)
+if s not in (200, 201) or r.get("failed"): sys.exit("Vercel khong nhan bien (ma %s)" % s)
+print("  Vercel: da dat %d bien: %s" % (len(body), ", ".join(b["key"] for b in body)))
+PY
+}
+
 case "${1:-kiemtra}" in
   caddy) caddy_write ;;
 
@@ -281,6 +308,36 @@ sys.exit(1 if m else 0)' || exit 1
     test_pause false 'Da tro Paperclip/n8n ve ban thu (kavix noi-thu)'
     echo "DA TRO VE BAN THU. Bao Claude de he thong that dung lai KMC tu dieu phoi." ;;
 
+  ma-quang-cao) # CEO 10/12/2026: nhap ma Google Ads + Meta cho he thong that (go an, bo trong = giu nguyen)
+    VPROJ=${2:-kavix-mkt-center}
+    echo "NHAP MA QUANG CAO CHO HE THONG THAT. Khong hien chu la dung. Bo trong + Enter = bo qua muc do."
+    ask() { local v; read -rsp "$2: " v; echo; v=$(printf '%s' "$v" | tr -d '[:space:]'); if [ -n "$v" ] && ! [[ $v =~ $3 ]]; then echo "  (sai dinh dang, bo qua)"; v=""; fi; printf -v "$1" '%s' "$v"; }
+    ask VT "1. Ma Vercel (vercel.com > Account Settings > Tokens)" '^[A-Za-z0-9_-]{20,}$'
+    [ -n "$VT" ] || { echo "Can ma Vercel"; exit 1; }
+    ask GDEV "2. Google Ads developer token (API Center)" '^[A-Za-z0-9_-]{15,40}$'
+    ask GCID "3. Google OAuth Client ID" '^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$'
+    ask GSEC "4. Google OAuth Client secret" '^[A-Za-z0-9_-]{15,60}$'
+    ask GREF "5. Google refresh token (OAuth Playground)" '^1//[A-Za-z0-9_-]{20,}$'
+    ask GMCC "6. Ma tai khoan quan ly MCC (10 so, khong co thi bo trong)" '^[0-9]{10}$'
+    ask MADS "7. Meta: ma system user kmc-reader (ads_management, leads_retrieval)" '^EA[A-Za-z0-9]{40,}$'
+    ask MPID "8. Meta: ID trang Kavix Viet Nam (chi so)" '^[0-9]{5,}$'
+    ask MPTK "9. Meta: ma trang (Page access token)" '^EA[A-Za-z0-9]{40,}$'
+    ask MSEC "10. Meta: App Secret (KAVIX Marketing Center)" '^[a-f0-9]{32}$'
+    VERIFY=$(cat $ETC/meta_verify 2>/dev/null || true); [ -n "$VERIFY" ] || { VERIFY=$(openssl rand -hex 16); (umask 077; echo "$VERIFY" > $ETC/meta_verify); }
+    VSET=$(mktemp); chmod 600 "$VSET"
+    GDEV=$GDEV GCID=$GCID GSEC=$GSEC GREF=$GREF GMCC=$GMCC MADS=$MADS MPID=$MPID MPTK=$MPTK MSEC=$MSEC VERIFY=$VERIFY python3 -I -c 'import json,os
+e=os.environ
+print(json.dumps({"GOOGLE_ADS_DEVELOPER_TOKEN":e["GDEV"],"GOOGLE_ADS_CLIENT_ID":e["GCID"],"GOOGLE_ADS_CLIENT_SECRET":e["GSEC"],"GOOGLE_ADS_REFRESH_TOKEN":e["GREF"],
+ "GOOGLE_ADS_CUSTOMER_ID":"7874830498","GOOGLE_ADS_LOGIN_CUSTOMER_ID":e["GMCC"],"META_ADS_TOKEN":e["MADS"],"META_PAGE_ID":e["MPID"],"META_PAGE_TOKEN":e["MPTK"],
+ "META_APP_SECRET":e["MSEC"],"META_WEBHOOK_VERIFY_TOKEN":e["VERIFY"]}))' > "$VSET"
+    export VT VSET; vercel_env_py "$VPROJ"; rc=$?; rm -f "$VSET"; unset VT GDEV GCID GSEC GREF MADS MPTK MSEC
+    [ $rc = 0 ] || exit 1
+    echo
+    echo "XONG. Bao Claude: \"da nhap ma\"."
+    echo "Dang ky webhook Lead Ads tren Meta (ung dung > Webhooks > Page > leadgen):"
+    echo "  Callback URL: https://kavix-mkt-center.vercel.app/api/webhooks/meta-leadgen"
+    echo "  Verify token: $VERIFY" ;;
+
   saoluu)
     d=/var/backups/kavix; s=$(date +%Y%m%d-%H%M)
     mkdir -p $d; chmod 700 $d; umask 077
@@ -316,5 +373,5 @@ sys.exit(1 if m else 0)' || exit 1
     df -h / | awk 'NR==2{print "  O dia " $3 " / " $2}'
     exit $bad ;;
 
-  *) echo "kavix kiemtra | matkhau | ai | ai-giahan [so ngay] | ai-tat | facebook | facebook-tat | noi-that | noi-thu | saoluu | capnhat"; exit 1 ;;
+  *) echo "kavix kiemtra | matkhau | ai | ai-giahan [so ngay] | ai-tat | facebook | facebook-tat | noi-that | noi-thu | ma-quang-cao | saoluu | capnhat"; exit 1 ;;
 esac
