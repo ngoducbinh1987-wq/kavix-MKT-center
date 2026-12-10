@@ -3,6 +3,7 @@ import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste } from "./waste";
+import { uploadLeadConversions } from "./conversions";
 import { gadsConfigFromEnv, gadsMutate, opBudgetAmount, opCampaignStatus, opCreateSearchCampaign, opNegativeKeyword, type SearchCampaignPlan } from "./google";
 import { metaAdsConfigFromEnv, metaCreateCampaign, metaSetDailyBudget, metaSetStatus } from "./meta";
 
@@ -44,6 +45,19 @@ export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executo
                                      order by a.created_at limit 10`)).rows;
     const results = [];
     for (const r of pending) results.push(await runAdAction(c, orgId, r.id, opts.exec ?? platformExecutor, now));
-    return { synced, paused: paused.length, waste, executed: results.filter((x) => x.done).length, blocked: results.filter((x) => !x.done).length };
+    const executed = results.filter((x) => x.done).length;
+    // Vừa tạo / bật / đổi trên nền tảng → đồng bộ lại ở nhịp sau (không chờ 6 giờ) để trang Quảng cáo thấy ngay.
+    if (executed) await c.query("update kmc.org_settings set value = jsonb_build_object('at', '2000-01-01T00:00:00Z') where key = 'ads_sync_last'");
+    // Chuyển đổi "Gửi form" về Google Ads (lead CRM có gclid/gbraid/wbraid). Lỗi không làm hỏng vòng quảng cáo.
+    let conversions: unknown = null;
+    const g = opts.exec ? null : gadsConfigFromEnv();
+    if (g) {
+      try { conversions = await uploadLeadConversions(c, orgId, g, { now }); }
+      catch (e) {
+        conversions = { error: (e as Error).message.slice(0, 300) };
+        await c.query(`update kmc.org_settings set value = value || jsonb_build_object('last_error', $1::text, 'error_at', $2::text) where key = 'gads_conversion'`, [(e as Error).message.slice(0, 300), now.toISOString()]);
+      }
+    }
+    return { synced, paused: paused.length, waste, executed, blocked: results.filter((x) => !x.done).length, conversions };
   });
 }

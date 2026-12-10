@@ -17,6 +17,7 @@ export default async function MorePage() {
     { href: "/dashboard", label: "Dashboard kinh doanh", sub: "KPI kinh doanh", show: true },
     { href: "/ceo-tasks", label: "Việc CEO giao", sub: "Việc anh giao A01 và báo cáo trả lời", show: true },
     { href: "/content", label: "Content Studio", sub: "Brief, nháp, QA, xuất bản", show: true },
+    { href: "/ads", label: "Quảng cáo", sub: "Google Ads, Meta: trần chi, chiến dịch, đề xuất chờ duyệt, chuyển đổi", show: true },
     { href: "/analytics", label: "Chiến dịch & số liệu", sub: "UTM, GSC/GA4, chi phí, doanh thu", show: true },
     { href: "/knowledge", label: "Kho kiến thức", sub: "SKU, claim, catalogue, guideline", show: true },
     { href: "/reports", label: "Báo cáo CEO", sub: "Báo cáo ngày 07:00", show: true },

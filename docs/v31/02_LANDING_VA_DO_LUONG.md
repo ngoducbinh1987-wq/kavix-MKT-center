@@ -23,7 +23,7 @@ Trạng thái: **DỰ THẢO, chưa sửa kavix.vn.** Khi CEO duyệt nội dung
 ## Theo dõi nguồn và chuyển đổi
 - Form web gửi kèm `utm_*`, `gclid`, `gbraid`, `wbraid`, `fbclid` (plugin `kavix-kmc-webhook` 0.4.0 lưu các mã này vào cookie và gửi kèm lead, 10/12/2026). KMC đã tự đọc các mã này và gắn lead vào chiến dịch (V3.1).
 - **GTM:** sự kiện `generate_lead` khi form gửi thành công. Gửi kèm `event_id` = mã sự kiện form, dùng cho chống đếm trùng.
-- **Google Ads:** chuyển đổi "Gửi form" nhập từ GA4. Không tạo thêm thẻ chuyển đổi Google Ads riêng cho cùng sự kiện, để không đếm hai lần.
+- **Google Ads (CEO duyệt 10/12/2026 22:47):** chuyển đổi "KMC — Gửi form (lead CRM)" loại *tải lên theo lượt bấm* (UPLOAD_CLICKS). KMC tự tạo hành động chuyển đổi, tự bật auto-tagging, rồi 30 phút/lần gửi mỗi lead thật có gclid/gbraid/wbraid (orderId = mã lead, lead thử không gửi). **Không** gắn thêm thẻ chuyển đổi Google Ads hay nhập từ GA4 cho cùng sự kiện, để không đếm hai lần. Lý do chọn cách này: chỉ đếm lead thật đã vào CRM, không phụ thuộc LiteSpeed Cache/chặn quảng cáo trên trình duyệt. Mã: `src/v31/ads/conversions.ts`.
 - **Meta:** Pixel đếm `Lead` trên trình duyệt; Conversions API gửi cùng `event_id` từ máy chủ, Meta tự gộp trùng. Lead Ads vào thẳng CRM qua webhook (V3.1, đã viết).
 - **Kiểm tra chống trùng:** gửi 1 form thử → GA4 1 sự kiện, Google Ads 1 chuyển đổi, Meta 1 Lead (đã gộp), KMC 1 lead (đánh dấu lead thử).
-- **Bước sau, khi đủ dữ liệu:** gửi lead đủ điều kiện, cơ hội và đơn hàng từ CRM về Google Ads (offline conversion theo gclid) và Meta (CAPI theo sự kiện CRM), để nền tảng tối ưu theo khách thật.
+- **Bước sau, khi đủ dữ liệu:** thêm chuyển đổi lead đủ điều kiện, cơ hội và đơn hàng từ CRM về Google Ads (cùng đường gửi theo gclid) và Meta (CAPI theo sự kiện CRM), để nền tảng tối ưu theo khách thật.

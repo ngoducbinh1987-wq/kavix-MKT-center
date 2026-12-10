@@ -62,7 +62,7 @@ export function BottomNav({ pending }: { pending: number }) {
     <nav className="bottomnav" aria-label="Điều hướng">
       {items.map((n) => {
         const isMore = n.href === "/more";
-        const on = isMore ? ["/goals", "/team", "/automation", "/quality", "/system", "/ceo-tasks", "/dashboard", "/director", "/tasks", "/crm", "/content", "/analytics", "/knowledge", "/settings", "/more", "/notifications"].some((x) => active(p, x)) : active(p, n.href);
+        const on = isMore ? ["/goals", "/team", "/automation", "/quality", "/system", "/ceo-tasks", "/ads", "/dashboard", "/director", "/tasks", "/crm", "/content", "/analytics", "/knowledge", "/settings", "/more", "/notifications"].some((x) => active(p, x)) : active(p, n.href);
         return (
           <Link key={n.href} href={n.href} className={on ? "active" : ""}>
             <Icon d={n.icon} />

@@ -12,6 +12,8 @@ import { pullMeta, rollup } from "@/v31/ads/sync";
 import { proposeAdAction, runAdAction, overspendPauses } from "@/v31/ads/guard";
 import { findWaste } from "@/v31/ads/waste";
 import { adsCycle } from "@/v31/ads/runner";
+import { f120SearchPlan, planSummary } from "@/v31/ads/library";
+import { buildClickConversions, gadsDateTime, rowErrors, uploadLeadConversions } from "@/v31/ads/conversions";
 
 let org = "", ceo = "", sales = "";
 const db = <T,>(f: Parameters<typeof withOrg<T>>[1]) => withOrg<T>({ orgId: org, actor: "system:test", role: "kmc_worker" }, f);
@@ -215,5 +217,72 @@ describe("Meta: Lead Ads và đồng bộ", () => {
     expect(r.ents.find((e) => e.level === "campaign")!.meta).toMatchObject({ daily_budget_vnd: 200000 });
     await expect(pullMeta(cfg, "2026-12-01", "2026-12-10", mk("USD"))).rejects.toThrow(/VND/);
     expect(rollup([], () => "x", "campaign")).toEqual([]);
+  });
+});
+
+describe("Chiến dịch F120 từ thư viện + chuyển đổi Gửi form (CEO 10/12 22:47)", () => {
+  it("kế hoạch F120: trỏ trang đích báo giá, không còn nhóm Đại lý, qua kiểm tra độ dài, có đuôi UTM", () => {
+    const p = f120SearchPlan({ dailyBudgetVnd: 33_000, maxCpcVnd: 6_000 });
+    expect(p.finalUrl).toBe("https://kavix.vn/bao-gia-cap-tin-hieu-chong-chay/");
+    expect(p.adGroups.map((g) => g.name).join(" ")).not.toMatch(/Đại lý/i);
+    expect(p.finalUrlSuffix).toContain("utm_source=google");
+    const ops = opCreateSearchCampaign({ customerId: "7874830498" }, p) as Record<string, any>[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(ops[1].campaignOperation.create).toMatchObject({ status: "PAUSED", finalUrlSuffix: p.finalUrlSuffix });
+    expect(ops[0].campaignBudgetOperation.create.amountMicros).toBe("33000000000");
+    const text = JSON.stringify(p);
+    expect(text).not.toMatch(/tốt nhất|hàng đầu|tuyệt đối|0965|Đạt Chuẩn Quốc Tế/i);
+    expect(planSummary(p)).toContain("TẠM DỪNG");
+  });
+  it("phiếu duyệt tạo chiến dịch (payload lồng nhau) vẫn khớp nội dung sau khi lưu jsonb", async () => {
+    const p = await db((c) => proposeAdAction(c, org, { platform: "google", kind: "create_campaign", payload: f120SearchPlan() as unknown as Record<string, unknown>, reason: "Tạo chiến dịch F120 thử nghiệm", by: "user:test" }));
+    await approve(p.approvalId!);
+    await asDefiner((c) => c.query("update kmc.ad_daily set spend_vnd = 0 where org_id = $1", [org]));
+    const r = await db((c) => runAdAction(c, org, p.id, async () => ({ ok: true })));
+    expect(r).toMatchObject({ done: true });
+  });
+  it("chuyển đổi: dựng đúng định dạng, đọc lỗi từng dòng", () => {
+    expect(gadsDateTime(new Date("2026-12-10T15:44:30Z"))).toBe("2026-12-10 22:44:30+07:00");
+    const rows = buildClickConversions("customers/1/conversionActions/9", [
+      { id: "l1", created_at: "2026-12-10T15:44:30Z", click_ids: { gclid: "G1" } },
+      { id: "l2", created_at: "2026-12-10T15:45:00Z", click_ids: { gbraid: "B2" } },
+    ]);
+    expect(rows[0]).toEqual({ gclid: "G1", conversionAction: "customers/1/conversionActions/9", conversionDateTime: "2026-12-10 22:44:30+07:00", orderId: "l1" });
+    expect(rows[1]).toMatchObject({ gbraid: "B2" });
+    expect(rowErrors({ results: [{ gclid: "G1" }, {}], partialFailureError: { message: "x", details: [{ errors: [{ message: "Không tìm thấy lượt bấm", location: { fieldPathElements: [{ fieldName: "conversions", index: 1 }] } }] }] } }, 2))
+      .toEqual([null, "Không tìm thấy lượt bấm"]);
+  });
+  it("vòng chuyển đổi: tạo hành động + bật auto-tagging một lần, gửi lead Google thật, bỏ lead thử, chờ 6 giờ đầu", async () => {
+    const realId = (await db((c) => ingestInboundLead(c, org, "website_form", "h-real", lead({ contact_name: "Anh Nam", phone: "0912000111", need: "Báo giá cáp", utm: { gclid: "Cj0KREAL1", utm_source: "google", utm_medium: "cpc" } })))).leadId;
+    await db((c) => ingestInboundLead(c, org, "website_form", "h-test", lead({ contact_name: "KMC thử", phone: "0900000999", need: "thử", utm: { gclid: "Cj0KTEST2" } })));
+    const calls: { url: string; body: any }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const f = (async (url: string | URL, init?: RequestInit) => {
+      const u = String(url); const body = init?.body ? JSON.parse(String(init.body)) : null; calls.push({ url: u, body });
+      const ok = (j: unknown) => new Response(JSON.stringify(j), { status: 200 });
+      if (u.includes("oauth2")) return ok({ access_token: "at", expires_in: 3600 });
+      if (u.endsWith("googleAds:search") && String(body.query).includes("conversion_action")) return ok({ results: [] });
+      if (u.endsWith("googleAds:search")) return ok({ results: [{ customer: { autoTaggingEnabled: false } }] });
+      if (u.endsWith("googleAds:mutate")) return ok({ mutateOperationResponses: [{ conversionActionResult: { resourceName: "customers/7874830498/conversionActions/55" } }] });
+      if (u.endsWith(":mutate")) return ok({ result: {} });
+      if (u.endsWith(":uploadClickConversions")) return ok({ results: body.conversions.map(() => ({})) });
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    const cfg = { developerToken: "", clientId: "c", clientSecret: "s", refreshToken: "r", customerId: "7874830498", loginCustomerId: null };
+    const t0 = new Date("2026-12-10T16:00:00Z");
+    const r1 = await db((c) => uploadLeadConversions(c, org, cfg, { now: t0, f }));
+    expect(r1).toMatchObject({ skipped: true, waiting: 1 }); // hành động vừa tạo → chờ 6 giờ, lead thử không tính
+    expect(calls.some((x) => x.url.endsWith("/customers/7874830498:mutate") && x.body.operation.update.autoTaggingEnabled === true)).toBe(true);
+    expect(calls.find((x) => x.url.endsWith("googleAds:mutate"))!.body.mutateOperations[0].conversionActionOperation.create).toMatchObject({ type: "UPLOAD_CLICKS", category: "SUBMIT_LEAD_FORM" });
+    calls.length = 0;
+    expect(await db((c) => uploadLeadConversions(c, org, cfg, { now: new Date(t0.getTime() + 10 * 60_000), f }))).toMatchObject({ skipped: true }); // 30 phút/lần
+    const r3 = await db((c) => uploadLeadConversions(c, org, cfg, { now: new Date(t0.getTime() + 7 * 3600_000), f }));
+    expect(r3).toMatchObject({ sent: 1, failed: 0 });
+    expect(calls.some((x) => x.url.endsWith("googleAds:mutate"))).toBe(false); // không tạo lại hành động chuyển đổi
+    const up = calls.find((x) => x.url.endsWith(":uploadClickConversions"))!;
+    expect(up.body.conversions).toHaveLength(1);
+    expect(up.body.conversions[0]).toMatchObject({ gclid: "Cj0KREAL1", orderId: realId, conversionAction: "customers/7874830498/conversionActions/55" });
+    const [l] = await q<{ s: string }>(org, "select gads_conversion->>'status' s from kmc.leads where id = $1", [realId]);
+    expect(l.s).toBe("uploaded");
+    calls.length = 0;
+    expect(await db((c) => uploadLeadConversions(c, org, cfg, { now: new Date(t0.getTime() + 8 * 3600_000), f }))).toMatchObject({ sent: 0 }); // không gửi lại
   });
 });

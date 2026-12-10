@@ -11,7 +11,7 @@
       "output_tokens": 1560,
       "cost_vnd": 312,
       "cost_per_passed": 78,
-      "p50_latency_ms": 18,
+      "p50_latency_ms": 17,
       "escalations": 0
     },
     {
@@ -37,7 +37,7 @@
       "output_tokens": 1800,
       "cost_vnd": 1716,
       "cost_per_passed": 286,
-      "p50_latency_ms": 26,
+      "p50_latency_ms": 28,
       "escalations": 0
     }
   ],
@@ -53,7 +53,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 72
+      "latency_ms": 57
     },
     {
       "config": "cheap-only",
@@ -80,7 +80,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 25
+      "latency_ms": 18
     },
     {
       "config": "cheap-only",
@@ -104,7 +104,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 18
+      "latency_ms": 17
     },
     {
       "config": "cheap-only",
@@ -130,7 +130,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 14
+      "latency_ms": 12
     },
     {
       "config": "cheap+escalate",
@@ -142,7 +142,7 @@
       "input_tokens": 1400,
       "output_tokens": 560,
       "cost_vnd": 338,
-      "latency_ms": 41
+      "latency_ms": 39
     },
     {
       "config": "cheap+escalate",
@@ -154,7 +154,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 17
+      "latency_ms": 16
     },
     {
       "config": "cheap+escalate",
@@ -178,7 +178,7 @@
       "input_tokens": 700,
       "output_tokens": 260,
       "cost_vnd": 52,
-      "latency_ms": 17
+      "latency_ms": 16
     },
     {
       "config": "cheap+escalate",
@@ -190,7 +190,7 @@
       "input_tokens": 1400,
       "output_tokens": 560,
       "cost_vnd": 338,
-      "latency_ms": 41
+      "latency_ms": 38
     },
     {
       "config": "strong-only",
@@ -202,7 +202,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 26
+      "latency_ms": 27
     },
     {
       "config": "strong-only",
@@ -214,7 +214,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 27
+      "latency_ms": 28
     },
     {
       "config": "strong-only",
@@ -238,7 +238,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 25
+      "latency_ms": 28
     },
     {
       "config": "strong-only",
@@ -250,7 +250,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 26
+      "latency_ms": 23
     },
     {
       "config": "strong-only",
@@ -262,7 +262,7 @@
       "input_tokens": 700,
       "output_tokens": 300,
       "cost_vnd": 286,
-      "latency_ms": 27
+      "latency_ms": 30
     }
   ]
 }

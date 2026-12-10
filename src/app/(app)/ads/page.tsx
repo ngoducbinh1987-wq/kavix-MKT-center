@@ -1,0 +1,135 @@
+import Link from "next/link";
+import { requirePage, db } from "@/lib/session";
+import { can } from "@/lib/rbac";
+import { Flash, PageHead, When, Empty } from "@/components/ui";
+import { adCaps, monthSpend } from "@/v31/ads/guard";
+import { f120SearchPlan, F120_DEFAULTS } from "@/v31/ads/library";
+import { CONV_NAME } from "@/v31/ads/conversions";
+import { proposeF120SearchAction, proposeEnableAction, pauseCampaignAction } from "@/app/actions/ads";
+
+type SP = Promise<Record<string, string | string[] | undefined>>;
+const vnd = (n: number | string | null | undefined) => `${Math.round(Number(n ?? 0)).toLocaleString("vi-VN")} đ`;
+const KIND: Record<string, string> = { create_campaign: "Tạo chiến dịch (tạm dừng)", enable: "Bật chạy", pause: "Tạm dừng", set_daily_budget: "Đổi ngân sách ngày", add_negative_keyword: "Thêm từ khóa phủ định" };
+const STATUS: Record<string, { label: string; cls: string }> = {
+  proposed: { label: "Chờ duyệt / chờ chạy", cls: "warn" }, approved: { label: "Đã duyệt, chờ chạy", cls: "info" }, executed: { label: "Đã làm", cls: "ok" },
+  failed: { label: "Lỗi", cls: "bad" }, rejected: { label: "Bị từ chối", cls: "" }, blocked: { label: "Bị chặn", cls: "bad" },
+};
+
+/** V3.1 — Quảng cáo Google / Meta: trần ngân sách, chiến dịch, đề xuất và chuyển đổi. CEO 10/12/2026. */
+export default async function AdsPage({ searchParams }: { searchParams: SP }) {
+  const sp = await searchParams;
+  const u = await requirePage("task.read");
+  const d = await db(u, async (c) => {
+    const caps = { google: await adCaps(c, "google"), meta: await adCaps(c, "meta") };
+    const spent = { google: await monthSpend(c, "google"), meta: await monthSpend(c, "meta") };
+    const integ = (await c.query("select last_sync_at, last_error from kmc.integrations where provider = 'google_ads'")).rows[0] as { last_sync_at: Date | null; last_error: string | null } | undefined;
+    const conv = (await c.query("select value from kmc.org_settings where key = 'gads_conversion'")).rows[0]?.value as { resource?: string; created_at?: string; checked_at?: string; auto_tagging?: string; last_error?: string } | undefined;
+    const camps = (await c.query(
+      `select e.platform, e.external_id, e.name, e.status, (e.meta->>'daily_budget_vnd')::numeric daily, e.synced_at,
+              coalesce(sum(d.spend_vnd),0) spend, coalesce(sum(d.clicks),0) clicks, coalesce(sum(d.impressions),0) impr, coalesce(sum(d.conversions),0) conv
+         from kmc.ad_entities e left join kmc.ad_daily d on d.platform = e.platform and d.level = 'campaign' and d.external_id = e.external_id and d.date >= current_date - 30
+        where e.level = 'campaign' group by 1,2,3,4,5,6 order by e.platform, e.status, e.name`)).rows as { platform: string; external_id: string; name: string; status: string; daily: string | null; synced_at: Date; spend: string; clicks: string; impr: string; conv: string }[];
+    const leads = (await c.query(
+      `select ad_platform, count(*)::int n, count(*) filter (where gads_conversion->>'status' = 'uploaded')::int up
+         from kmc.leads where is_test = false and ad_platform is not null and created_at > now() - interval '30 days' group by 1`)).rows as { ad_platform: string; n: number; up: number }[];
+    const actions = (await c.query(
+      `select a.id, a.platform, a.kind, a.status, a.reason, a.error, a.created_at, a.executed_at, p.status ap_status, p.id ap_id
+         from kmc.ad_actions a left join kmc.approvals p on p.id = a.approval_id order by a.created_at desc limit 12`)).rows as { id: string; platform: string; kind: string; status: string; reason: string; error: string | null; created_at: Date; executed_at: Date | null; ap_status: string | null; ap_id: string | null }[];
+    return { caps, spent, integ, conv, camps, leads, actions };
+  });
+  const isCeo = can(u.role, "budget.set");
+  const plan = f120SearchPlan();
+  const hasF120 = d.camps.some((c) => c.platform === "google" && c.name === plan.name) || d.actions.some((a) => a.kind === "create_campaign" && ["proposed", "approved"].includes(a.status));
+  const lead = (p: string) => d.leads.find((l) => l.ad_platform === p);
+
+  return (
+    <>
+      <Flash sp={sp} />
+      <PageHead title="Quảng cáo" sub="Google Ads và Meta: trần chi CEO đặt, chiến dịch, đề xuất chờ duyệt, chuyển đổi gửi về Google. Tăng chi luôn cần CEO duyệt; giảm chi KMC tự làm." />
+
+      <div className="kpis card">
+        <div><span className="muted">Google — chi tháng này</span><b>{vnd(d.spent.google)}</b><span className="muted">trần {vnd(d.caps.google.month)} · {vnd(d.caps.google.day)}/ngày</span></div>
+        <div><span className="muted">Meta — chi tháng này</span><b>{vnd(d.spent.meta)}</b><span className="muted">trần {vnd(d.caps.meta.month)} · {vnd(d.caps.meta.day)}/ngày</span></div>
+        <div><span className="muted">Lead từ Google (30 ngày)</span><b>{lead("google")?.n ?? 0}</b><span className="muted">{lead("google")?.up ?? 0} đã gửi về Google</span></div>
+        <div><span className="muted">Lead từ Meta (30 ngày)</span><b>{lead("meta")?.n ?? 0}</b></div>
+      </div>
+
+      <section className="card">
+        <h3>Kết nối Google Ads</h3>
+        <ul className="list">
+          <li>Đồng bộ số liệu: {d.integ?.last_sync_at ? <>lần cuối <When d={d.integ.last_sync_at} /></> : "chưa"} {d.integ?.last_error && <span className="muted">· {d.integ.last_error}</span>}</li>
+          <li>Chuyển đổi “{CONV_NAME}”: {d.conv?.resource ? <span className="chip ok">đã có</span> : <span className="chip warn">tạo ở nhịp quảng cáo kế tiếp</span>}
+            {d.conv?.auto_tagging === "turned_on" && <span className="muted"> · KMC đã bật tự động gắn thẻ (gclid)</span>}
+            {d.conv?.last_error && <div className="muted">Lỗi gần nhất: {d.conv.last_error}</div>}
+            <div className="muted">Mỗi lead thật vào CRM có mã nhấp Google (gclid) → KMC gửi 1 chuyển đổi về Google Ads, 30 phút/lần. Lead thử không gửi.</div>
+          </li>
+        </ul>
+      </section>
+
+      <section className="card">
+        <h3>Chiến dịch</h3>
+        {d.camps.length === 0 ? <Empty>Chưa có chiến dịch nào trên tài khoản</Empty> : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Chiến dịch</th><th>Trạng thái</th><th>Ngân sách/ngày</th><th>30 ngày: chi · bấm · chuyển đổi</th><th></th></tr></thead>
+            <tbody>{d.camps.map((c) => (
+              <tr key={`${c.platform}${c.external_id}`}>
+                <td>{c.platform === "google" ? "Google" : "Meta"} · {c.name}</td>
+                <td><span className={`chip ${["ENABLED", "ACTIVE"].includes(c.status) ? "ok" : ""}`}>{["ENABLED", "ACTIVE"].includes(c.status) ? "Đang chạy" : c.status === "PAUSED" ? "Tạm dừng" : c.status}</span></td>
+                <td>{c.daily ? vnd(c.daily) : "—"}</td>
+                <td>{vnd(c.spend)} · {Number(c.clicks)} · {Number(c.conv)}</td>
+                <td>{isCeo && (["ENABLED", "ACTIVE"].includes(c.status)
+                  ? <form action={pauseCampaignAction}><input type="hidden" name="platform" value={c.platform} /><input type="hidden" name="id" value={c.external_id} /><button className="btn small">Tạm dừng</button></form>
+                  : c.status === "PAUSED" ? <form action={proposeEnableAction}><input type="hidden" name="platform" value={c.platform} /><input type="hidden" name="id" value={c.external_id} /><button className="btn small primary">Đề nghị bật chạy</button></form> : null)}</td>
+              </tr>))}
+            </tbody>
+          </table></div>
+        )}
+      </section>
+
+      <section className="card">
+        <h3>Chiến dịch Google Search — cáp tín hiệu PCCC F120</h3>
+        <p className="muted">Nội dung lấy từ thư viện quảng cáo đã duyệt. Trang đích: <a href={plan.finalUrl} target="_blank" rel="noopener">{plan.finalUrl}</a>. Chỉ Google Search, Việt Nam, tiếng Việt. Tạo ở trạng thái <b>tạm dừng</b>; bật chạy là một phiếu duyệt riêng.</p>
+        <details>
+          <summary>Xem {plan.adGroups.length} nhóm quảng cáo, từ khóa, tiêu đề, mô tả</summary>
+          {plan.adGroups.map((g) => (
+            <div key={g.name} style={{ marginTop: 8 }}>
+              <b>{g.name}</b>
+              <div className="muted">Từ khóa: {g.keywords.map((k) => `“${k.text}”`).join(", ")}</div>
+              <div className="muted">Tiêu đề: {g.headlines.join(" · ")}</div>
+              <div className="muted">Mô tả: {g.descriptions.join(" · ")}</div>
+            </div>
+          ))}
+          <div className="muted" style={{ marginTop: 8 }}>Từ khóa phủ định: {plan.negatives.join(", ")}</div>
+        </details>
+        {isCeo && !hasF120 && (
+          <form action={proposeF120SearchAction} className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end", marginTop: 10 }}>
+            <label>Ngân sách ngày (đ)<input name="daily" type="number" min={10000} max={d.caps.google.day ?? undefined} step={1000} defaultValue={Math.min(F120_DEFAULTS.dailyBudgetVnd, d.caps.google.day ?? F120_DEFAULTS.dailyBudgetVnd)} /></label>
+            <label>Giá tối đa mỗi lượt bấm (đ)<input name="cpc" type="number" min={500} step={500} defaultValue={F120_DEFAULTS.maxCpcVnd} /></label>
+            <button className="btn primary">Kiểm tra với Google và gửi duyệt</button>
+          </form>
+        )}
+        {hasF120 && <p className="muted">Chiến dịch này đã được đề xuất hoặc đã có trên tài khoản.</p>}
+      </section>
+
+      <section className="card">
+        <h3>Đề xuất thay đổi gần đây</h3>
+        {d.actions.length === 0 ? <Empty>Chưa có đề xuất nào</Empty> : (
+          <ul className="list">{d.actions.map((a) => {
+            const st = a.status === "proposed" && a.ap_status === "approved" ? STATUS.approved : STATUS[a.status] ?? { label: a.status, cls: "" };
+            return (
+              <li key={a.id}>
+                <div className="row between" style={{ gap: 8 }}>
+                  <span className="item-title">{a.platform === "google" ? "Google" : "Meta"} — {KIND[a.kind] ?? a.kind}</span>
+                  <span className={`chip ${st.cls}`}>{st.label}</span>
+                </div>
+                <div className="muted"><When d={a.created_at} />{a.executed_at && <> · làm <When d={a.executed_at} /></>} · {a.reason}</div>
+                {a.error && <div className="muted">Lỗi: {a.error}</div>}
+                {a.ap_id && a.ap_status === "pending" && <Link href="/approvals">Duyệt ở mục Phê duyệt →</Link>}
+              </li>
+            );
+          })}</ul>
+        )}
+      </section>
+    </>
+  );
+}

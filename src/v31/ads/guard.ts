@@ -7,7 +7,7 @@
      Chưa có trần = chưa được chi đồng nào. Chiến dịch mới luôn được tạo ở trạng thái tạm dừng.
    - Ngân sách quảng cáo tách riêng ngân sách AI (ai:*) và hạ tầng. */
 import type { PoolClient } from "pg";
-import { sha256 } from "@/lib/util";
+import { canonicalJson, sha256 } from "@/lib/util";
 import { killSwitchActive } from "@/core/control";
 import { requestApproval } from "@/core/approvals";
 
@@ -43,7 +43,8 @@ export interface Proposal { platform: Platform; kind: AdKind; target?: string | 
 /** Ghi đề xuất; với thay đổi tăng chi thì tạo luôn phiếu duyệt cho CEO. Trùng nội dung → trả về đề xuất cũ. */
 export async function proposeAdAction(c: PoolClient, orgId: string, a: Proposal) {
   const body = { platform: a.platform, kind: a.kind, target: a.target ?? null, payload: a.payload ?? {}, daily: a.dailyBudgetVnd ?? null };
-  const hash = sha256(JSON.stringify(body)).slice(0, 32);
+  // canonicalJson: jsonb đổi thứ tự khóa khi lưu, nên băm theo khóa đã sắp xếp để khớp lúc kiểm tra.
+  const hash = sha256(canonicalJson(body)).slice(0, 32);
   // Trùng với đề xuất CÒN MỞ → dùng lại; đề xuất cũ đã xong/hủy → được đề xuất lại (khóa mới).
   const open = (await c.query("select id, approval_id from kmc.ad_actions where org_id = $1 and idempotency_key like $2 and status in ('proposed','approved') limit 1", [orgId, `ad:${hash}%`])).rows[0];
   if (open) return { id: open.id as string, hash, approvalId: (open.approval_id as string | null) ?? null, duplicate: true };
@@ -79,7 +80,7 @@ export async function checkAdAction(c: PoolClient, actionId: string, now = new D
   const ks = await killSwitchActive(c, "ads");
   if (ks.active) return { ok: false, code: "KILL_SWITCH", reason: `Kill switch quảng cáo đang bật: ${ks.reason ?? ""}`, action: a };
   const ap = a.approval_id ? (await c.query("select status, artifact_hash, expires_at from kmc.approvals where id = $1", [a.approval_id])).rows[0] : null;
-  const hash = sha256(JSON.stringify({ platform: a.platform, kind: a.kind, target: a.target_external_id, payload: a.payload, daily: a.daily_budget_vnd === null ? null : Number(a.daily_budget_vnd) })).slice(0, 32);
+  const hash = sha256(canonicalJson({ platform: a.platform, kind: a.kind, target: a.target_external_id, payload: a.payload, daily: a.daily_budget_vnd === null ? null : Number(a.daily_budget_vnd) })).slice(0, 32);
   if (!ap || ap.status !== "approved") return { ok: false, code: "APPROVAL_REQUIRED", reason: "Chờ CEO duyệt", action: a };
   if (ap.artifact_hash !== hash) return { ok: false, code: "HASH_MISMATCH", reason: "Nội dung khác bản CEO đã duyệt", action: a };
   if (new Date(ap.expires_at) < now) return { ok: false, code: "APPROVAL_EXPIRED", reason: "Phiếu duyệt đã hết hạn", action: a };

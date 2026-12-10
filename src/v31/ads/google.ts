@@ -47,11 +47,12 @@ async function accessToken(cfg: GadsConfig, f: Fetch): Promise<string> {
   return j.access_token;
 }
 
-async function call<T>(cfg: GadsConfig, path: string, body: unknown, f: Fetch): Promise<T> {
+export async function gadsCall<T>(cfg: GadsConfig, path: string, body: unknown, f: Fetch = fetch): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${await accessToken(cfg, f)}`, "Content-Type": "application/json" };
   if (cfg.developerToken) headers["developer-token"] = cfg.developerToken; // optional since 09/09/2026
   if (cfg.loginCustomerId) headers["login-customer-id"] = cfg.loginCustomerId;
-  const res = await f(`${BASE()}/customers/${cfg.customerId}/${path}`, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+  const url = path.startsWith(":") ? `${BASE()}/customers/${cfg.customerId}${path}` : `${BASE()}/customers/${cfg.customerId}/${path}`; // ":uploadClickConversions", ":mutate" (CustomerService)
+  const res = await f(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
   const j = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; details?: { errors?: { message?: string }[] }[] } };
   if (!res.ok || (j as { error?: unknown }).error) {
     const e = (j as { error?: { message?: string; details?: { errors?: { message?: string }[] }[] } }).error;
@@ -66,7 +67,7 @@ export async function gadsSearch<T = Record<string, unknown>>(cfg: GadsConfig, q
   const out: T[] = [];
   let pageToken: string | undefined;
   for (let i = 0; i < 50; i++) {
-    const r = await call<{ results?: T[]; nextPageToken?: string }>(cfg, "googleAds:search", { query, ...(pageToken ? { pageToken } : {}) }, f);
+    const r = await gadsCall<{ results?: T[]; nextPageToken?: string }>(cfg, "googleAds:search", { query, ...(pageToken ? { pageToken } : {}) }, f);
     out.push(...(r.results ?? []));
     if (!r.nextPageToken) break;
     pageToken = r.nextPageToken;
@@ -76,7 +77,7 @@ export async function gadsSearch<T = Record<string, unknown>>(cfg: GadsConfig, q
 
 /** Gửi một lô thao tác nguyên khối (GoogleAdsService.Mutate). validateOnly = chỉ kiểm tra, không đổi gì trên tài khoản. */
 export async function gadsMutate(cfg: GadsConfig, mutateOperations: unknown[], opts: { validateOnly?: boolean } = {}, f: Fetch = fetch) {
-  return call<{ mutateOperationResponses?: Record<string, { resourceName?: string }>[] }>(cfg, "googleAds:mutate",
+  return gadsCall<{ mutateOperationResponses?: Record<string, { resourceName?: string }>[] }>(cfg, "googleAds:mutate",
     { mutateOperations, partialFailure: false, validateOnly: !!opts.validateOnly }, f);
 }
 
@@ -114,7 +115,7 @@ export function opNegativeKeyword(cfg: Pick<GadsConfig, "customerId">, campaignI
 }
 
 export interface SearchCampaignPlan {
-  name: string; dailyBudgetVnd: number; maxCpcVnd: number; finalUrl: string; geoTargetConstants: string[]; languageConstants: string[];
+  name: string; dailyBudgetVnd: number; maxCpcVnd: number; finalUrl: string; finalUrlSuffix?: string; geoTargetConstants: string[]; languageConstants: string[];
   negatives: string[];
   adGroups: { name: string; keywords: { text: string; match: "EXACT" | "PHRASE" }[]; headlines: string[]; descriptions: string[]; path1?: string; path2?: string }[];
 }
@@ -135,6 +136,7 @@ export function opCreateSearchCampaign(cfg: Pick<GadsConfig, "customerId">, p: S
     { campaignBudgetOperation: { create: { resourceName: budget, name: `${p.name} — ngân sách`, amountMicros: String(Math.round(p.dailyBudgetVnd) * 1_000_000), deliveryMethod: "STANDARD", explicitlyShared: false } } },
     { campaignOperation: { create: {
       resourceName: campaign, name: p.name, status: "PAUSED", advertisingChannelType: "SEARCH", campaignBudget: budget,
+      ...(p.finalUrlSuffix ? { finalUrlSuffix: p.finalUrlSuffix } : {}),
       manualCpc: { enhancedCpcEnabled: false },
       networkSettings: { targetGoogleSearch: true, targetSearchNetwork: false, targetContentNetwork: false, targetPartnerSearchNetwork: false },
       containsEuPoliticalAdvertising: "DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING",
