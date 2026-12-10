@@ -6,7 +6,7 @@ import { resetDb, makeUser, q, asDefiner } from "./helpers";
 import { classifyLead, slaMinutes } from "@/v31/leads/classify";
 import { remindOverdueLeads } from "@/v31/leads/sla";
 import { ingestInboundLead, changeLeadStage, InboundLeadSchema } from "@/core/leads";
-import { opCreateSearchCampaign, opNegativeKeyword, gadsSearch, type SearchCampaignPlan } from "@/v31/ads/google";
+import { opCreateSearchCampaign, opNegativeKeyword, gadsSearch, gadsConfigFromEnv, gadsMissing, Q, type SearchCampaignPlan } from "@/v31/ads/google";
 import { verifyMetaSignature, metaLeadToInbound } from "@/v31/ads/meta";
 import { pullMeta, rollup } from "@/v31/ads/sync";
 import { proposeAdAction, runAdAction, overspendPauses } from "@/v31/ads/guard";
@@ -96,6 +96,33 @@ describe("Google Ads: dựng lệnh đúng chuẩn, chiến dịch mới luôn t
     const rows = await gadsSearch({ developerToken: "dev", clientId: "c", clientSecret: "s", refreshToken: "r", customerId: "7874830498", loginCustomerId: null }, "SELECT x", f);
     expect(rows).toEqual([{ n: 1 }, { n: 2 }]);
     expect(seen[0]["developer-token"]).toBe("dev");
+  });
+  it("từ 09/09/2026 không cần developer token: dùng tài khoản dịch vụ GOOGLE_SA_JSON, mặc định tài khoản KAVIX 787-483-0498", async () => {
+    const { generateKeyPairSync } = await import("node:crypto");
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const env = { GOOGLE_SA_JSON: JSON.stringify({ client_email: "kmc-reader@kavix-mkt-center.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }).toString() }) };
+    expect(gadsMissing({})).toHaveLength(1);
+    expect(gadsMissing(env)).toEqual([]);
+    const cfg = gadsConfigFromEnv(env)!;
+    expect(cfg.customerId).toBe("7874830498");
+    const seen: { url: string; headers?: Record<string, string>; body?: string }[] = [];
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      seen.push({ url: String(url), headers: init.headers as Record<string, string>, body: String(init.body) });
+      if (String(url).includes("oauth2")) return new Response(JSON.stringify({ access_token: "sa-at", expires_in: 3600 }));
+      return new Response(JSON.stringify({ results: [{ customer: { id: "7874830498" } }] }));
+    }) as unknown as typeof fetch;
+    try {
+      const rows = await gadsSearch(cfg, Q.account, globalThis.fetch);
+      expect(rows).toHaveLength(1);
+    } finally { globalThis.fetch = orig; }
+    const tok = seen.find((x) => x.url.includes("oauth2"))!;
+    const jwt = new URLSearchParams(tok.body).get("assertion")!;
+    expect(JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString()).scope).toBe("https://www.googleapis.com/auth/adwords");
+    const api = seen.find((x) => x.url.includes("googleads.googleapis.com"))!;
+    expect(api.url).toContain("/customers/7874830498/");
+    expect(api.headers!.Authorization).toBe("Bearer sa-at");
+    expect(api.headers!["developer-token"]).toBeUndefined();
   });
 });
 

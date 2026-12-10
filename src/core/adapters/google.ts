@@ -26,27 +26,30 @@ export function serviceAccountFromEnv(raw = process.env.GOOGLE_SA_JSON): Service
 const b64url = (s: string | Buffer) => Buffer.from(s).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 
 /** Signed JWT assertion (RS256) for the OAuth2 token endpoint. Exported for tests. */
-export function buildAssertion(sa: ServiceAccount, nowSec = Math.floor(Date.now() / 1000)): string {
+export function buildAssertion(sa: ServiceAccount, nowSec = Math.floor(Date.now() / 1000), scopes: string[] = SCOPES): string {
   const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claims = b64url(JSON.stringify({ iss: sa.client_email, scope: SCOPES.join(" "), aud: sa.token_uri ?? TOKEN_URI, iat: nowSec, exp: nowSec + 3600 }));
+  const claims = b64url(JSON.stringify({ iss: sa.client_email, scope: scopes.join(" "), aud: sa.token_uri ?? TOKEN_URI, iat: nowSec, exp: nowSec + 3600 }));
   const signer = createSign("RSA-SHA256");
   signer.update(`${header}.${claims}`);
   return `${header}.${claims}.${b64url(signer.sign(sa.private_key))}`;
 }
 
-let cached: { email: string; token: string; exp: number } | null = null;
+const cache = new Map<string, { token: string; exp: number }>();
 
-export async function accessToken(sa: ServiceAccount): Promise<string> {
-  if (cached && cached.email === sa.client_email && cached.exp > Date.now() + 60_000) return cached.token;
+/** Access token for the service account. Default scopes = read-only GSC + GA4; Google Ads passes its own scope. */
+export async function accessToken(sa: ServiceAccount, scopes: string[] = SCOPES): Promise<string> {
+  const key = `${sa.client_email}|${scopes.join(" ")}`;
+  const cached = cache.get(key);
+  if (cached && cached.exp > Date.now() + 60_000) return cached.token;
   const res = await fetch(sa.token_uri ?? TOKEN_URI, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: buildAssertion(sa) }),
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: buildAssertion(sa, undefined, scopes) }),
     signal: AbortSignal.timeout(15_000),
   });
   const j = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
   if (!res.ok || !j.access_token) throw new Error(`Google token: HTTP ${res.status} ${j.error ?? ""} ${j.error_description ?? ""}`.trim());
-  cached = { email: sa.client_email, token: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 };
+  cache.set(key, { token: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 });
   return j.access_token;
 }
 

@@ -1,30 +1,41 @@
-/* V3.1 — Google Ads API (REST, bản chính thức). Bí mật chỉ nằm ở biến môi trường máy chủ:
-   GOOGLE_ADS_DEVELOPER_TOKEN, GOOGLE_ADS_CLIENT_ID, GOOGLE_ADS_CLIENT_SECRET, GOOGLE_ADS_REFRESH_TOKEN,
-   GOOGLE_ADS_CUSTOMER_ID (7874830498), GOOGLE_ADS_LOGIN_CUSTOMER_ID (MCC, nếu dùng).
+/* V3.1 — Google Ads API (REST, bản chính thức). Bí mật chỉ nằm ở biến môi trường máy chủ.
+   Từ 09/09/2026 Google bỏ developer token: quyền API gắn với dự án Google Cloud (kavix-mkt-center, mức Explorer/Basic).
+   Cách xác thực, theo thứ tự:
+   1. Tài khoản dịch vụ GOOGLE_SA_JSON (kmc-reader@kavix-mkt-center…) được thêm làm người dùng của tài khoản Google Ads 787-483-0498 — không cần mã nào thêm.
+   2. Hoặc OAuth người dùng: GOOGLE_ADS_CLIENT_ID, GOOGLE_ADS_CLIENT_SECRET, GOOGLE_ADS_REFRESH_TOKEN.
+   GOOGLE_ADS_DEVELOPER_TOKEN: không bắt buộc (có thì gửi kèm, máy chủ Google bỏ qua). GOOGLE_ADS_CUSTOMER_ID mặc định 7874830498 (KAVIX).
    File này chỉ gọi API; quyết định có được ghi hay không nằm ở guard.ts (duyệt, trần cứng, kill switch). */
+import { accessToken as saAccessToken, serviceAccountFromEnv, type ServiceAccount } from "@/core/adapters/google";
 
 export const GADS_VERSION = (process.env.GOOGLE_ADS_API_VERSION ?? "v26").trim();
 const BASE = () => `https://googleads.googleapis.com/${GADS_VERSION}`;
+const KAVIX_CUSTOMER_ID = "7874830498";
+const ADS_SCOPE = ["https://www.googleapis.com/auth/adwords"];
 
-export interface GadsConfig { developerToken: string; clientId: string; clientSecret: string; refreshToken: string; customerId: string; loginCustomerId: string | null }
+export interface GadsConfig { developerToken: string; clientId: string; clientSecret: string; refreshToken: string; customerId: string; loginCustomerId: string | null; sa?: ServiceAccount | null }
 
 export function gadsConfigFromEnv(env: Record<string, string | undefined> = process.env): GadsConfig | null {
   const d = (k: string) => (env[k] ?? "").trim();
-  const cid = d("GOOGLE_ADS_CUSTOMER_ID").replace(/-/g, "");
+  const cid = (d("GOOGLE_ADS_CUSTOMER_ID") || KAVIX_CUSTOMER_ID).replace(/-/g, "");
   const login = d("GOOGLE_ADS_LOGIN_CUSTOMER_ID").replace(/-/g, "");
-  const cfg = { developerToken: d("GOOGLE_ADS_DEVELOPER_TOKEN"), clientId: d("GOOGLE_ADS_CLIENT_ID"), clientSecret: d("GOOGLE_ADS_CLIENT_SECRET"), refreshToken: d("GOOGLE_ADS_REFRESH_TOKEN"), customerId: cid, loginCustomerId: /^\d{10}$/.test(login) ? login : null };
-  return cfg.developerToken && cfg.clientId && cfg.clientSecret && cfg.refreshToken && /^\d{10}$/.test(cid) ? cfg : null;
+  if (!/^\d{10}$/.test(cid)) return null;
+  const base = { developerToken: d("GOOGLE_ADS_DEVELOPER_TOKEN"), clientId: d("GOOGLE_ADS_CLIENT_ID"), clientSecret: d("GOOGLE_ADS_CLIENT_SECRET"), refreshToken: d("GOOGLE_ADS_REFRESH_TOKEN"), customerId: cid, loginCustomerId: /^\d{10}$/.test(login) ? login : null };
+  if (base.clientId && base.clientSecret && base.refreshToken) return base;
+  const sa = serviceAccountFromEnv(env.GOOGLE_SA_JSON);
+  return sa ? { ...base, sa } : null;
 }
 
-/** Những biến còn thiếu (để báo CEO, không lộ giá trị). */
+/** Những gì còn thiếu (để báo CEO, không lộ giá trị). */
 export function gadsMissing(env: Record<string, string | undefined> = process.env): string[] {
-  return ["GOOGLE_ADS_DEVELOPER_TOKEN", "GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET", "GOOGLE_ADS_REFRESH_TOKEN", "GOOGLE_ADS_CUSTOMER_ID"].filter((k) => !(env[k] ?? "").trim());
+  if (gadsConfigFromEnv(env)) return [];
+  return ["GOOGLE_SA_JSON (tài khoản dịch vụ) hoặc GOOGLE_ADS_CLIENT_ID + GOOGLE_ADS_CLIENT_SECRET + GOOGLE_ADS_REFRESH_TOKEN"];
 }
 
 type Fetch = typeof fetch;
 let cached: { token: string; exp: number; key: string } | null = null;
 
 async function accessToken(cfg: GadsConfig, f: Fetch): Promise<string> {
+  if (cfg.sa) return saAccessToken(cfg.sa, ADS_SCOPE);
   if (cached && cached.key === cfg.refreshToken && cached.exp > Date.now() + 60_000) return cached.token;
   const res = await f("https://oauth2.googleapis.com/token", {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, signal: AbortSignal.timeout(20_000),
@@ -37,7 +48,8 @@ async function accessToken(cfg: GadsConfig, f: Fetch): Promise<string> {
 }
 
 async function call<T>(cfg: GadsConfig, path: string, body: unknown, f: Fetch): Promise<T> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${await accessToken(cfg, f)}`, "developer-token": cfg.developerToken, "Content-Type": "application/json" };
+  const headers: Record<string, string> = { Authorization: `Bearer ${await accessToken(cfg, f)}`, "Content-Type": "application/json" };
+  if (cfg.developerToken) headers["developer-token"] = cfg.developerToken; // optional since 09/09/2026
   if (cfg.loginCustomerId) headers["login-customer-id"] = cfg.loginCustomerId;
   const res = await f(`${BASE()}/customers/${cfg.customerId}/${path}`, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
   const j = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; details?: { errors?: { message?: string }[] }[] } };
