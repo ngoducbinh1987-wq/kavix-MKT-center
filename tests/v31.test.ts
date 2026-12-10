@@ -74,6 +74,7 @@ describe("Google Ads: dựng lệnh đúng chuẩn, chiến dịch mới luôn t
     adGroups: [{ name: "Cáp tín hiệu PCCC", keywords: [{ text: "cáp tín hiệu chống cháy", match: "PHRASE" }], headlines: ["Cáp Tín Hiệu PCCC KAVIX", "Báo Giá Trong Ngày", "Nhà Máy BMT Sản Xuất"], descriptions: ["Cáp tín hiệu chống cháy cho hệ thống báo cháy. Gửi yêu cầu để nhận báo giá.", "Hồ sơ kỹ thuật đầy đủ."] }],
   };
   it("một lô nguyên khối: ngân sách → chiến dịch PAUSED → tiêu chí → nhóm → từ khóa → quảng cáo", () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- cấu trúc lệnh Google Ads lồng sâu, chỉ dùng trong test
     const ops = opCreateSearchCampaign({ customerId: "7874830498" }, plan) as Record<string, any>[];
     expect(ops[1].campaignOperation.create).toMatchObject({ status: "PAUSED", advertisingChannelType: "SEARCH", networkSettings: { targetContentNetwork: false } });
     expect(ops[0].campaignBudgetOperation.create.amountMicros).toBe("300000000000");
