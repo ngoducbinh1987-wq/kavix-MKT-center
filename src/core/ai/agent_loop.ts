@@ -4,6 +4,8 @@
    Bộ nhớ đệm prompt: danh mục công cụ + hướng dẫn hệ thống + ngữ cảnh ban đầu được đánh dấu cache → các lượt sau chỉ trả giá đọc cache. */
 import { withOrg } from "@/lib/db";
 import { AppError } from "@/lib/util";
+import { assertWorthSpending } from "@/v3/value";
+import { v3Config } from "@/v3/config";
 import { costVnd, postJson, providerHeaders, providerUrl, thinkingFor, usageOf, ProviderRejected, aiMode, type Price } from "./gateway";
 
 export interface AgentTool {
@@ -112,6 +114,8 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
     const inTok = estTokens(JSON.stringify(messages)) + estTokens(i.system) + estTokens(JSON.stringify(tools));
     const est = Math.ceil(costVnd(price, { input: turn === 1 ? inTok : Math.ceil(inTok * 0.3), output: maxOut, cacheRead: turn === 1 ? 0 : Math.ceil(inTok * 0.7), cacheWrite: 0 })) + 1;
     if (res.costVnd + est > i.maxCostVnd) { res.stop = "budget"; break; }
+    // Cổng giá trị V3 (trần tháng của vị trí, trần tiền tự đánh giá) — cùng luật với mọi lượt gọi AI khác.
+    await withOrg({ orgId: i.orgId, actor: `agent:${i.agentId}` }, async (c) => assertWorthSpending(c, await v3Config(c), i.agentId, i.purpose, i.taskId, est));
     const rid: string = await withOrg({ orgId: i.orgId, actor: `agent:${i.agentId}` }, async (c) =>
       (await c.query("select kmc.reserve_budget_v2($1, '{}', $2, null) as id", [["ai:day", "ai:month", `ai:agent:${i.agentId}:day`], est])).rows[0].id);
     const t0 = Date.now();

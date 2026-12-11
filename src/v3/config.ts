@@ -18,6 +18,8 @@ export interface V3Config {
   research_cheap_first: boolean;
   /** Trần tháng cho việc tự đánh giá (benchmark, đề thi) — không tạo doanh thu nên không được lấn ngân sách kinh doanh. */
   eval_month_cap_vnd: number;
+  /** Phần hạn mức AI ngày việc tự đánh giá được dùng (mặc định 0,5 — chừa nửa cho việc kinh doanh). CEO duyệt riêng một đợt thi thì nâng tạm. */
+  eval_day_share: number;
   /** Trần tháng theo 7 vị trí (kmc.positions.month_cap_vnd). */
   position_caps: boolean;
   /** KPI thử nghiệm tuần của CEO (20 đại lý, 50 nhà thầu, 10 cơ hội, 5 bài, 1 báo cáo). */
@@ -31,11 +33,11 @@ export interface V3Config {
 
 export const V3_OFF: V3Config = {
   enabled: false, skills: false, orchestrator: "kmc", paperclip_fallback_min: 90, json_repair: false, adaptive_output: false, research_cheap_first: false,
-  eval_month_cap_vnd: Number.POSITIVE_INFINITY, position_caps: false, weekly_targets: {}, max_discover_per_day: 0, max_scan_per_day: 0, max_verify_per_day: 0,
+  eval_month_cap_vnd: Number.POSITIVE_INFINITY, eval_day_share: 1, position_caps: false, weekly_targets: {}, max_discover_per_day: 0, max_scan_per_day: 0, max_verify_per_day: 0,
 };
 export const V3_ON: V3Config = {
   enabled: true, skills: true, orchestrator: "kmc", paperclip_fallback_min: 90, json_repair: true, adaptive_output: true, research_cheap_first: true,
-  eval_month_cap_vnd: 60_000, position_caps: true,
+  eval_month_cap_vnd: 60_000, eval_day_share: 0.5, position_caps: true,
   weekly_targets: { dealers_sourced: 20, contractors_sourced: 50, opportunities: 10, articles_published: 5, market_reports: 1 },
   max_discover_per_day: 3, max_scan_per_day: 2, max_verify_per_day: 4,
 };
