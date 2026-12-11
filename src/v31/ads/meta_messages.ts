@@ -301,3 +301,18 @@ export async function metaAddMessagesAds(cfg: MetaAdsConfig, p: MessagesAddAdsPl
   for (const id of p.pause_ad_ids ?? []) await step(`tạm dừng quảng cáo lỗi ${id}`, () => graph(cfg.token, "POST", id, { status: "PAUSED" }, f));
   return { campaign_id: p.campaign_id, creatives, ads, paused: p.pause_ad_ids ?? [] };
 }
+
+/** Xóa quảng cáo đã tắt của chiến dịch (CEO yêu cầu). Chỉ xóa quảng cáo thuộc đúng chiến dịch và đang TẠM DỪNG; không đụng quảng cáo đang chạy. */
+export async function metaDeletePausedAds(cfg: MetaAdsConfig, campaignId: string, ids: string[], f: Fetch = fetch) {
+  if (!cfg.canWrite) throw new Error("Chưa có META_ADS_TOKEN quyền ads_management");
+  if (![campaignId, ...ids].every((x) => /^\d{5,}$/.test(x)) || !ids.length || ids.length > 10) throw new Error("Mã không hợp lệ");
+  const deleted: string[] = [];
+  for (const id of ids) {
+    const a = await graph<{ campaign_id?: string; configured_status?: string }>(cfg.token, "GET", id, { fields: "campaign_id,configured_status" }, f);
+    if (a.campaign_id !== campaignId) throw new Error(`Quảng cáo ${id} không thuộc chiến dịch ${campaignId}`);
+    if (a.configured_status !== "PAUSED") throw new Error(`Quảng cáo ${id} chưa tạm dừng (${a.configured_status}) — không xóa`);
+    await graph(cfg.token, "POST", id, { status: "DELETED" }, f);
+    deleted.push(id);
+  }
+  return deleted;
+}

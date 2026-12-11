@@ -3,7 +3,7 @@ import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste, proposeMessagingWaste } from "./waste";
-import { adProblems, ensureMetaAudiences, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
+import { adProblems, ensureMetaAudiences, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
 import { messagesSummary } from "./meta_messages_library";
 import type { PoolClient } from "pg";
 import { researchAndPrepare } from "./research";
@@ -158,6 +158,14 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
                          from kmc.users u where u.status = 'active' and u.role = 'ceo' on conflict do nothing`,
           [orgId, `Meta không xử lý được video cũ. KMC đã mã hóa lại video và chờ anh bấm duyệt để thêm vào 2 nhóm quảng cáo.`, `msg-fixvideo:${p.id}`]);
       }
+    }
+    // Xóa quảng cáo đã tắt theo yêu cầu CEO (vd. 2 video lỗi đã thay) — một lần, có nhật ký.
+    const del = (st as St & { delete_ads?: { ids: string[]; by: string; done?: string[]; error?: string } }).delete_ads;
+    if (del && !del.done && !del.error && st.campaign_id) {
+      try { del.done = await metaDeletePausedAds(m, st.campaign_id, del.ids); } catch (e) { del.error = (e as Error).message.slice(0, 300); }
+      await save(st);
+      await c.query(`insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:ads','meta.delete_paused_ads','campaign',$2,$3)`,
+        [orgId, st.campaign_id, JSON.stringify({ by: del.by, ids: del.ids, done: del.done ?? [], error: del.error ?? null })]);
     }
     // Mỗi 30 phút đọc trạng thái từng quảng cáo (đang duyệt / bị từ chối / có lỗi) để KMC và CEO biết ngay.
     const ap = (await c.query("select value from kmc.org_settings where key = 'meta_messages_ads'")).rows[0]?.value as { at?: string; problems?: string[] } | undefined;
