@@ -16,6 +16,7 @@ import { expertReceipt, renderReceipt } from "./ceo_answer";
 import type { PoolClient } from "pg";
 import { normalizeProvince, PROVINCES } from "@/core/dealer/provinces";
 import { ictDate, sha256, stripAccents } from "@/lib/util";
+import { a01BrainPlan } from "@/v32/handler";
 
 const Extract = z.object({
   facts: z.array(z.object({ source_ref: z.string(), fact: z.string(), confidence: z.number().min(0).max(1), is_inference: z.boolean() })).max(40),
@@ -153,6 +154,10 @@ const Plan = z.object({
 });
 
 const SEO_INTENT = /(seo|bai viet|viet bai|noi dung|landing|tu khoa|content|luu luong|truy cap|traffic|website|\bweb\b|google|tim kiem)/;
+/** V3.2 (lỗi 11/12/2026): "chạy Google Ads", "từ khóa quảng cáo" là QUẢNG CÁO, không phải SEO. Chỉ coi là SEO khi nói rõ SEO/bài viết
+ *  hoặc có từ SEO mà không kèm từ quảng cáo. */
+const ADS_WORDS = /(quang cao|\bads\b|adwords|chien dich|ngan sach|\bcpc\b|\bppc\b)/;
+export const seoIntent = (s: string) => /(\bseo\b|bai viet|viet bai|bai seo|tin tuc|tin noi bo)/.test(s) || (SEO_INTENT.test(s) && !ADS_WORDS.test(s));
 const DEALER_INTENT = /(dai ly|nha phan phoi|\bnpp\b|dealer|phan phoi)/;
 const HOMEOWNER = /(xay nha|nha o|chu nha|biet thu|gia dinh|ho gia dinh|can ho)/;
 const NEED_KEYWORD = "Cần từ khóa mục tiêu cho bài viết (đặt trong ngoặc kép)";
@@ -247,14 +252,14 @@ export function rulePlan(text: string): z.infer<typeof Plan> {
   const wf: z.infer<typeof Plan>["workflows"] = [];
   const clar: string[] = [];
   // "nhà thầu" alone is an AUDIENCE (e.g. "thu hút nhà thầu PCCC vào website"), not a request to build a dealer list.
-  if (DEALER_INTENT.test(s) || (/nha thau/.test(s) && !SEO_INTENT.test(s))) wf.push({ workflow_id: "W02", params: urls.length ? { provinces, company_urls: urls } : { provinces }, rationale: "Yêu cầu phát triển đại lý/nhà phân phối" });
+  if (DEALER_INTENT.test(s) || (/nha thau/.test(s) && !seoIntent(s))) wf.push({ workflow_id: "W02", params: urls.length ? { provinces, company_urls: urls } : { provinces }, rationale: "Yêu cầu phát triển đại lý/nhà phân phối" });
   // Tin nội bộ KAVIX (menu Tin tức → Tin nội bộ Kavix): only facts the CEO gives in the request are written.
   const internalNews = /tin noi bo/.test(s);
   if (internalNews) {
     if (quoted) wf.push({ workflow_id: "W03", params: { keyword: quoted, audience: inferAudience(text), news_type: "noi_bo", ceo_note: text.slice(0, 1500) }, rationale: "Tin nội bộ KAVIX" });
     else clar.push("Cần tiêu đề tin nội bộ (đặt trong ngoặc kép) và sự kiện, thời gian, con số cụ thể — hệ thống chỉ viết đúng thông tin được cung cấp");
   }
-  if (SEO_INTENT.test(s) && !internalNews) {
+  if (seoIntent(s) && !internalNews) {
     if (quoted) wf.push({ workflow_id: "W03", params: { keyword: quoted, audience: inferAudience(text) }, rationale: "Yêu cầu nội dung/SEO" });
     else clar.push(NEED_KEYWORD);
   }
@@ -303,7 +308,7 @@ export function completePlan(text: string, workflows: PlannedRun[], clarificatio
   const proposals: Proposal[] = [];
   const notes: string[] = [];
   let clar = [...clarifications];
-  const wantsSeo = SEO_INTENT.test(s) || runs.some((w) => w.workflow_id === "W03");
+  const wantsSeo = seoIntent(s) || runs.some((w) => w.workflow_id === "W03");
   const hasKeywordRun = runs.some((w) => w.workflow_id === "W03" && w.params.keyword);
   if (wantsSeo && !hasKeywordRun) {
     const p = proposeSeoKeywords(text, sig);
@@ -376,10 +381,13 @@ export function v3Upgrade(text: string, runs: PlannedRun[], clarifications: stri
 export const a01Plan: Handler = async (h) => {
   const text = String(h.task.input_json.request ?? "").slice(0, 2000);
   if (!text.trim()) return out({ status: "blocked", summary: "Yêu cầu trống", missing_inputs: ["Nội dung yêu cầu"] });
+  // V3.2: A01 Executive Brain (hiểu mục tiêu → chẩn đoán → phương án → kiểm tra → thực thi). Chưa bật / AI lỗi → cách cũ bên dưới.
+  const brain = await a01BrainPlan(h);
+  if (brain) return brain;
   const enabled = await h.db(async (c) => (await c.query("select agent_id from kmc.agent_configs where is_current and enabled")).rows.map((r) => r.agent_id as string));
   // Rule-first planner; the model is consulted only when the rules cannot route the request.
   const ruled = rulePlan(text);
-  const gen = ruled.workflows.length || SEO_INTENT.test(stripAccents(text)) ? ({ mode: "unavailable", reason: "lập kế hoạch bằng luật", inputHash: "" } as const) : await h.llm({
+  const gen = ruled.workflows.length || seoIntent(stripAccents(text)) ? ({ mode: "unavailable", reason: "lập kế hoạch bằng luật", inputHash: "" } as const) : await h.llm({
     instructions: "Chọn quy trình mẫu phù hợp cho yêu cầu của CEO và tham số. W02: phát triển đại lý (params.provinces, params.csv_text nếu có). W03: bài SEO (params.keyword, params.audience dai_ly|nha_thau|chu_nha); tin nội bộ KAVIX cũng là W03 với params.news_type = noi_bo và params.ceo_note = nguyên văn sự kiện CEO cung cấp. W01: nghiên cứu (params.urls bắt buộc). W09: báo cáo. Không bao giờ điền giá trị giữ chỗ như <UNKNOWN>; chưa biết thì bỏ trống tham số — hệ thống tự đề xuất từ dữ liệu thật.",
     data: { request: text, enabled_agents: enabled },
     schema: Plan, toolName: "director_plan", mock: () => rulePlan(text),

@@ -15,6 +15,11 @@ import { CAPABILITIES, businessContext, site } from "./ceo_answer";
 import { authorName, postMessage, type Message } from "@/core/threads";
 import { createWorkflowRun, cancelTree } from "@/core/workflows";
 import { ictDate } from "@/lib/util";
+import { brainSettings, chooseModel } from "@/v32/brain";
+import { executiveContext } from "@/v32/context";
+import { CMO_PLAYBOOK } from "@/v32/knowledge";
+import { remember } from "@/v32/memory";
+import { complexity, detectDomains } from "@/v32/intent";
 
 const Action = z.object({
   loai: z.enum(["giao_viec", "chay_lai", "huy_viec", "ghi_nho"]),
@@ -36,7 +41,9 @@ const INSTRUCTIONS = `Bạn là A01 — Giám đốc Marketing KAVIX, chuyên gi
 - Nếu CEO nêu chỉ đạo lâu dài (ưu tiên, nguyên tắc, sản phẩm trọng tâm, đối tượng khách…): "ghi_nho".
 - Chỉ đặt hành động khi CEO nói rõ; không chắc thì hỏi lại trong tra_loi, không đoán.
 - Việc ngoài năng lực tự động (chi tiền, liên hệ khách, sửa giao diện web, quay video) → nói rõ ai cần làm và em sẽ chuẩn bị gì.
-- Trong tra_loi nói rõ em đã làm hành động gì (vd: "Em đã cho A04 viết lại theo ý anh"). Không dùng mã nội bộ (W.., task, DAG).`;
+- Trong tra_loi nói rõ em đã làm hành động gì (vd: "Em đã cho A04 viết lại theo ý anh"). Không dùng mã nội bộ (W.., task, DAG).
+- Phong cách giám đốc: kết luận trước, căn cứ bằng số liệu gửi kèm, đề xuất một quyết định cụ thể. Có chính kiến: CEO đề xuất chưa tối ưu thì nói thẳng, kèm số và phương án tốt hơn. Không khen, không nhắc lại lời CEO, không hỏi điều dữ liệu đã có.
+- "giao_viec" phải viết đúng mảng việc CEO nói (quảng cáo là quảng cáo, không đổi thành viết bài).`;
 
 interface Rel { code: string; id: string; agent_id: string | null; title: string; status: string; reason: string | null; root_id: string }
 
@@ -71,10 +78,16 @@ export const a01Chat: Handler = async (h) => {
   const ctx = await h.db((c) => businessContext(c, h.orgId, ceoText, new Date(`${ictDate()}T00:00:00+07:00`)));
   const snap = await site(ceoText);
   const history = data.msgs.map((m) => ({ ai: authorName(m.author, data.users), loai: m.kind, luc: m.created_at, noi_dung: m.body.slice(0, m.kind === "report" ? 2500 : 1500) }));
+  // V3.2: bộ não mới bật → A01 đọc thêm số quảng cáo, phễu, bộ nhớ điều hành; việc khó dùng model mạnh nhất.
+  const brain = await h.db(brainSettings);
+  const lastText = last?.body ?? "";
+  const exec = brain.enabled ? await h.db(async (c) => { const { _status, ...x } = await executiveContext(c, h.orgId, ceoText.slice(-3000)); void _status; return x; }) : null;
+  const m = brain.enabled ? await h.db((c) => chooseModel(c, complexity(lastText, detectDomains(lastText)), brain)) : null;
   const gen = await h.llm({
-    tier: "strong", maxTokens: 2500, staticContext: MARKETING_EXPERT, instructions: INSTRUCTIONS,
+    tier: "strong", routeOverride: m?.routeOverride, maxTokens: m?.deep ? 5000 : 2500, maxInputTokens: exec ? 24_000 : undefined,
+    staticContext: exec ? `${MARKETING_EXPERT}\n\n${CMO_PLAYBOOK}` : MARKETING_EXPERT, instructions: INSTRUCTIONS,
     data: { chu_de: data.thread.subject, viec_ceo_giao: data.asg, viec_lien_quan: data.rel.map((r) => ({ ma: r.code, agent: r.agent_id, viec: r.title, trang_thai: r.status, ly_do: r.reason })),
-      lich_su_trao_doi: history, nang_luc: CAPABILITIES, ...ctx, hien_trang_website: snap },
+      lich_su_trao_doi: history, nang_luc: CAPABILITIES, ...ctx, hien_trang_website: snap, ...(exec ? { du_lieu_dieu_hanh: exec } : {}) },
     schema: ChatReply, toolName: "chat_reply",
     mock: (): ChatReplyT => ({ tra_loi: "Em đã nhận ý kiến của anh và xử lý ngay.", hanh_dong: /chạy lại|làm lại/i.test(last?.body ?? "") && data.rel[0] ? [{ loai: "chay_lai", viec: data.rel[0].code, noi_dung: last!.body }] : [] }),
   });
@@ -115,6 +128,7 @@ export const a01Chat: Handler = async (h) => {
            on conflict (org_id, key) do update set value = jsonb_build_object('items',
              (select coalesce(jsonb_agg(x), '[]'::jsonb) from (select x from jsonb_array_elements(coalesce(kmc.org_settings.value->'items','[]'::jsonb)) x order by x->>'at' desc limit 29) s)
              || jsonb_build_array(jsonb_build_object('at', now(), 'text', $2::text))), updated_at = now()`, [h.orgId, a.noi_dung]);
+        await remember(c, h.orgId, { kind: "principle", text: a.noi_dung, source: "ceo", by: "agent:A01", sourceRef: `thread:${threadId}` });
         done.push(`ghi nhớ chỉ đạo: ${a.noi_dung.slice(0, 120)}`);
       }
     }

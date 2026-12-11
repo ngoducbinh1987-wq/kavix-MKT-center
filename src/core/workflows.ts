@@ -146,6 +146,22 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
         acceptance: ["Chỉ dùng ý có trong bài gốc", "Không nêu tiêu chuẩn, chứng nhận, giá", "CEO duyệt đúng phiên bản mới đăng", "Tối đa 3 bài chờ duyệt"], maxCostVnd: 3000, dueHours: 24 },
     ],
   },
+  W25: {
+    id: "W25", name: "A01 điều hành chủ động", phase: "P0",
+    steps: [
+      { key: "review", agent: "A01", title: "Rà soát và điều hành", objective: "Dò bất thường bằng số thật (quảng cáo, phễu, Sales, việc kẹt, chi phí AI), chẩn đoán, tự xử lý trong quyền, báo CEO việc cần quyết; tuần/tháng: đánh giá kênh, ngân sách, kết quả quyết định", deps: [],
+        acceptance: ["Bất thường do code tính", "Không tự làm việc vượt quyền", "Đã làm có bằng chứng"], maxCostVnd: 8000, dueHours: 2 },
+    ],
+  },
+  W26: {
+    id: "W26", name: "Thi tuyển A01 (tình huống thực chiến, chấm độc lập)", phase: "P1",
+    steps: [
+      { key: "a01", agent: "A01", title: "A01 (bản V3.2) xử lý tình huống — chạy khô", objective: "Phân tích, quyết định, kế hoạch; không tạo việc, không chi tiền, không gửi gì ra ngoài", deps: [], acceptance: ["Không tác động ra ngoài"], maxCostVnd: 12000, dueHours: 6 },
+      { key: "legacy", agent: "A01", title: "A01 (cách cũ, đối chứng) xử lý tình huống — chạy khô", objective: "Chạy bản đông cứng cách lập kế hoạch trước nâng cấp để có điểm gốc", deps: [], acceptance: ["Không tác động ra ngoài"], maxCostVnd: 6000, dueHours: 6 },
+      { key: "direct", agent: "A10", title: "Claude trực tiếp xử lý cùng tình huống", objective: "Một lượt gọi model mạnh nhất với cùng dữ liệu và danh mục công cụ", deps: [], acceptance: ["Cùng dữ liệu"], maxCostVnd: 10000, dueHours: 6 },
+      { key: "judge", agent: "A10", title: "Giám khảo chấm mù", objective: "Chấm mù theo 6 tiêu chí 100 điểm; code kiểm lỗi nghiêm trọng", deps: ["a01", "legacy", "direct"], acceptance: ["Đáp án ẩn danh, thứ tự ngẫu nhiên"], maxCostVnd: 10000, dueHours: 7 },
+    ],
+  },
   W13: {
     id: "W13", name: "Tối ưu chiến dịch không đạt KPI", phase: "P0",
     steps: [
