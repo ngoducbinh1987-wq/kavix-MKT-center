@@ -13,6 +13,7 @@ import { emailNotifications } from "@/core/mailer";
 import { currentPlanner } from "@/v3/orchestrator";
 import { syncPaperclip, ensureAgentLinks } from "@/v3/paperclip";
 import { adsCycle } from "@/v31/ads/runner";
+import { runPeriodicAdsReports } from "@/v31/ads/report";
 import { remindOverdueLeads } from "@/v31/leads/sla";
 import { withOrg } from "@/lib/db";
 
@@ -45,6 +46,7 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   // V3.1: nhắc Sales lead quá hạn (0 đ AI) và vòng quảng cáo (đồng bộ 6 giờ/lần, trần cứng, luật lãng phí, thực hiện lệnh đã duyệt).
   await step("lead_sla", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:sla", role: "kmc_worker" }, (c) => remindOverdueLeads(c, id)); return n; }, 0);
   await step("ads", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await adsCycle(id)).executed; return n; }, 0);
+  await step("ads_reports", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:ads-report", role: "kmc_worker" }, (c) => runPeriodicAdsReports(c, id)); return n; }, 0);
   if (process.env.PAPERCLIP_AGENT_IDS) await step("paperclip_links", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await ensureAgentLinks(id); return n; }, 0);
   // V3: khi Paperclip giữ nhịp, KMC không lập lịch/kế hoạch nữa — chỉ thực thi hàng đợi (không có hai bộ điều phối cùng lúc).
   const kmcPlans = await step("planner", async () => { for (const id of await defaultOrgIds()) if ((await currentPlanner(id)) === "paperclip") return false; return true; }, true);

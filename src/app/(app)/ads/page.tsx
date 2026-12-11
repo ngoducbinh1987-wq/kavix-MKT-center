@@ -9,6 +9,7 @@ import { proposeF120SearchAction, proposeEnableAction, pauseCampaignAction, prop
 import { f120LeadAdsPlan, META_F120_DEFAULTS } from "@/v31/ads/meta_library";
 import { metaAdsConfigFromEnv } from "@/v31/ads/meta";
 import { fbConfigFromEnv } from "@/core/adapters/facebook";
+import { AdsTabs } from "./parts";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 const vnd = (n: number | string | null | undefined) => `${Math.round(Number(n ?? 0)).toLocaleString("vi-VN")} đ`;
@@ -70,6 +71,7 @@ export default async function AdsPage({ searchParams }: { searchParams: SP }) {
     <>
       <Flash sp={sp} />
       <PageHead title="Quảng cáo" sub="Google Ads và Meta: trần chi CEO đặt, chiến dịch, đề xuất chờ duyệt, chuyển đổi gửi về Google. Tăng chi luôn cần CEO duyệt; giảm chi KMC tự làm." />
+      <AdsTabs active="/ads" />
 
       <div className="kpis card">
         <div><span className="muted">Google — chi tháng này</span><b>{vnd(d.spent.google)}</b><span className="muted">trần {vnd(d.caps.google.month)} · {vnd(d.caps.google.day)}/ngày</span></div>
