@@ -9,6 +9,7 @@ import { createWorkflowRun } from "@/core/workflows";
 import { loadAdsReport } from "@/v31/ads/report";
 import { brainSettings } from "./settings";
 import { runA01, evidenceLines } from "./native";
+import { clip } from "./tools";
 import { dueForReview, remember, memLine } from "./memory";
 import { ictDate } from "@/lib/util";
 import { CEO_DECISIONS, CEO_DECISIONS_VERSION } from "./knowledge";
@@ -68,7 +69,7 @@ export const a01Review: Handler = async (h) => {
   await h.db(async (c) => {
     await saveArtifact(c, h, "a01_review", title, { kind, signals, reply: r.reply, evidence: r.evidence, model: r.model, cost_vnd: r.costVnd, tools: r.trace.map((x) => ({ name: x.name, ok: x.ok })) });
     const important = kind !== "daily" || signals.some((s) => s.level === "cao") || r.evidence.some((e) => e.status === "approval");
-    if (important) await notifyRoles(c, h.orgId, ["ceo"], "a01_review", title, r.reply.slice(0, 300), `/tasks/${h.task.root_id}`, `a01_review:${kind}:${ictDate()}`);
+    if (important) await notifyRoles(c, h.orgId, ["ceo"], "a01_review", title, clip(lines.join("\n"), 3500), `/tasks/${h.task.root_id}`, `a01_review:${kind}:${ictDate()}`);
   });
   return out({ status: "succeeded", summary: lines.join("\n").slice(0, 3800) });
 };
