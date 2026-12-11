@@ -1,7 +1,7 @@
 /* KMC V3.1 — chiến dịch tin nhắn Meta (nhà thầu & NCC PCCC). Không cần Postgres; Meta là máy chủ giả (không gọi ra ngoài, không chi tiền). */
 import { describe, it, expect } from "vitest";
 import type { PoolClient } from "pg";
-import { normalizeVnPhone, hashPhone, validateMessagesPlan, metaCreateMessagesCampaign, ensureMetaAudiences, messagesDailyTotal, type MetaMessagesPlan } from "@/v31/ads/meta_messages";
+import { normalizeVnPhone, hashPhone, validateMessagesPlan, metaCreateMessagesCampaign, metaAddMessagesAds, ensureMetaAudiences, messagesDailyTotal, type MetaMessagesPlan } from "@/v31/ads/meta_messages";
 import { pcccMessagesPlan, messagesSummary } from "@/v31/ads/meta_messages_library";
 import { findMessagingWaste } from "@/v31/ads/waste";
 import type { MetaAdsConfig } from "@/v31/ads/meta";
@@ -114,5 +114,32 @@ describe("Luật msg-v1", () => {
   it("dừng mẫu đắt gấp > 2 lần mẫu tốt nhất", () => {
     const f = findMessagingWaste([r("tot", 150_000, 10), r("dat", 300_000, 4), r("vua", 160_000, 6)]);
     expect(f.map((x) => x.row.id)).toEqual(["dat"]);
+  });
+});
+
+describe("Meta tin nhắn — thay video lỗi", () => {
+  const ad = { ...pcccMessagesPlan().ads[0], name: "M1b Video", mediaUrl: "https://kavix-mkt-center.vercel.app/ads-media/kavix-cap-chong-chay-4x5-v2.mp4" };
+  it("video Meta báo error → dừng, không tạo quảng cáo", async () => {
+    const { f, calls } = fakeMeta();
+    const bad = (async (u: URL | string, i?: RequestInit) => {
+      const fl = new URL(String(u)).searchParams.get("fields");
+      if (fl === "status") return Response.json({ status: { video_status: "error", processing_phase: { status: "complete" } } });
+      if (fl === "campaign_id") return Response.json({ campaign_id: "30001" });
+      return f(u, i);
+    }) as typeof fetch;
+    await expect(metaAddMessagesAds(cfg, { type: "messages_add_ads", campaign_id: "30001", adset_ids: ["30002"], ads: [ad] }, bad, { fetchImage: async () => Buffer.from("x"), fetchVideo: async () => Buffer.from("v"), sleep: async () => {} })).rejects.toThrow(/không xử lý được video/);
+    expect(calls.some((c) => c.path.endsWith("/ads"))).toBe(false);
+  });
+  it("nhóm khác chiến dịch → chặn", async () => {
+    const { f } = fakeMeta();
+    const g = (async (u: URL | string, i?: RequestInit) => (new URL(String(u)).searchParams.get("fields") === "campaign_id" ? Response.json({ campaign_id: "99999" }) : f(u, i))) as typeof fetch;
+    await expect(metaAddMessagesAds(cfg, { type: "messages_add_ads", campaign_id: "30001", adset_ids: ["30002"], ads: [ad] }, g)).rejects.toThrow(/không thuộc/);
+  });
+  it("thêm video vào từng nhóm và dừng quảng cáo lỗi", async () => {
+    const { f, calls } = fakeMeta();
+    const g = (async (u: URL | string, i?: RequestInit) => (new URL(String(u)).searchParams.get("fields") === "campaign_id" ? Response.json({ campaign_id: "30001" }) : f(u, i))) as typeof fetch;
+    const r = await metaAddMessagesAds(cfg, { type: "messages_add_ads", campaign_id: "30001", adset_ids: ["30002", "30003"], ads: [ad], pause_ad_ids: ["40001", "40002"] }, g, { fetchImage: async () => Buffer.from("x"), fetchVideo: async () => Buffer.from("v"), sleep: async () => {} });
+    expect(r.ads).toHaveLength(2);
+    expect(calls.filter((c) => c.body.status === "PAUSED").map((c) => c.path)).toEqual(["40001", "40002"]);
   });
 });

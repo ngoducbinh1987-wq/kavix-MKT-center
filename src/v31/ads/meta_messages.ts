@@ -159,46 +159,60 @@ async function defaultFetchMedia(url: string, max = 8_000_000): Promise<Buffer> 
 
 export interface MessagesDeps { fetchVideo?: (url: string) => Promise<Buffer>; fetchImage?: (url: string) => Promise<Buffer>; sleep?: (ms: number) => Promise<void>; videoWaitMs?: number }
 
-export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMessagesPlan, f: Fetch = fetch, deps: MessagesDeps = {}) {
-  if (!cfg.canWrite) throw new Error("Chưa có META_ADS_TOKEN quyền ads_management");
-  if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
-  validateMessagesPlan(p, true);
+type StepFn = <T>(label: string, fn: () => Promise<T>) => Promise<T>;
+
+/** Đưa video + ảnh lên Meta. Video chỉ dùng khi Meta báo "ready"; lỗi xử lý → dừng, ghi rõ lý do. */
+async function prepareMessagesMedia(cfg: MetaAdsConfig, ads: MessagesAd[], f: Fetch, deps: MessagesDeps, step: StepFn) {
   const fetchImage = deps.fetchImage ?? defaultFetchMedia;
   const fetchVideo = deps.fetchVideo ?? ((u: string) => defaultFetchMedia(u, 60_000_000));
   const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const act = `act_${cfg.adAccountId}`;
-  const done: Record<string, unknown> = {};
-  const step = async <T,>(label: string, fn: () => Promise<T>): Promise<T> => {
-    try { return await fn(); } catch (e) { throw new Error(`Bước "${label}": ${(e as Error).message}. Đã tạo: ${JSON.stringify(done)}`); }
-  };
-  await step("kiểm tra quyền trang", () => metaPageToken(cfg, f));
   const imageHash = async (url: string, label: string) => {
     const bytes = await step(`tải ảnh ${label}`, () => fetchImage(url));
     const img = await step(`đưa ảnh ${label} lên Meta`, () => graph<{ images?: Record<string, { hash: string }> }>(cfg.token, "POST", `${act}/adimages`, { bytes: bytes.toString("base64") }, f));
     const h = Object.values(img.images ?? {})[0]?.hash;
-    if (!h) throw new Error(`Meta không trả mã ảnh cho ${label}. Đã tạo: ${JSON.stringify(done)}`);
+    if (!h) throw new Error(`Meta không trả mã ảnh cho ${label}`);
     return h;
   };
-  // Đưa video + ảnh lên TRƯỚC khi tạo chiến dịch: lỗi media không để lại chiến dịch rỗng.
   const media: { video_id?: string; image_hash: string }[] = [];
-  for (const a of p.ads) {
+  for (const a of ads) {
     if (a.kind === "image") { media.push({ image_hash: await imageHash(a.mediaUrl, a.name) }); continue; }
-    // Tải file về rồi gửi thẳng lên Meta (multipart "source"), không để Meta tự tải theo đường dẫn: lỗi nào cũng thấy rõ ở đây.
+    // Tải file về rồi gửi thẳng lên Meta (multipart "source"): lỗi nào cũng thấy rõ ở đây.
     const bytes = await step(`tải video ${a.name}`, () => fetchVideo(a.mediaUrl));
     const v = await step(`đưa video ${a.name} lên Meta`, () => uploadVideo(cfg, act, a.name, bytes, f));
-    const limit = Date.now() + (deps.videoWaitMs ?? 120_000);
+    const limit = Date.now() + (deps.videoWaitMs ?? 150_000);
     for (;;) {
       await sleep(5_000);
       type Ph = { status?: string; errors?: { message?: string }[] };
-      const s = await step(`kiểm tra video ${a.name}`, () => graph<{ status?: { video_status?: string; uploading_phase?: Ph; processing_phase?: Ph } }>(cfg.token, "GET", v.id, { fields: "status" }, f));
-      // Video quảng cáo không "đăng" lên trang (publishing not_started) nên video_status có thể báo "error"; dùng được khi đã xử lý xong.
-      if (s.status?.video_status === "ready" || s.status?.processing_phase?.status === "complete") break;
-      const bad = [s.status?.uploading_phase, s.status?.processing_phase].find((x) => x?.status === "error");
-      if (bad) throw new Error(`Meta báo lỗi xử lý video ${a.name}: ${(bad.errors ?? []).map((e) => e.message).join("; ") || JSON.stringify(s.status).slice(0, 300)}. Đã tạo: ${JSON.stringify(done)}`);
-      if (Date.now() > limit) throw new Error(`Video ${a.name} chưa xử lý xong (thử lại sau). Đã tạo: ${JSON.stringify(done)}`);
+      const s = await step(`kiểm tra video ${a.name}`, () => graph<{ status?: { video_status?: string; processing_phase?: Ph } }>(cfg.token, "GET", v.id, { fields: "status" }, f));
+      if (s.status?.video_status === "ready") break;
+      // 11/12: video_status "error" là lỗi thật (quảng cáo báo "Không thể xử lý video", mã 1487713) — không được bỏ qua.
+      if (s.status?.video_status === "error") throw new Error(`Meta không xử lý được video ${a.name}: ${(s.status.processing_phase?.errors ?? []).map((x) => x.message).join("; ") || JSON.stringify(s.status).slice(0, 300)}`);
+      if (Date.now() > limit) throw new Error(`Video ${a.name} chưa xử lý xong sau ${Math.round((deps.videoWaitMs ?? 150_000) / 1000)} giây (thử lại sau)`);
     }
     media.push({ video_id: v.id, image_hash: await imageHash(a.thumbUrl!, `${a.name} (ảnh bìa)`) });
   }
+  return media;
+}
+
+function messagesStorySpec(pageId: string, a: MessagesAd, m: { video_id?: string; image_hash: string }) {
+  return a.kind === "video"
+    ? { page_id: pageId, video_data: { video_id: m.video_id, image_hash: m.image_hash, message: a.message, title: a.headline, link_description: a.description ?? "", call_to_action: MSG_CTA } }
+    : { page_id: pageId, link_data: { image_hash: m.image_hash, link: "https://fb.com/messenger_doc/", message: a.message, name: a.headline, description: a.description ?? "", call_to_action: MSG_CTA } };
+}
+
+export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMessagesPlan, f: Fetch = fetch, deps: MessagesDeps = {}) {
+  if (!cfg.canWrite) throw new Error("Chưa có META_ADS_TOKEN quyền ads_management");
+  if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
+  validateMessagesPlan(p, true);
+  const act = `act_${cfg.adAccountId}`;
+  const done: Record<string, unknown> = {};
+  const step: StepFn = async (label, fn) => {
+    try { return await fn(); } catch (e) { throw new Error(`Bước "${label}": ${(e as Error).message}. Đã tạo: ${JSON.stringify(done)}`); }
+  };
+  await step("kiểm tra quyền trang", () => metaPageToken(cfg, f));
+  // Đưa video + ảnh lên TRƯỚC khi tạo chiến dịch: lỗi media không để lại chiến dịch rỗng.
+  const media = await prepareMessagesMedia(cfg, p.ads, f, deps, step);
   const reCamp = p.reuse?.campaign_id && /^\d{5,}$/.test(p.reuse.campaign_id) ? p.reuse.campaign_id : null;
   const camp = reCamp ? { id: reCamp } : await step("tạo chiến dịch", () => graph<{ id: string }>(cfg.token, "POST", `${act}/campaigns`, {
     name: p.name.slice(0, 200), objective: "OUTCOME_ENGAGEMENT", status: "PAUSED", special_ad_categories: "[]", is_adset_budget_sharing_enabled: "false",
@@ -206,10 +220,7 @@ export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMess
   done.campaign_id = camp.id;
   const creatives: string[] = [];
   for (const [i, a] of p.ads.entries()) {
-    const m = media[i];
-    const spec = a.kind === "video"
-      ? { page_id: cfg.pageId, video_data: { video_id: m.video_id, image_hash: m.image_hash, message: a.message, title: a.headline, link_description: a.description ?? "", call_to_action: MSG_CTA } }
-      : { page_id: cfg.pageId, link_data: { image_hash: m.image_hash, link: "https://fb.com/messenger_doc/", message: a.message, name: a.headline, description: a.description ?? "", call_to_action: MSG_CTA } };
+    const spec = messagesStorySpec(cfg.pageId!, a, media[i]);
     creatives.push((await step(`tạo mẫu ${a.name}`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/adcreatives`, { name: a.name.slice(0, 100), object_story_spec: JSON.stringify(spec) }, f))).id);
   }
   const adsets: { id: string; name: string; ads: string[] }[] = [];
@@ -259,4 +270,33 @@ export function adProblems(ads: MetaAdStatus[]): string[] {
     if (why.length || ["DISAPPROVED", "WITH_ISSUES"].includes(a.effective_status ?? "")) out.push(`${a.name} [${a.effective_status}]: ${why.join("; ") || "Meta không ghi lý do"}`);
   }
   return out;
+}
+
+/** Thêm mẫu vào nhóm quảng cáo đã có (vd. thay video lỗi). Không đổi ngân sách; vẫn qua phiếu duyệt của guard. */
+export interface MessagesAddAdsPlan { type: "messages_add_ads"; campaign_id: string; adset_ids: string[]; ads: MessagesAd[]; pause_ad_ids?: string[] }
+export async function metaAddMessagesAds(cfg: MetaAdsConfig, p: MessagesAddAdsPlan, f: Fetch = fetch, deps: MessagesDeps = {}) {
+  if (!cfg.canWrite) throw new Error("Chưa có META_ADS_TOKEN quyền ads_management");
+  if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
+  if (![p.campaign_id, ...p.adset_ids, ...(p.pause_ad_ids ?? [])].every((x) => /^\d{5,}$/.test(x)) || !p.adset_ids.length || p.adset_ids.length > 4) throw new Error("Mã chiến dịch / nhóm / quảng cáo không hợp lệ");
+  for (const a of p.ads) if (!MEDIA_HOSTS.test(a.mediaUrl) || (a.thumbUrl && !MEDIA_HOSTS.test(a.thumbUrl)) || (a.kind === "video" && !a.thumbUrl)) throw new Error(`Mẫu "${a.name}": media không hợp lệ`);
+  const act = `act_${cfg.adAccountId}`;
+  const done: Record<string, unknown> = {};
+  const step: StepFn = async (label, fn) => {
+    try { return await fn(); } catch (e) { throw new Error(`Bước "${label}": ${(e as Error).message}. Đã tạo: ${JSON.stringify(done)}`); }
+  };
+  // Nhóm phải thuộc đúng chiến dịch đã duyệt.
+  for (const id of p.adset_ids) {
+    const s = await step(`kiểm tra nhóm ${id}`, () => graph<{ campaign_id?: string }>(cfg.token, "GET", id, { fields: "campaign_id" }, f));
+    if (s.campaign_id !== p.campaign_id) throw new Error(`Nhóm ${id} không thuộc chiến dịch ${p.campaign_id}`);
+  }
+  const media = await prepareMessagesMedia(cfg, p.ads, f, deps, step);
+  const creatives: string[] = [];
+  for (const [i, a] of p.ads.entries()) creatives.push((await step(`tạo mẫu ${a.name}`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/adcreatives`, { name: a.name.slice(0, 100), object_story_spec: JSON.stringify(messagesStorySpec(cfg.pageId!, a, media[i])) }, f))).id);
+  done.creatives = creatives;
+  const ads: string[] = []; done.ads = ads;
+  for (const set of p.adset_ids) for (const [i, a] of p.ads.entries()) {
+    ads.push((await step(`tạo quảng cáo ${a.name}`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/ads`, { name: `${a.name} — nhóm ${set}`.slice(0, 200), adset_id: set, creative: JSON.stringify({ creative_id: creatives[i] }), status: "ACTIVE" }, f))).id);
+  }
+  for (const id of p.pause_ad_ids ?? []) await step(`tạm dừng quảng cáo lỗi ${id}`, () => graph(cfg.token, "POST", id, { status: "PAUSED" }, f));
+  return { campaign_id: p.campaign_id, creatives, ads, paused: p.pause_ad_ids ?? [] };
 }
