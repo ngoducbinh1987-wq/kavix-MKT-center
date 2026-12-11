@@ -76,7 +76,8 @@ export async function pullMeta(cfg: MetaAdsConfig, from: string, to: string, f: 
     ...e.adsets.map((x) => ({ platform: "meta" as const, level: "adgroup", id: x.id, parent: x.campaign_id ?? null, campaign: x.campaign_id ?? null, name: x.name, status: x.effective_status, meta: { daily_budget_vnd: x.daily_budget ? Number(x.daily_budget) : null } })),
   ];
   const ins = await metaAdInsights(cfg, from, to, f);
-  const adRows: Row[] = ins.map((r) => ({ platform: "meta", level: "ad", id: r.id, date: r.date, spend: r.spend, impressions: r.impressions, clicks: r.clicks, conversions: 0, leads: r.leads }));
+  // conversions của Meta = số cuộc trò chuyện Messenger bắt đầu từ quảng cáo (chiến dịch "Tin nhắn"); lead form vẫn ở platform_leads.
+  const adRows: Row[] = ins.map((r) => ({ platform: "meta", level: "ad", id: r.id, date: r.date, spend: r.spend, impressions: r.impressions, clicks: r.clicks, conversions: r.conversations ?? 0, leads: r.leads }));
   for (const r of ins) ents.push({ platform: "meta", level: "ad", id: r.id, parent: r.parent, campaign: r.campaign, name: r.name, status: "SEEN", meta: {} });
   const parentOf = new Map(ins.map((r) => [r.id, r]));
   return { ents: dedupe(ents), rows: [...adRows, ...rollup(adRows, (r) => parentOf.get(r.id)?.parent ?? null, "adgroup"), ...rollup(adRows, (r) => parentOf.get(r.id)?.campaign ?? null, "campaign")] };

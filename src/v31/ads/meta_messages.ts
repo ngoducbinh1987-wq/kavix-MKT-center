@@ -1,0 +1,221 @@
+/* V3.1 — Meta "Tin nhắn" (Click-to-Messenger) cho nhà thầu / nhà cung cấp thiết bị PCCC. CEO giao 11/12/2026 11:40:
+   - Đối tượng: tệp khách nhà thầu / NCC PCCC từ sheet "Data kavix _Marketing" (đã bỏ khách đã mua Heizka) + đối tượng TƯƠNG TỰ 1% Việt Nam.
+   - Ngân sách 75.000 đ/ngày. Bài ngắn, kêu gọi Gọi/Zalo hotline hoặc nhắn tin Page; có video và ảnh thật nhà máy.
+   Dữ liệu khách KHÔNG đi qua mã nguồn: chỉ có mã băm SHA-256 số điện thoại trong bảng kmc.ad_audience_members (migration 0034).
+   Mọi lệnh ghi vẫn qua guard.ts (phiếu duyệt + trần ngân sách); chiến dịch tạo ở trạng thái TẠM DỪNG. */
+import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
+import { metaPageToken, type MetaAdsConfig } from "./meta";
+import { META_VERSION } from "./meta";
+
+type Fetch = typeof fetch;
+const GRAPH = () => `https://graph.facebook.com/${META_VERSION}`;
+
+async function graph<T>(token: string, method: "GET" | "POST", path: string, params: Record<string, string>, f: Fetch = fetch): Promise<T> {
+  const url = new URL(`${GRAPH()}/${path}`);
+  const init: RequestInit = { method, headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) };
+  if (method === "GET") for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  else init.body = new URLSearchParams(params);
+  const res = await f(url, init);
+  const j = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; error_user_msg?: string; code?: number; error_subcode?: number } };
+  if (!res.ok || j.error) {
+    const e = new Error(`Meta API ${res.status}: ${j.error?.error_user_msg ?? j.error?.message ?? "lỗi không rõ"}`) as Error & { code?: number; subcode?: number };
+    e.code = j.error?.code; e.subcode = j.error?.error_subcode;
+    throw e;
+  }
+  return j;
+}
+
+// ---------- Số điện thoại → mã băm theo chuẩn Meta (chữ số, có mã nước 84, không dấu +, không số 0 đầu) ----------
+export function normalizeVnPhone(raw: string): string | null {
+  let d = (raw ?? "").replace(/\D/g, "");
+  if (d.startsWith("0084")) d = d.slice(2);
+  if (d.startsWith("0")) d = "84" + d.slice(1);
+  return /^84(3|5|7|8|9)\d{8}$/.test(d) ? d : null; // chỉ di động (Facebook không khớp được số bàn)
+}
+export const hashPhone = (normalized: string) => createHash("sha256").update(normalized).digest("hex");
+
+// ---------- Kế hoạch ----------
+export const MEDIA_HOSTS = /^https:\/\/(kavix\.vn|kavix-mkt-center\.vercel\.app)\//;
+export interface MessagesAd { name: string; kind: "video" | "image"; mediaUrl: string; thumbUrl?: string; message: string; headline: string; description?: string }
+export interface MessagesAdSet { name: string; dailyBudgetVnd: number; audience: "seed" | "lookalike" }
+export interface MetaMessagesPlan {
+  type: "messages"; name: string; ageMin: number; ageMax: number; countries: string[];
+  adsets: MessagesAdSet[]; ads: MessagesAd[];
+  /** Mã đối tượng trên Meta, điền khi đã tạo xong (seed = tệp khách, exclude = đã mua Heizka, lookalike = tương tự 1% VN). */
+  audiences?: { seed?: string; exclude?: string; lookalike?: string };
+  reuse?: { campaign_id?: string };
+}
+
+export function messagesDailyTotal(p: MetaMessagesPlan) { return p.adsets.reduce((s, a) => s + a.dailyBudgetVnd, 0); }
+
+export function validateMessagesPlan(p: MetaMessagesPlan, needAudiences = true) {
+  if (p.type !== "messages") throw new Error("Kế hoạch không phải quảng cáo tin nhắn");
+  if (!(p.ageMin >= 18 && p.ageMax <= 65 && p.ageMin < p.ageMax)) throw new Error("Độ tuổi không hợp lệ");
+  if (!p.adsets.length || p.adsets.length > 4) throw new Error("Cần 1–4 nhóm quảng cáo");
+  for (const s of p.adsets) if (!(s.dailyBudgetVnd >= 20_000)) throw new Error(`Nhóm "${s.name}": ngân sách ngày tối thiểu 20.000 đ`);
+  if (!p.ads.length || p.ads.length > 6) throw new Error("Cần 1–6 mẫu quảng cáo");
+  for (const a of p.ads) {
+    if (!MEDIA_HOSTS.test(a.mediaUrl) || (a.thumbUrl && !MEDIA_HOSTS.test(a.thumbUrl))) throw new Error(`Mẫu "${a.name}": video/ảnh phải thuộc kavix.vn hoặc kavix-mkt-center.vercel.app`);
+    if (a.kind === "video" && !a.thumbUrl) throw new Error(`Mẫu "${a.name}": video cần ảnh bìa`);
+    if (!a.message.trim() || a.message.length > 1500 || !a.headline.trim() || [...a.headline].length > 60) throw new Error(`Mẫu "${a.name}": nội dung hoặc tiêu đề không hợp lệ`);
+  }
+  if (needAudiences) {
+    const au = p.audiences ?? {};
+    if (!au.exclude) throw new Error("Thiếu đối tượng loại trừ (khách đã mua Heizka)");
+    for (const s of p.adsets) if (!au[s.audience]) throw new Error(`Nhóm "${s.name}": chưa có đối tượng ${s.audience === "seed" ? "tệp khách" : "tương tự"}`);
+  }
+}
+
+// ---------- Đối tượng (không chi tiền: chạy ngay, có nhật ký) ----------
+export type AudienceKey = "seed" | "exclude";
+const AUDIENCE_NAMES: Record<AudienceKey, string> = {
+  seed: "KMC — Nhà thầu & NCC PCCC (data Kavix, bỏ khách đã mua Heizka)",
+  exclude: "KMC — Loại trừ: khách đã mua Heizka",
+};
+export const TOS_HINT = (act: string) => `Cần CEO chấp nhận Điều khoản đối tượng tùy chỉnh của Meta một lần: https://business.facebook.com/ads/manage/customaudiences/tos/?act=${act}`;
+
+export async function metaCreateCustomAudience(cfg: MetaAdsConfig, key: AudienceKey, f: Fetch = fetch) {
+  return graph<{ id: string }>(cfg.token, "POST", `act_${cfg.adAccountId}/customaudiences`, {
+    name: AUDIENCE_NAMES[key], subtype: "CUSTOM", customer_file_source: "USER_PROVIDED_ONLY",
+    description: "Tạo bởi KMC từ mã băm SHA-256 số điện thoại (không gửi số gốc).",
+  }, f);
+}
+
+/** Gửi mã băm lên đối tượng, mỗi lần tối đa 10.000. */
+export async function metaAddAudienceHashes(cfg: MetaAdsConfig, audienceId: string, hashes: string[], f: Fetch = fetch) {
+  if (!/^\d{5,}$/.test(audienceId)) throw new Error("Mã đối tượng không hợp lệ");
+  if (hashes.some((h) => !/^[0-9a-f]{64}$/.test(h))) throw new Error("Chỉ gửi mã băm SHA-256");
+  let received = 0;
+  for (let i = 0; i < hashes.length; i += 10_000) {
+    const r = await graph<{ num_received?: number }>(cfg.token, "POST", `${audienceId}/users`, {
+      payload: JSON.stringify({ schema: "PHONE", data: hashes.slice(i, i + 10_000) }),
+    }, f);
+    received += Number(r.num_received ?? 0);
+  }
+  return received;
+}
+
+export async function metaCreateLookalike(cfg: MetaAdsConfig, originId: string, f: Fetch = fetch) {
+  return graph<{ id: string }>(cfg.token, "POST", `act_${cfg.adAccountId}/customaudiences`, {
+    name: "KMC — Tương tự 1% VN: nhà thầu & NCC PCCC", subtype: "LOOKALIKE", origin_audience_id: originId,
+    lookalike_spec: JSON.stringify({ ratio: 0.01, country: "VN", type: "similarity" }),
+  }, f);
+}
+
+export interface AudienceState {
+  seed?: string; exclude?: string; lookalike?: string; uploaded?: Partial<Record<AudienceKey, number>>;
+  last_error?: string | null; tried_at?: string; tos_url?: string;
+}
+
+/** Tạo / cập nhật đối tượng từng bước, lưu tiến độ; lần sau làm tiếp phần còn thiếu. Không bao giờ gửi số gốc. */
+export async function ensureMetaAudiences(c: PoolClient, orgId: string, cfg: MetaAdsConfig, st: AudienceState, f: Fetch = fetch): Promise<AudienceState> {
+  const s: AudienceState = { ...st, uploaded: { ...(st.uploaded ?? {}) }, last_error: null };
+  try {
+    for (const key of ["seed", "exclude"] as AudienceKey[]) {
+      if (!s[key]) s[key] = (await metaCreateCustomAudience(cfg, key, f)).id;
+      if (s.uploaded![key] === undefined) {
+        const hashes = (await c.query("select member_hash from kmc.ad_audience_members where audience_key = $1 order by member_hash", [key])).rows.map((r) => r.member_hash as string);
+        if (!hashes.length) throw new Error(`Bảng kmc.ad_audience_members chưa có tệp "${key}"`);
+        await metaAddAudienceHashes(cfg, s[key]!, hashes, f);
+        s.uploaded![key] = hashes.length;
+      }
+    }
+    // Meta cần xử lý tệp nguồn (khớp ≥ 100 người) trước khi tạo được đối tượng tương tự → lỗi ở đây là bình thường, thử lại nhịp sau.
+    if (!s.lookalike) s.lookalike = (await metaCreateLookalike(cfg, s.seed!, f)).id;
+  } catch (e) {
+    const msg = (e as Error).message.slice(0, 400);
+    s.last_error = msg;
+    if (/term|điều khoản|tos/i.test(msg)) s.tos_url = TOS_HINT(cfg.adAccountId);
+  }
+  s.tried_at = new Date().toISOString();
+  return s;
+}
+
+// ---------- Tạo chiến dịch tin nhắn (sau khi CEO duyệt; chiến dịch TẠM DỪNG) ----------
+const MSG_CTA = { type: "MESSAGE_PAGE", value: { app_destination: "MESSENGER" } };
+
+async function defaultFetchMedia(url: string, max = 8_000_000): Promise<Buffer> {
+  if (!MEDIA_HOSTS.test(url)) throw new Error("Chỉ lấy ảnh từ kavix.vn / kavix-mkt-center.vercel.app");
+  const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  if (!r.ok) throw new Error(`Không tải được ảnh (${r.status})`);
+  const b = Buffer.from(await r.arrayBuffer());
+  if (b.length > max) throw new Error("Ảnh quá 8 MB");
+  return b;
+}
+
+export interface MessagesDeps { fetchImage?: (url: string) => Promise<Buffer>; sleep?: (ms: number) => Promise<void>; videoWaitMs?: number }
+
+export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMessagesPlan, f: Fetch = fetch, deps: MessagesDeps = {}) {
+  if (!cfg.canWrite) throw new Error("Chưa có META_ADS_TOKEN quyền ads_management");
+  if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
+  validateMessagesPlan(p, true);
+  const fetchImage = deps.fetchImage ?? defaultFetchMedia;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
+  const act = `act_${cfg.adAccountId}`;
+  const done: Record<string, unknown> = {};
+  const step = async <T,>(label: string, fn: () => Promise<T>): Promise<T> => {
+    try { return await fn(); } catch (e) { throw new Error(`Bước "${label}": ${(e as Error).message}. Đã tạo: ${JSON.stringify(done)}`); }
+  };
+  await step("kiểm tra quyền trang", () => metaPageToken(cfg, f));
+  const imageHash = async (url: string, label: string) => {
+    const bytes = await step(`tải ảnh ${label}`, () => fetchImage(url));
+    const img = await step(`đưa ảnh ${label} lên Meta`, () => graph<{ images?: Record<string, { hash: string }> }>(cfg.token, "POST", `${act}/adimages`, { bytes: bytes.toString("base64") }, f));
+    const h = Object.values(img.images ?? {})[0]?.hash;
+    if (!h) throw new Error(`Meta không trả mã ảnh cho ${label}. Đã tạo: ${JSON.stringify(done)}`);
+    return h;
+  };
+  // Đưa video + ảnh lên TRƯỚC khi tạo chiến dịch: lỗi media không để lại chiến dịch rỗng.
+  const media: { video_id?: string; image_hash: string }[] = [];
+  for (const a of p.ads) {
+    if (a.kind === "image") { media.push({ image_hash: await imageHash(a.mediaUrl, a.name) }); continue; }
+    const v = await step(`đưa video ${a.name} lên Meta`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/advideos`, { file_url: a.mediaUrl, name: a.name.slice(0, 100) }, f));
+    const limit = Date.now() + (deps.videoWaitMs ?? 150_000);
+    for (;;) {
+      const s = await step(`kiểm tra video ${a.name}`, () => graph<{ status?: { video_status?: string } }>(cfg.token, "GET", v.id, { fields: "status" }, f));
+      if (s.status?.video_status === "ready") break;
+      if (s.status?.video_status === "error") throw new Error(`Meta báo lỗi xử lý video ${a.name}. Đã tạo: ${JSON.stringify(done)}`);
+      if (Date.now() > limit) throw new Error(`Video ${a.name} chưa xử lý xong (thử lại sau). Đã tạo: ${JSON.stringify(done)}`);
+      await sleep(5_000);
+    }
+    media.push({ video_id: v.id, image_hash: await imageHash(a.thumbUrl!, `${a.name} (ảnh bìa)`) });
+  }
+  const reCamp = p.reuse?.campaign_id && /^\d{5,}$/.test(p.reuse.campaign_id) ? p.reuse.campaign_id : null;
+  const camp = reCamp ? { id: reCamp } : await step("tạo chiến dịch", () => graph<{ id: string }>(cfg.token, "POST", `${act}/campaigns`, {
+    name: p.name.slice(0, 200), objective: "OUTCOME_ENGAGEMENT", status: "PAUSED", special_ad_categories: "[]", is_adset_budget_sharing_enabled: "false",
+  }, f));
+  done.campaign_id = camp.id;
+  const creatives: string[] = [];
+  for (const [i, a] of p.ads.entries()) {
+    const m = media[i];
+    const spec = a.kind === "video"
+      ? { page_id: cfg.pageId, video_data: { video_id: m.video_id, image_hash: m.image_hash, message: a.message, title: a.headline, link_description: a.description ?? "", call_to_action: MSG_CTA } }
+      : { page_id: cfg.pageId, link_data: { image_hash: m.image_hash, link: "https://fb.com/messenger_doc/", message: a.message, name: a.headline, description: a.description ?? "", call_to_action: MSG_CTA } };
+    creatives.push((await step(`tạo mẫu ${a.name}`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/adcreatives`, { name: a.name.slice(0, 100), object_story_spec: JSON.stringify(spec) }, f))).id);
+  }
+  const adsets: { id: string; name: string; ads: string[] }[] = [];
+  done.adsets = adsets;
+  for (const s of p.adsets) {
+    const audienceId = p.audiences![s.audience]!;
+    const set = await step(`tạo nhóm ${s.name}`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/adsets`, {
+      name: `${p.name} — ${s.name}`.slice(0, 200), campaign_id: camp.id, status: "ACTIVE", daily_budget: String(Math.round(s.dailyBudgetVnd)),
+      billing_event: "IMPRESSIONS", optimization_goal: "CONVERSATIONS", bid_strategy: "LOWEST_COST_WITHOUT_CAP", destination_type: "MESSENGER",
+      promoted_object: JSON.stringify({ page_id: cfg.pageId }),
+      targeting: JSON.stringify({
+        geo_locations: { countries: p.countries }, age_min: p.ageMin, age_max: p.ageMax,
+        custom_audiences: [{ id: audienceId }], excluded_custom_audiences: [{ id: p.audiences!.exclude }],
+        publisher_platforms: ["facebook"], facebook_positions: ["feed", "video_feeds"],
+        targeting_automation: { advantage_audience: 0 }, // giữ đúng tệp nhà thầu / tương tự, không để Meta tự mở rộng
+      }),
+    }, f));
+    const row = { id: set.id, name: s.name, ads: [] as string[] };
+    adsets.push(row);
+    for (const [i, a] of p.ads.entries()) {
+      const ad = await step(`tạo quảng cáo ${a.name} (${s.name})`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/ads`, {
+        name: `${a.name} — ${s.name}`.slice(0, 200), adset_id: set.id, creative: JSON.stringify({ creative_id: creatives[i] }), status: "ACTIVE",
+      }, f));
+      row.ads.push(ad.id);
+    }
+  }
+  return { campaign_id: camp.id, adsets, creatives, status: "PAUSED (chiến dịch)" };
+}

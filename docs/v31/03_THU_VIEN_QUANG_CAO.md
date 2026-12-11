@@ -78,3 +78,14 @@ Nhóm khách:
 Thông điệp: "Bạn đã xem cáp tín hiệu KAVIX F120 — gửi khối lượng để nhận báo giá" và "Xin mẫu 2×1,5 mm²".
 
 Đo bằng: số lead đủ điều kiện, yêu cầu báo giá, cơ hội Sales xác nhận. Không đo bằng lượt tiếp cận.
+
+## Meta — Chiến dịch D "Tin nhắn": nhà thầu & nhà cung cấp thiết bị PCCC (CEO giao 11/12/2026 11:40)
+- Mục tiêu: tin nhắn Messenger (OUTCOME_ENGAGEMENT, tối ưu CONVERSATIONS). Bài kêu gọi **Gọi/Zalo 0965 639 719** hoặc bấm "Gửi tin nhắn".
+- Ngân sách **75.000 đ/ngày**: nhóm 1 "Tệp data nhà thầu & NCC PCCC" 25.000 đ; nhóm 2 "Tương tự 1% Việt Nam" 50.000 đ. Trần Meta: 75.000 đ/ngày, 2.325.000 đ/tháng.
+- Đối tượng (bảng `kmc.ad_audience_members`, migration 0034, CHỈ lưu mã băm SHA-256):
+  - seed = 1.769 số di động từ sheet "Data kavix _Marketing", nhóm Nhà thầu/thương mại PCCC, Nhà thầu M&E, Nhà thầu ELV/IT, Đại lý/thương mại vật tư; bỏ mức D, bỏ số không chạy Facebook.
+  - exclude = 70 số khách đã mua Heizka (tab DA_MUA_HEIZKA) — loại trừ ở cả 2 nhóm.
+  - lookalike = tương tự 1% Việt Nam, nguồn là seed.
+- Mẫu (video/ảnh thật nhà máy BMT, `public/ads-media/`): M1 video 4:5 + bài danh sách lợi ích; M2 ảnh kỹ thuật viên máy xoắn + bài ngắn; M3 ảnh tủ điều khiển + cuộn F120 + bài danh sách. Nội dung: `src/v31/ads/meta_messages_library.ts`.
+- KMC tự chạy (`messagesPipeline`, mỗi nhịp tick): tạo đối tượng → tạo chiến dịch TẠM DỪNG (phiếu ghi nhận lệnh CEO) → gửi phiếu "Bật chạy" cho CEO bấm duyệt (sau khi nạp tiền Meta).
+- Tối ưu: luật msg-v1 mỗi ngày — mẫu tiêu ≥ 150.000 đ/7 ngày mà 0 tin nhắn, hoặc chi phí/tin nhắn > 2× mẫu tốt nhất cùng nhóm → tự tạm dừng, báo CEO bổ sung mẫu mới; không dừng mẫu cuối của nhóm. Chạm trần tháng → dừng cả chiến dịch.

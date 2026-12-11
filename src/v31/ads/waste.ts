@@ -66,3 +66,55 @@ export async function proposeWaste(c: PoolClient, orgId: string, now = new Date(
   }
   return { found: found.length, proposed, review };
 }
+
+/* Luật msg-v1 (CEO 11/12/2026: KMC theo dõi, đánh giá, tối ưu chi phí quảng cáo tin nhắn). Chạy 1 lần/ngày, 0 đồng AI.
+   Xét mẫu quảng cáo Meta thuộc chiến dịch mục tiêu "Tin nhắn" (OUTCOME_ENGAGEMENT), 7 ngày gần nhất:
+     A. tiêu ≥ 150.000 đ mà 0 cuộc trò chuyện → tạm dừng mẫu
+     B. chi phí / cuộc trò chuyện > 2 × mẫu tốt nhất cùng nhóm (mẫu tốt nhất có ≥ 3 cuộc), mẫu này đã tiêu ≥ 150.000 đ → tạm dừng mẫu
+   Không bao giờ dừng mẫu cuối cùng còn chạy của một nhóm. Dừng xong báo CEO để thay mẫu mới (bài viết mới). */
+export const MSG_RULE_VERSION = "msg-v1-2026-12-11";
+export interface MsgRow { id: string; name: string; adset: string; spend: number; conversations: number; paused: boolean }
+export interface MsgFinding { row: MsgRow; reason: string }
+
+export function findMessagingWaste(rows: MsgRow[], minVnd = 150_000): MsgFinding[] {
+  const out: MsgFinding[] = [];
+  const bySet = new Map<string, MsgRow[]>();
+  for (const r of rows) bySet.set(r.adset, [...(bySet.get(r.adset) ?? []), r]);
+  for (const ads of bySet.values()) {
+    const live = ads.filter((a) => !a.paused);
+    const best = live.filter((a) => a.conversations >= 3).sort((a, b) => a.spend / a.conversations - b.spend / b.conversations)[0];
+    let left = live.length;
+    for (const a of live.sort((x, y) => y.spend - x.spend)) {
+      if (left <= 1) break;
+      const vnd = (n: number) => Math.round(n).toLocaleString("vi-VN");
+      if (a.spend >= minVnd && a.conversations === 0) {
+        out.push({ row: a, reason: `Mẫu "${a.name}": ${vnd(a.spend)} đ trong 7 ngày, 0 cuộc trò chuyện — tạm dừng` }); left--; continue;
+      }
+      if (best && a !== best && a.conversations > 0 && a.spend >= minVnd) {
+        const cpc = a.spend / a.conversations, ref = best.spend / best.conversations;
+        if (cpc > 2 * ref) { out.push({ row: a, reason: `Mẫu "${a.name}": ${vnd(cpc)} đ/cuộc trò chuyện, gấp ${(cpc / ref).toFixed(1)} lần mẫu tốt nhất "${best.name}" (${vnd(ref)} đ) — tạm dừng` }); left--; }
+      }
+    }
+  }
+  return out;
+}
+
+export async function proposeMessagingWaste(c: PoolClient, orgId: string, now = new Date()) {
+  const from = ictDate(new Date(now.getTime() - 7 * 86400_000));
+  const rows: MsgRow[] = (await c.query(
+    `select e.external_id id, e.name, e.parent_external_id adset, coalesce(sum(d.spend_vnd),0)::float spend, coalesce(sum(d.conversions),0)::float conversations,
+            exists (select 1 from kmc.ad_actions a where a.platform = 'meta' and a.kind = 'pause' and a.target_external_id = e.external_id and a.status in ('proposed','approved','executed')) paused
+       from kmc.ad_entities e
+       join kmc.ad_entities k on k.platform = 'meta' and k.level = 'campaign' and k.external_id = e.campaign_external_id and k.meta->>'objective' = 'OUTCOME_ENGAGEMENT'
+       left join kmc.ad_daily d on d.org_id = e.org_id and d.platform = 'meta' and d.level = 'ad' and d.external_id = e.external_id and d.date >= $1::date
+      where e.platform = 'meta' and e.level = 'ad' and e.parent_external_id is not null
+      group by e.external_id, e.name, e.parent_external_id`, [from])).rows;
+  const found = findMessagingWaste(rows);
+  for (const w of found) {
+    await proposeAdAction(c, orgId, { platform: "meta", kind: "pause", target: w.row.id, reason: `${w.reason} [${MSG_RULE_VERSION}]`, by: "agent:P7" });
+    await c.query(`insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+                   select $1, u.id, 'plan_proposals', 'KMC tạm dừng mẫu quảng cáo tin nhắn', $2, '/ads', $3 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','admin') on conflict do nothing`,
+      [orgId, `${w.reason}. Ngân sách của nhóm tự dồn sang các mẫu còn lại; nên bổ sung mẫu mới cho nhóm này.`, `msgwaste:${w.row.id}`]);
+  }
+  return { checked: rows.length, paused: found.length };
+}

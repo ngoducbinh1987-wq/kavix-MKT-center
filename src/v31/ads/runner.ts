@@ -2,7 +2,10 @@
 import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
-import { proposeWaste } from "./waste";
+import { proposeWaste, proposeMessagingWaste } from "./waste";
+import { ensureMetaAudiences, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
+import { messagesSummary } from "./meta_messages_library";
+import type { PoolClient } from "pg";
 import { researchAndPrepare } from "./research";
 import { proposeAdAction } from "./guard";
 import { uploadLeadConversions } from "./conversions";
@@ -28,6 +31,7 @@ export const platformExecutor: Executor = async (a) => {
   if (a.kind === "enable") return metaSetStatus(m, t, "ACTIVE");
   if (a.kind === "set_daily_budget") return metaSetDailyBudget(m, t, Number(a.daily_budget_vnd));
   if (a.kind === "create_campaign" && a.payload?.type === "lead_ads") return metaCreateLeadAdsCampaign(m, a.payload as unknown as MetaLeadAdsPlan);
+  if (a.kind === "create_campaign" && a.payload?.type === "messages") return metaCreateMessagesCampaign(m, a.payload as unknown as MetaMessagesPlan);
   if (a.kind === "create_campaign") return metaCreateCampaign(m, a.payload as unknown as { name: string; objective: "OUTCOME_LEADS" });
   throw new Error(`Meta không hỗ trợ ${a.kind}`);
 };
@@ -40,7 +44,8 @@ export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executo
     const paused = [...await overspendPauses(c, orgId, "google", now), ...await overspendPauses(c, orgId, "meta", now)];
     const day = ictDate(now);
     const ran = (await c.query("select value->>'day' d from kmc.org_settings where key = 'ads_waste_last'")).rows[0]?.d;
-    const waste = ran === day ? null : await proposeWaste(c, orgId, now);
+    const waste = ran === day ? null : { ...await proposeWaste(c, orgId, now), messaging: await proposeMessagingWaste(c, orgId, now) };
+    const messages = opts.exec ? null : await messagesPipeline(c, orgId, now).catch((e) => ({ error: (e as Error).message.slice(0, 300) }));
     // V3.1: nghiên cứu từ khóa thật mỗi 7 ngày + chuẩn bị 4 chiến dịch thử nghiệm (phiếu CEO duyệt; Google kiểm tra thử trước khi gửi duyệt).
     const gr = opts.research === false ? null : gadsConfigFromEnv();
     const research = gr ? await researchAndPrepare(c, orgId, gr, {
@@ -69,6 +74,54 @@ export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executo
         await c.query(`update kmc.org_settings set value = value || jsonb_build_object('last_error', $1::text, 'error_at', $2::text) where key = 'gads_conversion'`, [(e as Error).message.slice(0, 300), now.toISOString()]);
       }
     }
-    return { synced, paused: paused.length, waste, research, executed, blocked: results.filter((x) => !x.done).length, conversions };
+    return { synced, paused: paused.length, waste, research, messages, executed, blocked: results.filter((x) => !x.done).length, conversions };
   });
+}
+
+/* Chiến dịch tin nhắn nhà thầu & NCC PCCC (CEO 11/12/2026 11:40): KMC tự đi hết các bước, lưu tiến độ ở org_settings.meta_messages_plan.
+   audiences  → tạo / nạp đối tượng (không chi tiền), thử lại mỗi 20 phút tới khi có đủ tệp khách, loại trừ, tương tự
+   creating   → đề xuất "Tạo chiến dịch (tạm dừng)"; phiếu duyệt ghi nhận theo lệnh CEO trong chat (ngân sách 75.000 đ/ngày)
+   enable     → chiến dịch đã tạo: đề xuất "Bật chạy" 75.000 đ/ngày — CEO bấm duyệt trong KMC (sau khi nạp tiền tài khoản Meta)
+   Mọi bước vẫn qua guard.ts: kill switch, trần ngày/tháng, đúng nội dung đã duyệt. */
+export async function messagesPipeline(c: PoolClient, orgId: string, now = new Date()) {
+  const row = (await c.query("select value from kmc.org_settings where key = 'meta_messages_plan'")).rows[0];
+  if (!row) return null;
+  type St = { stage: string; plan: MetaMessagesPlan; audiences?: AudienceState; create_action_id?: string; enable_action_id?: string; campaign_id?: string; ceo_order?: string; error?: string };
+  const st = row.value as St;
+  const save = (v: St) => c.query("update kmc.org_settings set value = $1, updated_at = now() where key = 'meta_messages_plan'", [JSON.stringify(v)]);
+  const m = metaAdsConfigFromEnv();
+  if (!m?.canWrite) return { stage: st.stage, waiting: "Chưa có META_ADS_TOKEN quyền ads_management" };
+  if (st.stage === "audiences") {
+    const last = st.audiences?.tried_at ? new Date(st.audiences.tried_at).getTime() : 0;
+    if (now.getTime() - last < 20 * 60_000) return { stage: st.stage, waiting: st.audiences?.last_error ?? "chờ nhịp sau" };
+    const au = await ensureMetaAudiences(c, orgId, m, st.audiences ?? {});
+    st.audiences = au;
+    if (!(au.seed && au.exclude && au.lookalike)) { await save(st); return { stage: st.stage, audiences: au }; }
+    const plan: MetaMessagesPlan = { ...st.plan, audiences: { seed: au.seed, exclude: au.exclude, lookalike: au.lookalike } };
+    const p = await proposeAdAction(c, orgId, { platform: "meta", kind: "create_campaign", payload: plan as unknown as Record<string, unknown>, reason: messagesSummary(plan), by: "agent:P3" });
+    if (p.approvalId && st.ceo_order) await c.query(
+      `update kmc.approvals set status = 'approved', decided_at = now(), decision_note = $2,
+              approver_id = (select id from kmc.users where role = 'ceo' and status = 'active' order by created_at limit 1)
+        where id = $1 and status = 'pending'`, [p.approvalId, st.ceo_order]);
+    Object.assign(st, { stage: "creating", plan, create_action_id: p.id });
+    await save(st);
+    return { stage: st.stage, proposal: p.id };
+  }
+  if (st.stage === "creating" && st.create_action_id) {
+    const a = (await c.query("select status, result, error from kmc.ad_actions where id = $1", [st.create_action_id])).rows[0];
+    if (a?.status === "failed" || a?.status === "blocked") { Object.assign(st, { stage: "failed", error: a.error }); await save(st); return { stage: "failed", error: a.error }; }
+    if (a?.status !== "executed") return { stage: st.stage, waiting: a?.status ?? "?" };
+    const campaign = String((a.result as { campaign_id?: string }).campaign_id ?? "");
+    const total = messagesDailyTotal(st.plan);
+    const p = await proposeAdAction(c, orgId, { platform: "meta", kind: "enable", target: campaign, dailyBudgetVnd: total, by: "agent:P3",
+      reason: `Bật chạy "${st.plan.name}" ${total.toLocaleString("vi-VN")} đ/ngày (CEO giao 11/12/2026). KMC tự dừng mẫu kém (luật msg-v1) và dừng cả chiến dịch khi chạm trần tháng.` });
+    await c.query(`insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+                   select $1, u.id, 'approval_needed', 'Chờ anh bấm duyệt: bật chạy quảng cáo tin nhắn', $2, '/approvals', $3 || ':' || u.id
+                     from kmc.users u where u.status = 'active' and u.role = 'ceo' on conflict do nothing`,
+      [orgId, `Chiến dịch "${st.plan.name}" đã tạo xong (tạm dừng), ${total.toLocaleString("vi-VN")} đ/ngày. Nạp tiền tài khoản Meta rồi bấm duyệt để chạy.`, `msg-enable:${campaign}`]);
+    Object.assign(st, { stage: "enable", campaign_id: campaign, enable_action_id: p.id });
+    await save(st);
+    return { stage: st.stage, campaign };
+  }
+  return { stage: st.stage };
 }
