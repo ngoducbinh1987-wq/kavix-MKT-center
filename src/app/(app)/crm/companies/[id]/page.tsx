@@ -5,6 +5,8 @@ import { can } from "@/lib/rbac";
 import { companyVerifyAction, companyAssignAction } from "@/app/actions/domain";
 import { CATEGORIES } from "@/core/dealer/normalize";
 import { Flash, PageHead, BackLink, Hidden, When, TIER_CLS } from "@/components/ui";
+import { findSharedCustomer } from "@/core/customers";
+import { SharedCustomerBox } from "@/components/SharedCustomer";
 
 type P = Promise<{ id: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -21,7 +23,8 @@ export default async function CompanyPage({ params, searchParams }: { params: P;
     const leads = (await c.query("select id, stage, need, created_at from kmc.leads where company_id = $1 order by created_at desc", [id])).rows;
     const sales = (await c.query("select id, full_name from kmc.users where role = 'sales' and status = 'active' order by full_name")).rows;
     const merged = (await c.query("select id, legal_name from kmc.companies where merged_into = $1", [id])).rows;
-    return { co, ev, leads, sales, merged };
+    const shared = await findSharedCustomer(c, { phone: co.business_phone, taxCode: co.tax_code });
+    return { co, ev, leads, sales, merged, shared };
   });
   if (!d) notFound();
   const { co } = d;
@@ -50,6 +53,7 @@ export default async function CompanyPage({ params, searchParams }: { params: P;
             <dt>Tiếp cận</dt><dd>{co.outreach_approved ? "Sales đã duyệt (Sales tự liên hệ)" : "Chưa duyệt — không liên hệ"}</dd>
           </dl>
           {d.merged.length > 0 && <p className="muted">Đã gộp: {d.merged.map((m) => m.legal_name).join("; ")}</p>}
+          <SharedCustomerBox s={d.shared} />
           <div className="row" style={{ marginTop: 10 }}>
             {can(u.role, "company.verify") && co.status !== "verified" && <form action={companyVerifyAction}><Hidden name="id" value={id} /><Hidden name="what" value="verify" /><button className="small primary">Xác nhận đã xác minh</button></form>}
             {can(u.role, "company.verify") && co.status === "verified" && !co.outreach_approved && <form action={companyVerifyAction}><Hidden name="id" value={id} /><Hidden name="what" value="outreach" /><button className="small primary">Duyệt tiếp cận</button></form>}

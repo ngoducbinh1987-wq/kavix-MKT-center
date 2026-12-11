@@ -3,6 +3,13 @@
 Nhánh `v3.1` (từ `dev` 6c6974a). Production vẫn chạy V3 (`dev`), không bị gián đoạn.
 Trọng tâm 90 ngày: **cáp tín hiệu PCCC KAVIX (dòng F120)**.
 
+## Một bộ data khách hàng chung — 11/12/2026 (CEO: "cả hệ thống chỉ dùng một bộ data")
+
+- Migration `0035_customer_master_shared_data.sql` (đã áp production): `kmc.customer_master` (mỗi số di động một dòng, Mã KH), `kmc.customer_exclusions` (đã mua Heizka), `kmc.customer_master_log`.
+- Nguồn vào data chung: Google Sheet "Data kavix _Marketing" (Apps Script đồng bộ 2 chiều 10 phút/lần, token riêng chỉ lưu mã băm), trigger trên `kmc.leads` (lead Facebook/Google/form), trigger trên `kmc.companies` (A07 tìm được). Chỉ số di động; không ghi đè thông tin đã có; mỗi lần ghi có ngày, nguồn, người cập nhật.
+- Dùng data chung: quảng cáo Meta tin nhắn lấy tệp từ `kmc.ad_audience_hashes()` (thay bảng nạp tay `ad_audience_members`; số lượng đổi thì gửi lại tệp); A07 ghi "Đã có trong data chung / đã mua Heizka" vào việc tiếp theo; CRM lead và hồ sơ doanh nghiệp hiện khối "Data khách hàng chung"; trang mới `/crm/customers`.
+- Kiểm thử: `tests/shared_customers.test.ts` (9); toàn bộ 326 test đạt.
+
 ## P0 — Rà soát 10/12/2026 (số liệu thật, Supabase production)
 
 | Hạng mục | Hiện trạng | Thiếu cho V3.1 |

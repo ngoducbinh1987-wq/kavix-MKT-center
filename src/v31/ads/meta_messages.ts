@@ -1,7 +1,8 @@
 /* V3.1 — Meta "Tin nhắn" (Click-to-Messenger) cho nhà thầu / nhà cung cấp thiết bị PCCC. CEO giao 11/12/2026 11:40:
-   - Đối tượng: tệp khách nhà thầu / NCC PCCC từ sheet "Data kavix _Marketing" (đã bỏ khách đã mua Heizka) + đối tượng TƯƠNG TỰ 1% Việt Nam.
+   - Đối tượng: tệp khách nhà thầu / NCC PCCC lấy từ DATA KHÁCH HÀNG CHUNG kmc.customer_master (đã bỏ khách đã mua Heizka)
+     + đối tượng TƯƠNG TỰ 1% Việt Nam. CEO 11/12/2026 12:52: cả hệ thống chỉ dùng một bộ data (migration 0035).
    - Ngân sách 75.000 đ/ngày. Bài ngắn, kêu gọi Gọi/Zalo hotline hoặc nhắn tin Page; có video và ảnh thật nhà máy.
-   Dữ liệu khách KHÔNG đi qua mã nguồn: chỉ có mã băm SHA-256 số điện thoại trong bảng kmc.ad_audience_members (migration 0034).
+   Dữ liệu khách KHÔNG đi qua mã nguồn: chỉ lấy mã băm SHA-256 qua hàm kmc.ad_audience_hashes() (data chung, tính mỗi lần chạy).
    Mọi lệnh ghi vẫn qua guard.ts (phiếu duyệt + trần ngân sách); chiến dịch tạo ở trạng thái TẠM DỪNG. */
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -115,9 +116,10 @@ export async function ensureMetaAudiences(c: PoolClient, orgId: string, cfg: Met
   try {
     for (const key of ["seed", "exclude"] as AudienceKey[]) {
       if (!s[key]) s[key] = (await metaCreateCustomAudience(cfg, key, f)).id;
-      if (s.uploaded![key] === undefined) {
-        const hashes = (await c.query("select member_hash from kmc.ad_audience_members where audience_key = $1 order by member_hash", [key])).rows.map((r) => r.member_hash as string);
-        if (!hashes.length) throw new Error(`Bảng kmc.ad_audience_members chưa có tệp "${key}"`);
+      // Lấy từ data chung mỗi nhịp; số lượng đổi (khách mới từ lead / KMC / Sheet) thì gửi lại cả tệp (Meta tự bỏ trùng).
+      const hashes = (await c.query("select h as member_hash from kmc.ad_audience_hashes($1) h", [key])).rows.map((r) => r.member_hash as string);
+      if (!hashes.length) throw new Error(`Data chung chưa có khách cho tệp "${key}"`);
+      if (s.uploaded![key] !== hashes.length) {
         await metaAddAudienceHashes(cfg, s[key]!, hashes, f);
         s.uploaded![key] = hashes.length;
       }

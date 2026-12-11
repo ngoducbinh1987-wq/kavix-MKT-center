@@ -6,6 +6,8 @@ import { leadStageAction, leadNoteAction, confirmOrderAction } from "@/app/actio
 import { STAGE_LABEL } from "@/core/leads";
 import { Flash, PageHead, BackLink, Hidden, When } from "@/components/ui";
 import { fmtVnd } from "@/lib/util";
+import { findSharedCustomer } from "@/core/customers";
+import { SharedCustomerBox } from "@/components/SharedCustomer";
 
 type P = Promise<{ id: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -24,7 +26,8 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
     if (!l) return null;
     const ev = (await c.query("select * from kmc.lead_events where lead_id = $1 order by created_at desc", [id])).rows;
     const orders = (await c.query("select * from kmc.orders where lead_id = $1 order by created_at desc", [id])).rows;
-    return { l, ev, orders };
+    const shared = await findSharedCustomer(c, { phone: l.contact_phone });
+    return { l, ev, orders, shared };
   });
   if (!d) notFound();
   const { l } = d;
@@ -53,6 +56,7 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
             <dt>Việc tiếp theo</dt><dd>{l.next_action ?? "—"} {l.next_action_at && <When d={l.next_action_at} />}</dd>
             {Object.keys(l.utm ?? {}).length > 0 && (<><dt>UTM</dt><dd className="mono">{JSON.stringify(l.utm)}</dd></>)}
           </dl>
+          <SharedCustomerBox s={d.shared} />
           {l.company_id && <p style={{ marginTop: 8 }}><Link href={`/crm/companies/${l.company_id}`}>Hồ sơ doanh nghiệp →</Link></p>}
           <p className="muted" style={{ marginTop: 8 }}>Hệ thống không tự báo giá, không tự cam kết giao hàng. Sales trả lời khách theo bảng giá được duyệt.</p>
         </section>

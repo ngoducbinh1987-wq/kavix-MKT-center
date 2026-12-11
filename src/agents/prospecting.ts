@@ -11,6 +11,7 @@ import { importCompanies, getScoreTargets } from "@/core/dealer/import";
 import { productFit, companyNextAction } from "@/core/crm/score";
 import { pickSalesOwner } from "@/core/leads";
 import { hostOf, normUrl } from "@/core/expert";
+import { findSharedCustomer, sharedCustomerSummary } from "@/core/customers";
 
 export const DISCOVER_RULE_VERSION = "discover-v1-2026-12-07";
 /** Nhóm khách mục tiêu V2.1: nhà phân phối, đại lý điện, nhà thầu PCCC, M&E, ELV/BMS. */
@@ -132,6 +133,7 @@ export function keepVerifiable(o: DiscoverOutput, province: string): { rows: Dis
 export async function ingestDiscovered(c: PoolClient, orgId: string, rows: (RawCompany & { approach: string; flags?: string[] })[]) {
   const stats = await importCompanies(c, orgId, rows, "agent:A07");
   let toSales = 0;
+  let known = 0;
   for (const id of stats.company_ids) {
     const co = (await c.query("select * from kmc.companies where id = $1", [id])).rows[0];
     if (!co) continue;
@@ -145,13 +147,16 @@ export async function ingestDiscovered(c: PoolClient, orgId: string, rows: (RawC
     const fit = productFit(co.category, `${co.legal_name} ${co.description ?? ""}`);
     const na = companyNextAction({ tier: co.tier, needs_verification: co.needs_verification, outreach_approved: co.outreach_approved, has_lead: false }, fit);
     const owner = co.owner_user_id ? { userId: co.owner_user_id as string, reason: co.owner_reason as string } : await pickSalesOwner(c, co.province, co.category);
-    const approach = [row?.flags?.length ? `Cần xác minh: ${row.flags.join("; ")}` : null, row?.approach ? `Đề xuất tiếp cận (A07): ${row.approach}` : null].filter(Boolean).join(" — ") || null;
+    // Một bộ data (0035): doanh nghiệp đã có trong data chung (data Heizka, lead cũ) hoặc đã mua Heizka → ghi rõ để Sales không tiếp cận như khách mới.
+    const shared = await findSharedCustomer(c, { phone: co.business_phone, taxCode: co.tax_code });
+    const approach = [shared ? sharedCustomerSummary(shared) : null, row?.flags?.length ? `Cần xác minh: ${row.flags.join("; ")}` : null, row?.approach ? `Đề xuất tiếp cận (A07): ${row.approach}` : null].filter(Boolean).join(" — ") || null;
+    if (shared) known++;
     await c.query(`update kmc.companies set product_fit = $2, next_action = $3, next_action_at = now() + make_interval(hours => $4),
                           owner_user_id = coalesce(owner_user_id, $5), owner_reason = coalesce(owner_reason, $6) where id = $1`,
       [id, fit, [na?.action, approach].filter(Boolean).join(" — ") || null, na?.dueHours ?? 72, owner.userId, owner.reason]);
     if (["A", "B"].includes(co.tier) && !co.needs_verification && owner.userId) toSales++;
   }
-  return { stats, toSales };
+  return { stats, toSales, known };
 }
 
 export const a07Discover: Handler = async (h) => {
@@ -188,7 +193,7 @@ Giữa các lượt tìm không viết bình luận.`,
   const created = s.created;
   return out({
     status: "succeeded",
-    summary: `${"reason" in tgt && tgt.reason ? `[${tgt.reason}] ` : ""}${CATEGORIES[tgt.category as keyof typeof CATEGORIES]} tại ${tgt.province}: tìm ${gen.output.companies.length}, có nguồn kiểm chứng ${rows.length}, mới ${created}, gộp trùng ${s.merged_exact}, chờ xét trùng ${s.sent_to_review}; ${res.toSales} cơ hội đủ điều kiện đã giao Sales (chưa liên hệ — chờ CEO duyệt).`,
+    summary: `${"reason" in tgt && tgt.reason ? `[${tgt.reason}] ` : ""}${CATEGORIES[tgt.category as keyof typeof CATEGORIES]} tại ${tgt.province}: tìm ${gen.output.companies.length}, có nguồn kiểm chứng ${rows.length}, mới ${created}, gộp trùng ${s.merged_exact}, chờ xét trùng ${s.sent_to_review}, đã có trong data chung ${res.known}; ${res.toSales} cơ hội đủ điều kiện đã giao Sales (chưa liên hệ — chờ CEO duyệt).`,
     warnings: dropped.slice(0, 5).map((d) => `${d.name}: ${d.why}`),
     artifacts: [{ kind: "prospect_discovery", title: tgt.province, ref: aid }],
   });

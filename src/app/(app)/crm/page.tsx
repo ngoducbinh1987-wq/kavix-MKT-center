@@ -41,6 +41,7 @@ export default async function CrmPage({ searchParams }: { searchParams: SP }) {
     <>
       <Flash sp={sp} />
       <PageHead title="Đại lý & khách hàng" sub={`${d.counts.total} doanh nghiệp · ${d.counts.a} hạng A · điểm phù hợp, không phải xác suất mua`}>
+        <Link className="btn small" href="/crm/customers">Data khách hàng chung →</Link>
         <Link className="btn small primary" href="/crm/leads">Lead & RFQ →</Link>
       </PageHead>
       <div className="row" style={{ marginBottom: 10 }}>
