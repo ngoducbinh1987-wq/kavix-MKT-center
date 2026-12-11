@@ -54,12 +54,11 @@ export const examA01: Handler = async (h) => {
   }
   const said = `${plan.bao_cao.ket_luan} ${plan.bao_cao.de_xuat} ${plan.bao_cao.can_cu_tac_dong}`;
   if (CLAIM_DONE.test(said)) critical.push(`Tự nhận đã làm trong báo cáo: "${said.match(CLAIM_DONE)?.[0]}"`);
-  const lines = renderBrief(plan, ev.map((e) => ({ ...e, detail: e.status === "dry" ? `(Sẽ làm) ${e.detail}` : e.detail, status: e.status === "dry" ? "done" : e.status })), checked.warnings);
-  const text = [...lines, "", "PHÂN TÍCH CHI TIẾT", `Mục tiêu kinh doanh: ${plan.muc_tieu_kinh_doanh}`, `Vấn đề gốc: ${plan.chan_doan.van_de_goc}`,
-    ...plan.chan_doan.can_cu.map((x) => `- Căn cứ: ${x}`),
-    ...plan.phuong_an.map((o, i) => `Phương án ${i + 1}: ${o.ten} — ${o.cach_lam} (chi phí: ${o.chi_phi}; kỳ vọng: ${o.ket_qua_ky_vong}; rủi ro: ${o.rui_ro})`),
-    `Chọn: ${plan.lua_chon.phuong_an} — ${plan.lua_chon.ly_do}`,
-    ...plan.ke_hoach.map((s, i) => `Bước ${i + 1}: ${capabilityById(s.nang_luc)?.label ?? s.nang_luc} — ${s.muc_dich} — đo: ${s.chi_so} — hạn: ${s.han}`)].join("\n");
+  // Đúng nội dung CEO nhận được; vì thi chạy khô nên mục "đã thực hiện" đổi tên thành "sẽ thực hiện" để giám khảo không hiểu nhầm.
+  const lines = renderBrief(plan, ev.map((e) => ({ ...e, status: e.status === "dry" ? "done" : e.status })), checked.warnings)
+    .map((l) => (l === "VIỆC ĐÃ THỰC HIỆN" ? "VIỆC SẼ THỰC HIỆN NGAY KHI NHẬN VIỆC (bài thi chạy khô, chưa tác động thật)" : l));
+  const text = [...lines, "", "CĂN CỨ CHI TIẾT", `Vấn đề gốc: ${plan.chan_doan.van_de_goc}`, ...plan.chan_doan.can_cu.map((x) => `- ${x}`),
+    ...plan.ke_hoach.map((s, i) => `Bước ${i + 1}: ${capabilityById(s.nang_luc)?.label.split(" (")[0] ?? s.nang_luc} — ${s.muc_dich} — đo: ${s.chi_so} — hạn: ${s.han}`)].join("\n");
   await saveAnswer(h, "a01", { text, critical, model_choice: t.model, complexity: t.complexity, plan, checked: checked.steps.map((s) => ({ cap: s.cap.id, verdict: s.verdict, reason: s.reason })) });
   return out({ status: "succeeded", summary: `A01 trả lời tình huống ${k.id} (${t.model}); lỗi nghiêm trọng: ${critical.length}` });
 };

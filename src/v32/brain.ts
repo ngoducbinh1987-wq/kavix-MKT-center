@@ -95,6 +95,10 @@ Quy tắc:
 - Số liệu chỉ lấy từ dữ liệu gửi kèm; thiếu số thì ghi rõ thiếu gì và cách có. Không bịa thông số sản phẩm, chứng nhận, giá, dữ liệu thị trường.
 - Không được nói "đã làm" trong ket_luan/can_cu_tac_dong/de_xuat: phần việc đã làm do hệ thống tự ghi từ kết quả thật.
 - Văn phong: tiếng Việt, câu ngắn, dễ hiểu, xưng "em", gọi "anh". Không dùng mã nội bộ (W03, task, DAG, id năng lực) trong ket_luan/can_cu_tac_dong/de_xuat.
+- Cụ thể như người làm thật: đưa danh sách, con số, ngưỡng, ngày (vd từ khóa chính và phủ định, mức chi dừng, ngày đánh giá), không viết chung chung.
+- Trước khi đề xuất chi tiền quảng cáo: kiểm điều kiện đo lường và chuyển đổi (cuộc gọi/Zalo/form ghi được vào CRM), trang đích, Sales sẵn sàng phản hồi; thiếu thì đưa việc kiểm tra vào kế hoạch trước khi bật.
+- Đối chiếu bộ nhớ điều hành: yêu cầu mới khác quyết định cũ thì nêu rõ điểm khác và xin CEO xác nhận trong can_ceo_quyet.
+- Mỗi năng lực chỉ một bước; nhiều giá trị cùng loại gộp vào một tham số, cách nhau bằng dấu phẩy (vd nhiều từ khóa phủ định).
 - Gọn: mỗi trường 1–3 câu; mọi trường lồng nhau trả đúng kiểu đối tượng/mảng JSON, không gói thành chuỗi.`;
 
 /* ------------------------------------------------------------------ chọn model */
@@ -117,7 +121,7 @@ export async function chooseModel(c: PoolClient, cx: number, s: BrainSettings): 
     if (priced && spent < s.opus_month_cap_vnd)
       return { tier: "strong", routeOverride: { strong: { provider: s.deep_provider, model: s.deep_model } }, label: s.deep_model, deep: true };
   }
-  return { tier: "strong", label: "strong", deep: cx >= 2 };
+  return { tier: "strong", label: "strong", deep: cx >= 1 };
 }
 
 /* ------------------------------------------------------------------ kiểm tra kế hoạch */
@@ -185,7 +189,7 @@ export async function executePlan(c: PoolClient, h: Pick<HandlerCtx, "orgId" | "
   for (const s of steps) {
     const name = s.cap.label.split(" (")[0].slice(0, 120);
     if (s.verdict === "skip") { ev.push({ step: s.cap.id, status: "skipped", detail: `${name}: chưa làm — ${s.reason}` }); continue; }
-    if (opts.dry) { ev.push({ step: s.cap.id, status: "dry", detail: `${name} (${s.verdict})` }); continue; }
+    if (opts.dry) { ev.push({ step: s.cap.id, status: "dry", detail: `${name}${paramText(s.params)}${s.verdict === "approval" ? " — chờ anh duyệt" : s.verdict === "human" ? " — giao người" : ""}` }); continue; }
     try {
       if (s.verdict === "approval" && s.cap.kind !== "ad_action") {
         // Đề xuất chạy sau khi CEO duyệt: dùng phiếu run_plan sẵn có (duyệt là chạy, không phải gõ lại).
@@ -262,6 +266,13 @@ export async function executePlan(c: PoolClient, h: Pick<HandlerCtx, "orgId" | "
   return ev;
 }
 
+/** Tham số chính của một bước, để báo cáo không chỉ ghi tên năng lực. */
+export const paramText = (p: Record<string, unknown>) => {
+  const keys = ["keyword", "text", "province", "category", "campaign_id", "daily_budget_vnd", "role", "what", "due", "question", "request", "period", "instruction"];
+  const parts = keys.filter((k) => p[k] !== undefined && p[k] !== null && String(p[k]).trim()).map((k) => (k === "daily_budget_vnd" ? `${Number(p[k]).toLocaleString("vi-VN")} đ/ngày` : String(p[k]).slice(0, 160)));
+  return parts.length ? `: ${parts.join(" · ")}` : "";
+};
+
 const ROLE_LABEL: Record<string, string> = { sales: "Sales", ceo: "anh", marketing: "Marketing", ky_thuat: "Kỹ thuật BMT", thiet_ke: "người thiết kế", quan_tri_web: "quản trị web" };
 
 async function proposeAd(c: PoolClient, orgId: string, s: CheckedStep): Promise<Evidence> {
@@ -296,9 +307,9 @@ async function proposeAd(c: PoolClient, orgId: string, s: CheckedStep): Promise<
     }
     case "ads.google.negative": {
       kind = "add_negative_keyword";
-      const text = String(s.params.text).slice(0, 80);
-      await proposeAdAction(c, orgId, { platform, kind, target, payload: { text }, reason: `Từ khóa phủ định "${text}": ${s.muc_dich}`, by: "agent:A01" });
-      return { step: s.cap.id, status: "done", detail: `Đã thêm từ khóa phủ định "${text}" cho "${camp!.name}"` };
+      const texts = [...new Set(String(s.params.text).split(/[,;\n]/).map((x) => x.trim().replace(/^["“]|["”]$/g, "")).filter((x) => x.length >= 2))].slice(0, 30).map((x) => x.slice(0, 80));
+      for (const text of texts) await proposeAdAction(c, orgId, { platform, kind, target, payload: { text }, reason: `Từ khóa phủ định "${text}": ${s.muc_dich}`, by: "agent:A01" });
+      return { step: s.cap.id, status: "done", detail: `Đã thêm ${texts.length} từ khóa phủ định cho "${camp!.name}": ${texts.join(", ")}` };
     }
     case "ads.google.create_f120": {
       const plan = f120SearchPlan({ dailyBudgetVnd: daily ?? undefined, maxCpcVnd: s.params.max_cpc_vnd ? Number(s.params.max_cpc_vnd) : undefined });
@@ -316,6 +327,7 @@ export function renderBrief(p: BrainT, ev: Evidence[], warnings: string[] = []):
   const L: string[] = [clean(p.bao_cao.ket_luan), ""];
   if (p.bao_cao.can_cu_tac_dong.trim()) L.push("CĂN CỨ", clean(p.bao_cao.can_cu_tac_dong), "");
   L.push("ĐỀ XUẤT", clean(p.bao_cao.de_xuat));
+  if (p.phuong_an.length > 1) L.push("", "PHƯƠNG ÁN ĐÃ CÂN NHẮC", ...p.phuong_an.map((o) => `- ${clean(o.ten)}: ${clean(o.cach_lam).slice(0, 220)} (chi phí: ${clean(o.chi_phi)}; rủi ro: ${clean(o.rui_ro).slice(0, 140)})`), `→ Chọn: ${clean(p.lua_chon.phuong_an)}. ${clean(p.lua_chon.ly_do).slice(0, 300)}`);
   if (p.y_kien_voi_ceo === "khong_dong_y" || p.y_kien_voi_ceo === "dong_y_co_dieu_chinh" || p.phan_bien.length) {
     L.push("", p.y_kien_voi_ceo === "khong_dong_y" ? "EM KHÔNG ĐỒNG Ý Ở ĐIỂM" : "LƯU Ý / PHẢN BIỆN", ...p.phan_bien.slice(0, 3).map((x) => `- ${clean(x)}`));
   }
