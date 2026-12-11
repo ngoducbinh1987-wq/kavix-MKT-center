@@ -143,20 +143,21 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
         [orgId, `Trạng thái tài khoản ${i.account_status}${i.funding_source_details ? "" : ", chưa có phương thức thanh toán"}. Quảng cáo tin nhắn sẽ không phân phối cho tới khi xử lý.`, `meta-account:${ictDate(now)}`]);
     }
     // Thay mẫu video lỗi (CEO 11/12 15:32 báo Facebook lỗi): đề xuất thêm video mới vào 2 nhóm + dừng 2 quảng cáo video lỗi → CEO bấm duyệt.
-    const fx = (st as St & { fix_video?: { ad: import("./meta_messages").MessagesAd; pause_ad_ids: string[]; action_id?: string } }).fix_video;
+    const fx = (st as St & { fix_video?: { ad: import("./meta_messages").MessagesAd; pause_ad_ids: string[]; action_id?: string; reason?: string; title?: string; body?: string } }).fix_video;
     if (fx && !fx.action_id && st.create_action_id && st.campaign_id) {
       const res = (await c.query("select result from kmc.ad_actions where id = $1", [st.create_action_id])).rows[0]?.result as { adsets?: { id: string }[] } | undefined;
       const adsetIds = (res?.adsets ?? []).map((s) => s.id);
       if (adsetIds.length) {
         const payload: MessagesAddAdsPlan = { type: "messages_add_ads", campaign_id: st.campaign_id, adset_ids: adsetIds, ads: [fx.ad], pause_ad_ids: fx.pause_ad_ids };
         const p = await proposeAdAction(c, orgId, { platform: "meta", kind: "create_campaign", payload: payload as unknown as Record<string, unknown>, by: "agent:P3",
-          reason: `Thay mẫu video lỗi trong "${st.plan.name}": thêm "${fx.ad.name}" (video mã hóa lại chuẩn Meta) vào ${adsetIds.length} nhóm, tạm dừng ${fx.pause_ad_ids.length} quảng cáo video Meta báo "Không thể xử lý video". Không đổi ngân sách 75.000 đ/ngày.` });
+          reason: fx.reason ?? `Thay mẫu video lỗi trong "${st.plan.name}": thêm "${fx.ad.name}" (video mã hóa lại chuẩn Meta) vào ${adsetIds.length} nhóm, tạm dừng ${fx.pause_ad_ids.length} quảng cáo video Meta báo "Không thể xử lý video". Không đổi ngân sách 75.000 đ/ngày.` });
         fx.action_id = p.id;
         await save(st);
         await c.query(`insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
-                       select $1, u.id, 'approval_needed', 'Chờ anh duyệt: thay video lỗi trong quảng cáo tin nhắn', $2, '/approvals', $3 || ':' || u.id
+                       select $1, u.id, 'approval_needed', $4, $2, '/approvals', $3 || ':' || u.id
                          from kmc.users u where u.status = 'active' and u.role = 'ceo' on conflict do nothing`,
-          [orgId, `Meta không xử lý được video cũ. KMC đã mã hóa lại video và chờ anh bấm duyệt để thêm vào 2 nhóm quảng cáo.`, `msg-fixvideo:${p.id}`]);
+          [orgId, fx.body ?? `Meta không xử lý được video cũ. KMC đã mã hóa lại video và chờ anh bấm duyệt để thêm vào 2 nhóm quảng cáo.`, `msg-fixvideo:${p.id}`,
+           fx.title ?? "Chờ anh duyệt: thay video lỗi trong quảng cáo tin nhắn"]);
       }
     }
     // Xóa quảng cáo đã tắt theo yêu cầu CEO (vd. 2 video lỗi đã thay) — một lần, có nhật ký.
