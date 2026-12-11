@@ -190,7 +190,7 @@ export async function metaCreateLeadAdsCampaign(cfg: MetaAdsConfig, p: MetaLeadA
     name: `${p.name} — nhóm 1`.slice(0, 200), campaign_id: camp.id, status: "ACTIVE", daily_budget: String(Math.round(p.dailyBudgetVnd)),
     billing_event: "IMPRESSIONS", optimization_goal: "LEAD_GENERATION", bid_strategy: "LOWEST_COST_WITHOUT_CAP", destination_type: "ON_AD",
     promoted_object: JSON.stringify({ page_id: cfg.pageId }),
-    targeting: JSON.stringify({ geo_locations: { countries: p.countries }, age_min: p.ageMin, age_max: p.ageMax, publisher_platforms: ["facebook"], facebook_positions: ["feed"] }),
+    targeting: JSON.stringify({ geo_locations: { countries: p.countries }, age_min: p.ageMin, age_max: p.ageMax, publisher_platforms: ["facebook"], facebook_positions: ["feed"], targeting_automation: { advantage_audience: 0 } }), // Meta bắt buộc khai báo; 0 = giữ đúng nhóm khách đã chọn (nhà thầu), không để Meta tự mở rộng
   }, f));
   done.adset_id = adset.id;
   const ads: string[] = [];
