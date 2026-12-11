@@ -1,4 +1,4 @@
-/* Data khách hàng dùng chung (migration 0035) — MỘT bộ data cho KMC, CRM, quảng cáo và Google Sheet "Data kavix _Marketing".
+/* Data khách hàng dùng chung (migration 0035; điểm + hạng 0037) — MỘT bộ data cho KMC, CRM, quảng cáo và Google Sheet "Data kavix _Marketing".
    CEO 11/12/2026 12:52: "cả hệ thống chỉ dùng một bộ data".
    - kmc.customer_master: mỗi số di động một dòng (Mã KH). Lead CRM và doanh nghiệp KMC tìm được tự vào qua trigger.
    - kmc.customer_exclusions: khách đã mua Heizka (loại trừ khỏi quảng cáo tìm khách mới).
@@ -21,6 +21,10 @@ export interface SharedCustomer {
   update_source: string | null;
   updated_by: string | null;
   updated_at: Date | string | null;
+  /** Điểm chất lượng 0–100 và hạng (Vàng/Bạc/Đồng/Lạnh/Loại/Đã mua Kavix), DB tự tính (migration 0037). */
+  quality_score: number | null;
+  quality_tier: string | null;
+  quality_reason: string | null;
   /** Số nằm trong danh sách khách đã mua Heizka. */
   bought_heizka: boolean;
 }
@@ -34,6 +38,7 @@ export async function findSharedCustomer(c: PoolClient, q: { phone?: string | nu
     `with p as (select kmc.norm_phone($1::text) phone)
      select m.ma_kh, m.phone, m.full_name, m.company, m.customer_group, m.potential, m.kavix_status, m.fb_use, m.note,
             m.heizka_status, m.heizka_sale, m.origin_sources, m.update_source, m.updated_by, m.updated_at,
+            m.quality_score, m.quality_tier, m.quality_reason,
             exists (select 1 from kmc.customer_exclusions e where e.phone = m.phone) bought_heizka
        from kmc.customer_master m, p
       where (p.phone is not null and m.phone = p.phone) or ($2::text is not null and m.tax_code = $2)
@@ -55,7 +60,8 @@ export async function findSharedCustomer(c: PoolClient, q: { phone?: string | nu
   return {
     ma_kh: null, phone: x.phone, full_name: x.full_name, company: x.company, customer_group: null, potential: null, kavix_status: null,
     fb_use: "Không", note: null, heizka_status: x.heizka_status, heizka_sale: x.heizka_sale, origin_sources: x.origin_sources,
-    update_source: null, updated_by: null, updated_at: null, bought_heizka: true,
+    update_source: null, updated_by: null, updated_at: null, quality_score: 0, quality_tier: "Loại", quality_reason: "Đã mua Heizka",
+    bought_heizka: true,
   };
 }
 
@@ -64,6 +70,7 @@ export function sharedCustomerSummary(s: SharedCustomer): string {
   if (s.bought_heizka) return `Khách đã mua Heizka${s.heizka_sale ? ` (sale ${s.heizka_sale})` : ""} — chăm sóc như khách cũ, không đưa vào quảng cáo tìm khách mới`;
   const parts = [
     `Đã có trong data chung ${s.ma_kh}`,
+    s.quality_tier ? `hạng ${s.quality_tier}${s.quality_score != null ? ` (${s.quality_score} điểm)` : ""}` : null,
     s.potential && s.potential !== "Chưa đánh giá" ? `mức ${s.potential}` : null,
     s.heizka_status ? `lịch sử Heizka: ${s.heizka_status}${s.heizka_sale ? `, sale ${s.heizka_sale}` : ""}` : null,
   ].filter(Boolean);

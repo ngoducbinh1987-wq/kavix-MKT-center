@@ -10,6 +10,7 @@ export function SharedCustomerBox({ s }: { s: SharedCustomer | null }) {
       {s.bought_heizka && <div className="banner warn">Khách đã mua Heizka — chăm sóc như khách cũ, không đưa vào quảng cáo tìm khách mới.</div>}
       <dl className="kv">
         <dt>Mã KH</dt><dd>{s.ma_kh ?? "— (chỉ có trong danh sách đã mua Heizka)"}</dd>
+        {s.quality_tier && <><dt>Hạng chất lượng</dt><dd><strong>{s.quality_tier}</strong>{s.quality_score != null && ` · ${s.quality_score} điểm`}{s.quality_reason && <div className="muted">{s.quality_reason}</div>}</dd></>}
         {s.potential && <><dt>Mức tiềm năng</dt><dd>{s.potential}</dd></>}
         {s.kavix_status && <><dt>Trạng thái Kavix</dt><dd>{s.kavix_status}</dd></>}
         {s.customer_group && <><dt>Nhóm</dt><dd>{s.customer_group}</dd></>}
