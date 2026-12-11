@@ -3,7 +3,7 @@ import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste, proposeMessagingWaste } from "./waste";
-import { adProblems, ensureMetaAudiences, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
+import { adProblems, ensureMetaAudiences, fetchAdMedia, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, metaPagePostVideo, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
 import { messagesSummary } from "./meta_messages_library";
 import type { PoolClient } from "pg";
 import { researchAndPrepare } from "./research";
@@ -166,6 +166,18 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
       await save(st);
       await c.query(`insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:ads','meta.delete_paused_ads','campaign',$2,$3)`,
         [orgId, st.campaign_id, JSON.stringify({ by: del.by, ids: del.ids, done: del.done ?? [], error: del.error ?? null })]);
+    }
+    // Đăng bài quảng cáo (video + nội dung) lên trang như bài thường — một lần, theo lệnh CEO, tôn trọng nút dừng khẩn cấp mạng xã hội.
+    const pp = (st as St & { page_post?: { title: string; text: string; video_url: string; by: string; url?: string; error?: string } }).page_post;
+    if (pp && !pp.url && !pp.error) {
+      const off = (await c.query("select 1 from kmc.control_flags where active and scope in ('all','channel:social')")).rowCount;
+      if (off) pp.error = "Đang bật dừng khẩn cấp (channel:social) — không đăng";
+      else {
+        try { pp.url = (await metaPagePostVideo(m, await fetchAdMedia(pp.video_url), pp.title, pp.text)).url; } catch (e) { pp.error = (e as Error).message.slice(0, 300); }
+      }
+      await save(st);
+      await c.query(`insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:ads','meta.page_post_video','page',$2,$3)`,
+        [orgId, m.pageId ?? "", JSON.stringify({ by: pp.by, url: pp.url ?? null, error: pp.error ?? null })]);
     }
     // Mỗi 30 phút đọc trạng thái từng quảng cáo (đang duyệt / bị từ chối / có lỗi) để KMC và CEO biết ngay.
     const ap = (await c.query("select value from kmc.org_settings where key = 'meta_messages_ads'")).rows[0]?.value as { at?: string; problems?: string[] } | undefined;

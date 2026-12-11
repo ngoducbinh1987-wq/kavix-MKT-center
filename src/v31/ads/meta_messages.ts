@@ -316,3 +316,19 @@ export async function metaDeletePausedAds(cfg: MetaAdsConfig, campaignId: string
   }
   return deleted;
 }
+
+/** Đăng video kèm bài viết lên trang Kavix Việt Nam (bài thường, không phải quảng cáo). CEO yêu cầu 11/12/2026 15:59. */
+export async function metaPagePostVideo(cfg: MetaAdsConfig, bytes: Buffer, title: string, description: string, f: Fetch = fetch): Promise<{ id: string; url: string }> {
+  if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
+  const pageToken = await metaPageToken(cfg, f);
+  const form = new FormData();
+  form.append("title", title.slice(0, 100));
+  form.append("description", description.slice(0, 5000));
+  form.append("published", "true");
+  form.append("source", new Blob([new Uint8Array(bytes)], { type: "video/mp4" }), "video.mp4");
+  const res = await f(`https://graph-video.facebook.com/${META_VERSION}/${cfg.pageId}/videos`, { method: "POST", headers: { Authorization: `Bearer ${pageToken}` }, body: form, signal: AbortSignal.timeout(180_000) });
+  const j = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string; error_user_msg?: string } };
+  if (!res.ok || j.error || !j.id) throw new Error(`Meta API ${res.status}: ${j.error?.error_user_msg ?? j.error?.message ?? "không trả mã video"}`);
+  return { id: j.id, url: `https://www.facebook.com/${cfg.pageId}/videos/${j.id}` };
+}
+export const fetchAdMedia = (url: string, max = 60_000_000) => defaultFetchMedia(url, max);
