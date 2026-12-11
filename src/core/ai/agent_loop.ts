@@ -112,8 +112,19 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
     res.turns = turn;
     // Ước chi lượt này (đầu vào tính theo giá thường cho chắc) → giữ chỗ ngân sách trước khi gọi.
     const inTok = estTokens(JSON.stringify(messages)) + estTokens(i.system) + estTokens(JSON.stringify(tools));
-    const est = Math.ceil(costVnd(price, { input: turn === 1 ? inTok : Math.ceil(inTok * 0.3), output: maxOut, cacheRead: turn === 1 ? 0 : Math.ceil(inTok * 0.7), cacheWrite: 0 })) + 1;
-    if (res.costVnd + est > i.maxCostVnd) { res.stop = "budget"; break; }
+    let est = Math.ceil(costVnd(price, { input: turn === 1 ? inTok : Math.ceil(inTok * 0.3), output: maxOut, cacheRead: turn === 1 ? 0 : Math.ceil(inTok * 0.7), cacheWrite: 0 })) + 1;
+    // Gần hết hạn mức việc: không bỏ dở. Dùng phần còn lại cho MỘT lượt trả lời cuối (không gọi công cụ, rút ngắn đầu ra).
+    let outCap = maxOut;
+    let forceFinal = false;
+    if (res.costVnd + est > i.maxCostVnd) {
+      const fixedPart = est - Math.ceil(costVnd(price, { input: 0, output: maxOut, cacheRead: 0, cacheWrite: 0 }));
+      const perOut = costVnd(price, { input: 0, output: 1000, cacheRead: 0, cacheWrite: 0 }) / 1000;
+      const room = Math.floor((i.maxCostVnd - res.costVnd - fixedPart) / Math.max(perOut, 1e-9));
+      if (turn === 1 || room < 1500) { res.stop = "budget"; break; }
+      outCap = Math.min(maxOut, room);
+      forceFinal = true;
+      est = Math.ceil(fixedPart + perOut * outCap) + 1;
+    }
     // Cổng giá trị V3 (trần tháng của vị trí, trần tiền tự đánh giá) — cùng luật với mọi lượt gọi AI khác.
     await withOrg({ orgId: i.orgId, actor: `agent:${i.agentId}` }, async (c) => assertWorthSpending(c, await v3Config(c), i.agentId, i.purpose, i.taskId, est));
     const rid: string = await withOrg({ orgId: i.orgId, actor: `agent:${i.agentId}` }, async (c) =>
@@ -123,9 +134,9 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
     try {
       // Lượt cuối: buộc trả lời bằng chữ (không gọi thêm công cụ) để luôn có câu trả lời cho CEO.
       const elapsed = Date.now() - started;
-      const last = turn === maxTurns || elapsed > deadline * 0.7;
+      const last = forceFinal || turn === maxTurns || elapsed > deadline * 0.7;
       resp = await postJson(providerUrl(i.provider, "/v1/messages"), providerHeaders(i.provider), {
-        model: i.model, max_tokens: maxOut, system, tools, messages, ...thinkingFor(i.model, i.deep ?? false),
+        model: i.model, max_tokens: outCap, system, tools, messages, ...(forceFinal && /opus-5-5/.test(i.model) ? { output_config: { effort: "low" } } : thinkingFor(i.model, (i.deep ?? false) && !forceFinal)),
         ...(last ? { tool_choice: { type: "none" } } : {}),
       }, Math.max(30_000, Math.min(i.timeoutMs ?? 170_000, deadline + 60_000 - elapsed)));
     } catch (e) {

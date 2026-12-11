@@ -177,3 +177,14 @@ describe("bộ nhớ, điều hành chủ động, so sánh", () => {
     expect((await q(org, "select 1 from kmc.ad_actions")).length).toBe(adsBefore);
   });
 });
+
+describe("V3.2 sửa sau lần chạy thật đầu tiên", () => {
+  it("clip không cắt giữa số điện thoại", async () => {
+    const { clip } = await import("@/v32/tools");
+    const s = "Mỗi bài có nút gọi/Zalo 0965 639 719 và liên kết nội bộ về trang F120";
+    const out = clip(s, 34);
+    expect(out.endsWith("…")).toBe(true);
+    expect(out).not.toMatch(/0965 639 7…|0965 639…/);
+    expect(clip("ngắn", 50)).toBe("ngắn");
+  });
+});

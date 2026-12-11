@@ -48,6 +48,18 @@ const DRY = { chay_thu: true, chua_thuc_hien: "Chế độ chạy thử: hành �
 const S = (props: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties: props, required, additionalProperties: false });
 const str = (d: string) => ({ type: "string", description: d });
 const num = (d: string) => ({ type: "number", description: d });
+/** Rút gọn văn bản cho người đọc: cắt ở khoảng trắng và thêm "…", không bao giờ cắt giữa số/từ (tránh sai SĐT, mã). */
+export const clip = (v: unknown, n: number) => {
+  const x = String(v ?? "");
+  if (x.length <= n) return x;
+  const cut = x.slice(0, n);
+  const sp = cut.lastIndexOf(" ");
+  let head = sp > n * 0.6 ? cut.slice(0, sp) : cut;
+  // Nếu điểm cắt rơi vào giữa một dãy số (SĐT "0965 639 719", mã, số tiền) thì bỏ cả dãy số đó.
+  if (/\d[\s.]*$/.test(head) && /^[\s.]*\d/.test(x.slice(head.length))) head = head.replace(/[\d][\d\s.]*$/, "");
+  return `${head.replace(/[\s,;:/–—-]+$/, "")}…`;
+};
+
 const maskPhone = (p: unknown) => (typeof p === "string" && p.length > 6 ? `${p.slice(0, 4)}***${p.slice(-3)}` : p ?? null);
 
 function periodFrom(i: Record<string, unknown>): Period {
@@ -166,7 +178,7 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
           const cap = Number((await c.query(`select limit_amount from kmc.budgets where scope = 'ai:day' order by period_start desc limit 1`)).rows[0]?.limit_amount ?? 70000);
           if (spent + ASSIGNABLE[wf].costVnd > cap) return { tu_choi: `Hạn mức AI hôm nay còn ${Math.round(cap - spent).toLocaleString("vi-VN")} đ, không đủ cho việc này — đề xuất chạy ngày mai hoặc CEO nâng hạn mức` };
           const label = `${WORKFLOWS[wf].name}${p.keyword ? ` "${p.keyword}"` : p.province ? ` (${p.province})` : ""}`;
-          if (t.dry) { ev({ tool: "giao_viec", status: "dry", detail: `Giao: ${label} — ${String(i.ly_do).slice(0, 200)}`, workflowId: wf }); return { ...DRY }; }
+          if (t.dry) { ev({ tool: "giao_viec", status: "dry", detail: `Giao: ${label} — ${clip(i.ly_do, 200)}`, workflowId: wf }); return { ...DRY }; }
           const run = await createWorkflowRun(c, { orgId: t.orgId, workflowId: wf, params: { ...p, priority: "ceo", ...(t.threadId ? { thread_id: t.threadId } : {}) }, createdBy: "agent:A01", ownerUserId: t.ownerUserId,
             runKey: `a01:${t.taskId}:${wf}:${sha256(JSON.stringify(p)).slice(0, 10)}`, title: WORKFLOWS[wf].name });
           await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [t.taskId, run.rootId]);
@@ -180,12 +192,12 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
         const x = (await c.query("select id, title, status from kmc.tasks where id = $1", [i.task_id])).rows[0];
         if (!x) return { loi: "Không tìm thấy việc" };
         if (!["blocked", "failed", "needs_review"].includes(x.status)) return { tu_choi: `Việc đang ở trạng thái ${x.status}, không cần chạy lại` };
-        return dryOr("chay_lai_viec", `Chạy lại "${x.title}" kèm chỉ đạo: ${String(i.chi_dao).slice(0, 200)}`, async () => {
+        return dryOr("chay_lai_viec", `Chạy lại "${x.title}" kèm chỉ đạo: ${clip(i.chi_dao, 200)}`, async () => {
           await c.query(`update kmc.tasks set status = 'queued', attempts = 0, next_run_at = now(), last_error = 'A01 chỉ đạo chạy lại',
               input_json = jsonb_set(input_json, '{ceo_notes}', coalesce(input_json->'ceo_notes','[]'::jsonb) || to_jsonb($2::text)) where id = $1`, [x.id, String(i.chi_dao).slice(0, 1500)]);
           await c.query(`with recursive down(id) as (select task_id from kmc.task_dependencies where depends_on_id = $1 union select d.task_id from kmc.task_dependencies d join down on d.depends_on_id = down.id)
             update kmc.tasks set status = 'queued', last_error = null where id in (select id from down) and status = 'blocked'`, [x.id]);
-          ev({ tool: "chay_lai_viec", status: "done", detail: `Cho chạy lại "${String(x.title).slice(0, 90)}" kèm chỉ đạo sửa`, link: `${base}/tasks/${x.id}` });
+          ev({ tool: "chay_lai_viec", status: "done", detail: `Cho chạy lại "${clip(x.title, 90)}" kèm chỉ đạo sửa`, link: `${base}/tasks/${x.id}` });
           return { da_chay_lai: true };
         });
       }) },
@@ -196,7 +208,7 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
         if (!x) return { loi: "Không tìm thấy việc" };
         return dryOr("dung_viec", `Dừng "${x.title}": ${i.ly_do}`, async () => {
           const n = await cancelTree(c, x.id, "agent:A01");
-          ev({ tool: "dung_viec", status: "done", detail: `Đã dừng "${String(x.title).slice(0, 90)}" (${n} bước) — ${String(i.ly_do).slice(0, 160)}` });
+          ev({ tool: "dung_viec", status: "done", detail: `Đã dừng "${clip(x.title, 90)}" (${n} bước) — ${clip(i.ly_do, 160)}` });
           return { da_dung: n };
         });
       }) },
@@ -207,11 +219,11 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
     { name: "giao_nguoi", description: "Giao việc cho người (Sales, CEO, Marketing, Kỹ thuật BMT, người thiết kế, quản trị web) kèm hạn và kết quả cần có; người nhận được thông báo trong KMC.",
       input_schema: S({ vai_tro: { type: "string", enum: ["sales", "ceo", "marketing", "ky_thuat", "thiet_ke", "quan_tri_web"] }, viec: str("việc cần làm"), han: str("hạn"), ket_qua_can_co: str("đầu ra cụ thể") }, ["vai_tro", "viec"]),
       run: (i) => t.db(async (c) => {
-        const what = String(i.viec).slice(0, 400);
+        const what = clip(i.viec, 2000);
         const label = { sales: "Sales", ceo: "anh", marketing: "Marketing", ky_thuat: "Kỹ thuật BMT", thiet_ke: "người thiết kế", quan_tri_web: "quản trị web" }[String(i.vai_tro)] ?? String(i.vai_tro);
         return dryOr("giao_nguoi", `Giao ${label}: ${what}${i.han ? ` (hạn ${i.han})` : ""}`, async () => {
           const roles = i.vai_tro === "ceo" ? ["ceo"] : i.vai_tro === "sales" ? ["sales", "ceo"] : i.vai_tro === "ky_thuat" ? ["technical", "ceo"] : ["marketing", "ceo"];
-          await notifyRoles(c, t.orgId, roles, "a01_assign", `A01 giao việc: ${what.slice(0, 90)}`, `${what}${i.han ? ` — hạn ${i.han}` : ""}${i.ket_qua_can_co ? ` — cần có: ${i.ket_qua_can_co}` : ""}`, `/tasks/${t.taskId}`, `a01:${t.taskId}:${sha256(what).slice(0, 10)}`);
+          await notifyRoles(c, t.orgId, roles, "a01_assign", `A01 giao việc: ${clip(what, 90)}`, `${what}${i.han ? ` — hạn ${i.han}` : ""}${i.ket_qua_can_co ? ` — cần có: ${i.ket_qua_can_co}` : ""}`, `/tasks/${t.taskId}`, `a01:${t.taskId}:${sha256(what).slice(0, 10)}`);
           ev({ tool: "giao_nguoi", status: "human", detail: `Giao ${label}: ${what}${i.han ? ` (hạn ${i.han})` : ""}` });
           return { da_giao: true };
         });
@@ -221,15 +233,15 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
       run: (i) => t.db(async (c) => dryOr("xin_ceo_quyet", `Xin anh quyết: ${i.van_de}`, async () => {
         const scope = { van_de: i.van_de, phuong_an: i.phuong_an ?? [], khuyen_nghi: i.khuyen_nghi };
         const ap = await requestApproval(c, { orgId: t.orgId, actionType: "escalation", targetType: "task", targetId: t.taskId, hash: sha256(JSON.stringify(scope)), scope, summary: `A01 xin quyết: ${String(i.van_de).slice(0, 180)}`, requestedByAgent: "A01", ttlHours: 24 * 7 });
-        ev({ tool: "xin_ceo_quyet", status: "approval", detail: `Xin anh quyết: ${String(i.van_de).slice(0, 200)} — khuyến nghị: ${String(i.khuyen_nghi).slice(0, 200)}`, link: `${base}/approvals/${ap.id}`, approvalId: ap.id });
+        ev({ tool: "xin_ceo_quyet", status: "approval", detail: `Xin anh quyết: ${clip(i.van_de, 200)} — khuyến nghị: ${clip(i.khuyen_nghi, 200)}`, link: `${base}/approvals/${ap.id}`, approvalId: ap.id });
         return { da_gui: true, phieu: ap.id };
       })) },
     { name: "ghi_nho", description: "Ghi vào bộ nhớ dài hạn: chỉ đạo/quyết định/mục tiêu CEO vừa chốt (nguon=ceo), chiến lược A01 áp dụng, bài học, phản hồi. Bài học A01 tự rút ra ở trạng thái chờ kiểm chứng.",
       input_schema: S({ loai: { type: "string", enum: ["decision", "principle", "strategy", "lesson", "feedback", "knowledge", "mistake"] }, noi_dung: str("nội dung"), nguon: { type: "string", enum: ["ceo", "a01", "sales", "customer"] }, danh_gia_sau_ngay: num("hẹn ngày đánh giá kết quả (cho decision/strategy)") }, ["loai", "noi_dung", "nguon"]),
-      run: (i) => t.db(async (c) => dryOr("ghi_nho", `Ghi nhớ: ${String(i.noi_dung).slice(0, 160)}`, async () => {
+      run: (i) => t.db(async (c) => dryOr("ghi_nho", `Ghi nhớ: ${clip(i.noi_dung, 160)}`, async () => {
         const r = await remember(c, t.orgId, { kind: i.loai as "decision", text: String(i.noi_dung), source: i.nguon as "ceo", by: "agent:A01", taskId: t.taskId, sourceRef: `task:${t.taskId}`,
           reviewInDays: ["decision", "strategy"].includes(String(i.loai)) ? Number(i.danh_gia_sau_ngay ?? 14) : null });
-        ev({ tool: "ghi_nho", status: "done", detail: `Đã ghi nhớ: ${String(i.noi_dung).slice(0, 160)}` });
+        ev({ tool: "ghi_nho", status: "done", detail: `Đã ghi nhớ: ${clip(i.noi_dung, 160)}` });
         return { id: r.id };
       })) },
     { name: "danh_gia_quyet_dinh", description: "Ghi kết quả thật của một quyết định/chiến lược trong bộ nhớ (id từ tim_bo_nho) và bài học rút ra.",
@@ -237,7 +249,7 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
       run: (i) => t.db(async (c) => dryOr("danh_gia_quyet_dinh", `Đánh giá quyết định: ${i.ket_qua}`, async () => {
         await recordOutcome(c, String(i.id), String(i.ket_qua), i.danh_gia as "good");
         if (i.bai_hoc) await remember(c, t.orgId, { kind: i.danh_gia === "bad" ? "mistake" : "lesson", text: String(i.bai_hoc), source: "a01", by: "agent:A01", evidence: [`exec_memory:${i.id}`], taskId: t.taskId });
-        ev({ tool: "danh_gia_quyet_dinh", status: "done", detail: `Đã ghi kết quả quyết định: ${String(i.ket_qua).slice(0, 160)}` });
+        ev({ tool: "danh_gia_quyet_dinh", status: "done", detail: `Đã ghi kết quả quyết định: ${clip(i.ket_qua, 160)}` });
         return { ok: true };
       })) },
   ];
@@ -250,7 +262,7 @@ async function adTool(c: PoolClient, t: ToolCtx, i: Record<string, unknown>, ev:
   const act = String(i.hanh_dong);
   const target = i.ma_chien_dich ? String(i.ma_chien_dich).replace(/\D/g, "") : null;
   const daily = i.ngan_sach_ngay ? Math.round(Number(i.ngan_sach_ngay)) : null;
-  const why = String(i.ly_do ?? "").slice(0, 600);
+  const why = clip(i.ly_do, 600);
   if (act === "tao_chien_dich_f120" && platform !== "google") return { tu_choi: "Mẫu chiến dịch F120 chỉ có cho Google" };
   const camp = target ? (await c.query("select name, status, meta from kmc.ad_entities where platform = $1 and external_id = $2 limit 1", [platform, target])).rows[0] : null;
   if (act !== "tao_chien_dich_f120" && !camp) return { tu_choi: `Không tìm thấy ${pname} ${target ?? "(thiếu mã)"} — dùng xem_quang_cao để lấy mã` };
@@ -301,8 +313,13 @@ async function adTool(c: PoolClient, t: ToolCtx, i: Record<string, unknown>, ev:
       });
     }
     case "tao_chien_dich_f120": {
+      const dup = (await c.query(`select name, status, external_id from kmc.ad_entities where platform = 'google' and level = 'campaign'
+          and name ilike '%F120%' and coalesce(status,'') <> 'REMOVED' limit 1`)).rows[0];
+      if (dup) return { tu_choi: `Đã có chiến dịch Google "${dup.name}" (mã ${dup.external_id}, ${dup.status}). Không tạo trùng: dùng bat hoặc doi_ngan_sach trên chiến dịch này.` };
+      const pend = (await c.query(`select id from kmc.approvals where status = 'pending' and action_type = 'ads_change' and scope->>'kind' = 'create_campaign' and scope->>'platform' = 'google' limit 1`)).rows[0];
+      if (pend) return { tu_choi: `Đã có phiếu tạo chiến dịch Google đang chờ CEO duyệt: ${base}/approvals/${pend.id}` };
       const plan = f120SearchPlan({ dailyBudgetVnd: daily ?? undefined, maxCpcVnd: i.gia_thau_toi_da ? Number(i.gia_thau_toi_da) : undefined });
-      return run(`Phiếu tạo chiến dịch Google F120 (tạm dừng): ${planSummary(plan).slice(0, 200)}`, async () => {
+      return run(`Phiếu tạo chiến dịch Google F120 (tạm dừng): ${clip(planSummary(plan), 200)}`, async () => {
         const x = await proposeAdAction(c, t.orgId, { platform: "google", kind: "create_campaign", payload: plan as unknown as Record<string, unknown>, reason: planSummary(plan), by: "agent:A01" });
         ev({ tool: "quang_cao", status: "approval", detail: "Phiếu tạo chiến dịch Google F120 (tạo ở trạng thái tạm dừng)", link: x.approvalId ? `${base}/approvals/${x.approvalId}` : `${base}/ads`, approvalId: x.approvalId ?? undefined });
         return { phieu_duyet: x.approvalId, ke_hoach: planSummary(plan) };
