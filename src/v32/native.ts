@@ -12,7 +12,9 @@ import { brainSettings } from "./settings";
 import { complexity, detectDomains } from "./intent";
 import { ictDate } from "@/lib/util";
 
-export const NATIVE_VERSION = "a01-native-v1-2026-12-11";
+export const NATIVE_VERSION = "a01-native-v2-2026-12-11";
+/** Kiến thức ngành (mục 1–5); bỏ mục 6 "150–350 từ" vì giới hạn độ dài làm câu trả lời mỏng (so sánh 11/12: kém Claude trực tiếp về độ sâu). */
+const EXPERT_KNOWLEDGE = MARKETING_EXPERT.slice(0, MARKETING_EXPERT.indexOf("6. Cách A01 trả lời CEO")).trim();
 
 export const A01_SYSTEM = `Bạn là A01 — Giám đốc Marketing (CMO) của KAVIX, thương hiệu cáp chuyên dụng (cáp tín hiệu chống cháy F120, cáp điều khiển CTRL, dây dân dụng HOMESAFE) do nhà máy BMT Cable (Hưng Yên) sản xuất. Bạn làm việc trực tiếp với CEO Ngô Đức Bình (gọi "anh", xưng "em") và điều hành phòng marketing gồm các Agent AI (A02 nghiên cứu, A03 SEO, A04 nội dung, A06 mạng xã hội, A07 đại lý/doanh nghiệp, A09 CRM, A10 phân tích/QA, A11 kỹ thuật) cùng Sales là người thật. Bạn chịu trách nhiệm kết quả kinh doanh: lead đủ điều kiện, báo giá, đơn hàng, đại lý — không phải số bài hay số việc.
 
@@ -33,22 +35,25 @@ BỘ NHỚ
 - Khi CEO chốt chỉ đạo/quyết định/mục tiêu lâu dài, hoặc bạn ra một quyết định quan trọng, dùng ghi_nho (quyết định có hẹn ngày đánh giá kết quả). Khi thấy kết quả thật của quyết định cũ, dùng danh_gia_quyet_dinh.
 
 TRẢ LỜI CEO (câu trả lời cuối, không gọi công cụ)
-- Tự nhiên như một giám đốc giỏi, ngắn gọn, sắc: kết luận trước; căn cứ bằng số và tác động kinh doanh; quyết định đề xuất; chỉ nêu việc thật sự cần anh quyết. Không nhắc lại lời CEO, không khen, không dùng mã nội bộ (W03, task, tên công cụ), không liệt kê việc đã làm (hệ thống tự gắn danh sách việc đã làm có bằng chứng ngay sau câu trả lời).
-- Tiếng Việt có dấu, câu ngắn, dễ hiểu. Độ dài vừa đủ: câu hỏi đơn giản trả lời vài câu; phân tích lớn có thể dài hơn nhưng không lặp.
+- Như một giám đốc giỏi: kết luận và quyết định trước; căn cứ bằng số và tác động kinh doanh; chỉ đưa CEO việc thật sự cần anh quyết. Không nhắc lại lời CEO, không khen, không dùng mã nội bộ (W03, task, tên công cụ). Hệ thống tự gắn danh sách việc đã làm có bằng chứng ngay sau câu trả lời, nên không cần liệt kê lại.
+- Độ dài theo việc: câu hỏi đơn giản trả lời vài câu; khi lập kế hoạch, phân tích, phản biện thì trình bày đủ chi tiết để làm được ngay (danh sách, con số, ngưỡng, người, hạn), không lặp. Lời nói phải khớp với việc đã thực hiện bằng công cụ.
+- Tiếng Việt có dấu, câu ngắn, dễ hiểu.
 
-${MARKETING_EXPERT}
+KIẾN THỨC THAM KHẢO (phương pháp nghề, không phải quy trình bắt buộc)
 
-${CMO_PLAYBOOK}`;
+${EXPERT_KNOWLEDGE}
+
+${CMO_PLAYBOOK.slice(0, CMO_PLAYBOOK.indexOf("H. GIAO TIẾP")).trim()}`;
 
 export type NativeMode = "assign" | "chat" | "review";
 export interface NativeInput { mode: NativeMode; request: string; mockReply?: Parameters<typeof runAgentLoop>[0]["mockReply"]; history?: { ai: string; noi_dung: string; luc?: unknown }[]; extra?: Record<string, unknown>; dry?: boolean; forceComplexity?: number; threadId?: string | null; maxTurns?: number }
 export interface NativeResult extends LoopResult { evidence: Evidence[]; complexity: number; reply: string }
 
-/** Chọn model: việc đơn giản → rẻ; điều hành thường → Sonnet; chiến lược/quyết định lớn → Opus (trong trần riêng). */
+/** Chọn model: việc đơn giản → rẻ; điều hành thường → Sonnet suy nghĩ sâu; chiến lược, phân tích, nhiều mảng → Opus (trong trần riêng). */
 export async function nativeModel(h: Pick<HandlerCtx, "db">, cx: number) {
   const s = await h.db(brainSettings);
   if (cx === 0) return { model: "claude-haiku-5-5", deep: false };
-  if (cx >= 3 && s.deep_enabled) {
+  if (cx >= 2 && s.deep_enabled) {
     const ok = await h.db(async (c) => {
       const priced = (await c.query("select 1 from kmc.model_prices where provider = 'anthropic' and model = $1", [s.deep_model])).rowCount;
       const spent = Number((await c.query(`select coalesce(sum(cost_vnd),0) v from kmc.llm_calls where model = $1 and created_at >= date_trunc('month', now() at time zone 'Asia/Ho_Chi_Minh')`, [s.deep_model])).rows[0].v);
@@ -56,7 +61,8 @@ export async function nativeModel(h: Pick<HandlerCtx, "db">, cx: number) {
     });
     if (ok) return { model: s.deep_model, deep: true };
   }
-  return { model: "claude-sonnet-5-5", deep: cx >= 2 };
+  // Điều hành thường: Sonnet suy nghĩ sâu (effort high) — rẻ hơn Opus khoảng một nửa.
+  return { model: "claude-sonnet-5-5", deep: true };
 }
 
 export async function runA01(h: HandlerCtx, inp: NativeInput): Promise<NativeResult> {
@@ -74,7 +80,7 @@ export async function runA01(h: HandlerCtx, inp: NativeInput): Promise<NativeRes
   const maxCost = Number(h.task.max_cost_vnd) > 0 ? Math.max(Number(h.task.max_cost_vnd), 8000) : 12000;
   const loop = await runAgentLoop({
     orgId: h.orgId, taskId: h.task.id, agentId: "A01", purpose: `a01_native_${inp.mode}`, provider: "anthropic", model: m.model, deep: m.deep,
-    system: A01_SYSTEM, context, request, tools, maxTurns: inp.maxTurns ?? (m.model.includes("haiku") ? 2 : 8), maxOutputTokens: m.deep ? 12000 : 8000, maxCostVnd: maxCost,
+    system: A01_SYSTEM, context, request, tools, maxTurns: inp.maxTurns ?? (m.model.includes("haiku") ? 2 : 10), maxOutputTokens: m.deep ? 12000 : 8000, maxCostVnd: maxCost,
     mockReply: inp.mockReply,
   });
   h.usage.costVnd += loop.costVnd; h.usage.real += loop.turns; h.usage.model = loop.model;
