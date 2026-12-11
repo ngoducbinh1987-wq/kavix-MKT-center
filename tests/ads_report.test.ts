@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, asDefiner } from "./helpers";
-import { periodOf, previousPeriod, derive, checkGoogleTargets, reportNotes, loadAdsReport, reportCsvRows, duePeriodicReports, runPeriodicAdsReports, levelRows, ZERO_FUNNEL, ZERO_TOTALS } from "@/v31/ads/report";
+import { periodOf, previousPeriod, derive, checkGoogleTargets, reportNotes, loadAdsReport, reportCsvRows, platformNotes, duePeriodicReports, runPeriodicAdsReports, levelRows, ZERO_FUNNEL, ZERO_TOTALS } from "@/v31/ads/report";
 
 describe("kỳ báo cáo (giờ Việt Nam)", () => {
   const now = new Date("2026-12-11T06:00:00Z"); // thứ Sáu 11/12/2026 13:00 VN
@@ -105,6 +105,8 @@ describe("tải báo cáo từ số thật", () => {
     expect(r.platforms.google.activeCampaigns).toBe(1);
     expect(r.notes.some((n) => n.startsWith("Facebook: 6 cuộc trò chuyện"))).toBe(true);
     expect(r.notes.some((n) => n.includes("chi tăng") && n.startsWith("Facebook"))).toBe(true);
+    expect(platformNotes(r, "google").some((n) => n.startsWith("Facebook"))).toBe(false);
+    expect(platformNotes({ ...r, platforms: { ...r.platforms, google: { ...r.platforms.google, totals: { ...r.platforms.google.totals, spend: 0 }, activeCampaigns: 0 } } }, "google")[0]).toContain("Chưa có chiến dịch Google nào đang chạy");
     const { columns, rows } = reportCsvRows(r);
     expect(columns[0]).toBe("muc");
     expect(rows.filter((x) => x.muc === "Theo ngày")).toHaveLength(14);

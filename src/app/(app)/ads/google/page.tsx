@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requirePage, db } from "@/lib/session";
 import { PageHead, Empty, When } from "@/components/ui";
-import { periodOf, loadAdsReport, levelRows, recentLeads, checkGoogleTargets, derive, STAGE_LABEL, STATUS_LABEL, isLive, viDate } from "@/v31/ads/report";
+import { periodOf, loadAdsReport, levelRows, recentLeads, checkGoogleTargets, derive, platformNotes, STAGE_LABEL, STATUS_LABEL, isLive, viDate } from "@/v31/ads/report";
 import { AdsTabs, PeriodBar, Tile, CapMeter, DailyBars, TargetTable, Notes, vnd, int, pct, one, type SP } from "../parts";
 
 /** Theo dõi Google Ads: chi, hiển thị, bấm, chuyển đổi, lead CRM, mục tiêu CEO, chiến dịch, từ khóa, cụm từ khách tìm. CEO 11/12/2026. */
@@ -22,7 +22,7 @@ export default async function GoogleAdsPage({ searchParams }: { searchParams: SP
   const b = d.rep.platforms.google, t = b.totals, f = b.funnel, x = b.derived, p = b.prev;
   const camps = d.rep.campaigns.filter((c) => c.platform === "google");
   const days = d.rep.daily.filter((r) => r.platform === "google");
-  const notes = d.rep.notes.filter((n) => !n.startsWith("Facebook"));
+  const notes = platformNotes(d.rep, "google");
   const waste = d.terms.filter((s) => s.spend > 0 && s.conversions === 0).slice(0, 10);
 
   return (

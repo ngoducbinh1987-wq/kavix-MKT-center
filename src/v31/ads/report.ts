@@ -324,3 +324,13 @@ export const STAGE_LABEL: Record<string, string> = {
 };
 export const STATUS_LABEL = (s: string) => (LIVE.includes(s) ? "Đang chạy" : s === "PAUSED" || s === "CAMPAIGN_PAUSED" || s === "ADSET_PAUSED" ? "Tạm dừng" : s === "REMOVED" || s === "DELETED" || s === "ARCHIVED" ? "Đã xóa" : s === "SEEN" ? "—" : s);
 export const isLive = (s: string) => LIVE.includes(s);
+
+/** Nhận xét cho trang riêng của một nền tảng: câu "chưa chi" tính theo đúng nền tảng đó. */
+export function platformNotes(r: AdsReport, p: Platform): string[] {
+  const other = PLATFORM_LABEL[p === "google" ? "meta" : "google"];
+  const b = r.platforms[p];
+  const out = r.notes.filter((n) => !n.startsWith(other) && !n.startsWith("Kỳ ") && !n.startsWith("Có "));
+  if (b.totals.spend === 0) out.unshift(`Kỳ ${r.period.label.toLowerCase()} chưa ghi nhận chi phí ${PLATFORM_LABEL[p]}. ${b.activeCampaigns ? `Đang bật ${b.activeCampaigns} chiến dịch; số liệu về sau khi nền tảng bắt đầu phân phối (đồng bộ mỗi giờ).` : `Chưa có chiến dịch ${PLATFORM_LABEL[p]} nào đang chạy.`}`);
+  if (b.funnel.orders > 0) out.push(`Có ${b.funnel.orders} đơn hàng từ khách quảng cáo ${PLATFORM_LABEL[p]}, doanh thu ${vnd(b.funnel.revenue)}.`);
+  return out;
+}

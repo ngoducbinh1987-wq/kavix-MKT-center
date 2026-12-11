@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requirePage, db } from "@/lib/session";
 import { PageHead, Empty, When } from "@/components/ui";
-import { periodOf, loadAdsReport, levelRows, recentLeads, derive, STAGE_LABEL, STATUS_LABEL, isLive, viDate, ZERO_FUNNEL } from "@/v31/ads/report";
+import { periodOf, loadAdsReport, levelRows, recentLeads, derive, platformNotes, STAGE_LABEL, STATUS_LABEL, isLive, viDate, ZERO_FUNNEL } from "@/v31/ads/report";
 import { AdsTabs, PeriodBar, Tile, CapMeter, DailyBars, Notes, vnd, int, pct, one, type SP } from "../parts";
 
 const ACCOUNT_STATUS: Record<number, { label: string; cls: string }> = {
@@ -37,7 +37,7 @@ export default async function FacebookAdsPage({ searchParams }: { searchParams: 
   const camps = d.rep.campaigns.filter((c) => c.platform === "meta");
   const campName = new Map(camps.map((c) => [c.id, c.name]));
   const days = d.rep.daily.filter((r) => r.platform === "meta");
-  const notes = d.rep.notes.filter((n) => !n.startsWith("Google"));
+  const notes = platformNotes(d.rep, "meta");
   const per = (a: number, n: number) => (a > 0 && n > 0 ? vnd(a / n) : "—");
   const st = d.account?.account_status !== undefined ? ACCOUNT_STATUS[d.account.account_status] ?? { label: `Mã ${d.account.account_status}`, cls: "warn" } : null;
 
