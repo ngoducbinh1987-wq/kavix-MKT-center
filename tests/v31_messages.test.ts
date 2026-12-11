@@ -13,7 +13,7 @@ function fakeMeta(fail?: (path: string, body: URLSearchParams | null) => string 
   let n = 100000;
   const f = (async (url: URL | string, init?: RequestInit) => {
     const u = new URL(String(url)); const path = u.pathname.replace(/^\/v\d+\.\d+\//, "");
-    const body = init?.body ? new URLSearchParams(String(init.body)) : null;
+    const body = init?.body instanceof FormData ? null : init?.body ? new URLSearchParams(String(init.body)) : null;
     calls.push({ method: init?.method ?? "GET", path, body: body ? Object.fromEntries(body) : Object.fromEntries(u.searchParams) });
     const err = fail?.(path, body);
     if (err) return new Response(JSON.stringify({ error: { message: err } }), { status: 400 });
@@ -56,7 +56,7 @@ describe("Meta tin nhắn — kế hoạch", () => {
 describe("Meta tin nhắn — tạo chiến dịch (giả lập)", () => {
   it("đưa media lên trước, chiến dịch TẠM DỪNG, nhóm tối ưu tin nhắn, có loại trừ", async () => {
     const { f, calls } = fakeMeta();
-    const r = await metaCreateMessagesCampaign(cfg, withAud(pcccMessagesPlan()), f, { fetchImage: async () => Buffer.from("jpg"), sleep: async () => {} });
+    const r = await metaCreateMessagesCampaign(cfg, withAud(pcccMessagesPlan()), f, { fetchImage: async () => Buffer.from("jpg"), fetchVideo: async () => Buffer.from("mp4"), sleep: async () => {} });
     const camp = calls.find((c) => c.path.endsWith("/campaigns"))!;
     expect(camp.body).toMatchObject({ objective: "OUTCOME_ENGAGEMENT", status: "PAUSED" });
     const firstCamp = calls.indexOf(camp);
@@ -75,7 +75,7 @@ describe("Meta tin nhắn — tạo chiến dịch (giả lập)", () => {
   });
   it("lỗi media → chưa tạo chiến dịch", async () => {
     const { f, calls } = fakeMeta((p) => (p.endsWith("/advideos") ? "video lỗi" : null));
-    await expect(metaCreateMessagesCampaign(cfg, withAud(pcccMessagesPlan()), f, { fetchImage: async () => Buffer.from("x"), sleep: async () => {} })).rejects.toThrow(/video/);
+    await expect(metaCreateMessagesCampaign(cfg, withAud(pcccMessagesPlan()), f, { fetchImage: async () => Buffer.from("x"), fetchVideo: async () => Buffer.from("mp4"), sleep: async () => {} })).rejects.toThrow(/video/);
     expect(calls.some((c) => c.path.endsWith("/campaigns"))).toBe(false);
   });
 });

@@ -133,6 +133,16 @@ export async function ensureMetaAudiences(c: PoolClient, orgId: string, cfg: Met
   return s;
 }
 
+async function uploadVideo(cfg: MetaAdsConfig, act: string, name: string, bytes: Buffer, f: Fetch): Promise<{ id: string }> {
+  const form = new FormData();
+  form.append("name", name.slice(0, 100));
+  form.append("source", new Blob([new Uint8Array(bytes)], { type: "video/mp4" }), "video.mp4");
+  const res = await f(`${GRAPH()}/${act}/advideos`, { method: "POST", headers: { Authorization: `Bearer ${cfg.token}` }, body: form, signal: AbortSignal.timeout(120_000) });
+  const j = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string; error_user_msg?: string } };
+  if (!res.ok || j.error || !j.id) throw new Error(`Meta API ${res.status}: ${j.error?.error_user_msg ?? j.error?.message ?? "không trả mã video"}`);
+  return { id: j.id };
+}
+
 // ---------- Tạo chiến dịch tin nhắn (sau khi CEO duyệt; chiến dịch TẠM DỪNG) ----------
 const MSG_CTA = { type: "MESSAGE_PAGE", value: { app_destination: "MESSENGER" } };
 
@@ -141,17 +151,18 @@ async function defaultFetchMedia(url: string, max = 8_000_000): Promise<Buffer> 
   const r = await fetch(url, { signal: AbortSignal.timeout(30_000) });
   if (!r.ok) throw new Error(`Không tải được ảnh (${r.status})`);
   const b = Buffer.from(await r.arrayBuffer());
-  if (b.length > max) throw new Error("Ảnh quá 8 MB");
+  if (b.length > max) throw new Error(`File quá ${Math.round(max / 1e6)} MB`);
   return b;
 }
 
-export interface MessagesDeps { fetchImage?: (url: string) => Promise<Buffer>; sleep?: (ms: number) => Promise<void>; videoWaitMs?: number }
+export interface MessagesDeps { fetchVideo?: (url: string) => Promise<Buffer>; fetchImage?: (url: string) => Promise<Buffer>; sleep?: (ms: number) => Promise<void>; videoWaitMs?: number }
 
 export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMessagesPlan, f: Fetch = fetch, deps: MessagesDeps = {}) {
   if (!cfg.canWrite) throw new Error("Chưa có META_ADS_TOKEN quyền ads_management");
   if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
   validateMessagesPlan(p, true);
   const fetchImage = deps.fetchImage ?? defaultFetchMedia;
+  const fetchVideo = deps.fetchVideo ?? ((u: string) => defaultFetchMedia(u, 60_000_000));
   const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const act = `act_${cfg.adAccountId}`;
   const done: Record<string, unknown> = {};
@@ -170,12 +181,14 @@ export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMess
   const media: { video_id?: string; image_hash: string }[] = [];
   for (const a of p.ads) {
     if (a.kind === "image") { media.push({ image_hash: await imageHash(a.mediaUrl, a.name) }); continue; }
-    const v = await step(`đưa video ${a.name} lên Meta`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/advideos`, { file_url: a.mediaUrl, name: a.name.slice(0, 100) }, f));
-    const limit = Date.now() + (deps.videoWaitMs ?? 150_000);
+    // Tải file về rồi gửi thẳng lên Meta (multipart "source"), không để Meta tự tải theo đường dẫn: lỗi nào cũng thấy rõ ở đây.
+    const bytes = await step(`tải video ${a.name}`, () => fetchVideo(a.mediaUrl));
+    const v = await step(`đưa video ${a.name} lên Meta`, () => uploadVideo(cfg, act, a.name, bytes, f));
+    const limit = Date.now() + (deps.videoWaitMs ?? 120_000);
     for (;;) {
-      const s = await step(`kiểm tra video ${a.name}`, () => graph<{ status?: { video_status?: string } }>(cfg.token, "GET", v.id, { fields: "status" }, f));
+      const s = await step(`kiểm tra video ${a.name}`, () => graph<{ status?: { video_status?: string; processing_phase?: { status?: string; errors?: { message?: string }[] } } }>(cfg.token, "GET", v.id, { fields: "status" }, f));
       if (s.status?.video_status === "ready") break;
-      if (s.status?.video_status === "error") throw new Error(`Meta báo lỗi xử lý video ${a.name}. Đã tạo: ${JSON.stringify(done)}`);
+      if (s.status?.video_status === "error") throw new Error(`Meta báo lỗi xử lý video ${a.name}: ${(s.status.processing_phase?.errors ?? []).map((e) => e.message).join("; ") || "không rõ"}. Đã tạo: ${JSON.stringify(done)}`);
       if (Date.now() > limit) throw new Error(`Video ${a.name} chưa xử lý xong (thử lại sau). Đã tạo: ${JSON.stringify(done)}`);
       await sleep(5_000);
     }
