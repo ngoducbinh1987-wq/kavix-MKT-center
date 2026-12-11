@@ -186,11 +186,14 @@ export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMess
     const v = await step(`đưa video ${a.name} lên Meta`, () => uploadVideo(cfg, act, a.name, bytes, f));
     const limit = Date.now() + (deps.videoWaitMs ?? 120_000);
     for (;;) {
-      const s = await step(`kiểm tra video ${a.name}`, () => graph<{ status?: { video_status?: string } }>(cfg.token, "GET", v.id, { fields: "status" }, f));
-      if (s.status?.video_status === "ready") break;
-      if (s.status?.video_status === "error") throw new Error(`Meta báo lỗi xử lý video ${a.name} (${bytes.length} byte, đầu file ${bytes.subarray(4, 12).toString("latin1")}): ${JSON.stringify(s.status).slice(0, 400)}. Đã tạo: ${JSON.stringify(done)}`);
-      if (Date.now() > limit) throw new Error(`Video ${a.name} chưa xử lý xong (thử lại sau). Đã tạo: ${JSON.stringify(done)}`);
       await sleep(5_000);
+      type Ph = { status?: string; errors?: { message?: string }[] };
+      const s = await step(`kiểm tra video ${a.name}`, () => graph<{ status?: { video_status?: string; uploading_phase?: Ph; processing_phase?: Ph } }>(cfg.token, "GET", v.id, { fields: "status" }, f));
+      // Video quảng cáo không "đăng" lên trang (publishing not_started) nên video_status có thể báo "error"; dùng được khi đã xử lý xong.
+      if (s.status?.video_status === "ready" || s.status?.processing_phase?.status === "complete") break;
+      const bad = [s.status?.uploading_phase, s.status?.processing_phase].find((x) => x?.status === "error");
+      if (bad) throw new Error(`Meta báo lỗi xử lý video ${a.name}: ${(bad.errors ?? []).map((e) => e.message).join("; ") || JSON.stringify(s.status).slice(0, 300)}. Đã tạo: ${JSON.stringify(done)}`);
+      if (Date.now() > limit) throw new Error(`Video ${a.name} chưa xử lý xong (thử lại sau). Đã tạo: ${JSON.stringify(done)}`);
     }
     media.push({ video_id: v.id, image_hash: await imageHash(a.thumbUrl!, `${a.name} (ảnh bìa)`) });
   }
