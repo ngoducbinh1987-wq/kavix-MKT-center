@@ -42,6 +42,9 @@ export const ASSIGNABLE: Record<string, { desc: string; params: string; costVnd:
 };
 const REQUIRED: Record<string, string[]> = { W03: ["keyword"], W18: ["content_item_id"], W19: ["request"], W01: ["urls"], W11: ["question"], W17: ["lead_id"], W22: ["quarter_start"] };
 
+/** Kết quả của công cụ ở chế độ chạy thử: nói rõ hành động KHÔNG được thực hiện để câu trả lời không nhận là đã làm. */
+const DRY = { chay_thu: true, chua_thuc_hien: "Chế độ chạy thử: hành động này hợp lệ nhưng KHÔNG được thực hiện thật. Khi trả lời CEO, nói là 'em sẽ làm/đề xuất', không nói 'đã làm'." } as const;
+
 const S = (props: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties: props, required, additionalProperties: false });
 const str = (d: string) => ({ type: "string", description: d });
 const num = (d: string) => ({ type: "number", description: d });
@@ -54,8 +57,8 @@ function periodFrom(i: Record<string, unknown>): Period {
 export function a01Tools(t: ToolCtx): AgentTool[] {
   const base = appUrl();
   const ev = (e: Evidence) => { t.evidence.push(e); return e; };
-  const dryOr = async <T,>(name: string, detail: string, fn: () => Promise<T>): Promise<T | { chay_thu: true; se_lam: string }> => {
-    if (t.dry) { ev({ tool: name, status: "dry", detail }); return { chay_thu: true, se_lam: detail }; }
+  const dryOr = async <T,>(name: string, detail: string, fn: () => Promise<T>): Promise<T | typeof DRY & { se_lam: string }> => {
+    if (t.dry) { ev({ tool: name, status: "dry", detail }); return { ...DRY, se_lam: detail }; }
     return fn();
   };
 
@@ -163,7 +166,7 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
           const cap = Number((await c.query(`select limit_amount from kmc.budgets where scope = 'ai:day' order by period_start desc limit 1`)).rows[0]?.limit_amount ?? 70000);
           if (spent + ASSIGNABLE[wf].costVnd > cap) return { tu_choi: `Hạn mức AI hôm nay còn ${Math.round(cap - spent).toLocaleString("vi-VN")} đ, không đủ cho việc này — đề xuất chạy ngày mai hoặc CEO nâng hạn mức` };
           const label = `${WORKFLOWS[wf].name}${p.keyword ? ` "${p.keyword}"` : p.province ? ` (${p.province})` : ""}`;
-          if (t.dry) { ev({ tool: "giao_viec", status: "dry", detail: `Giao: ${label} — ${String(i.ly_do).slice(0, 200)}`, workflowId: wf }); return { chay_thu: true }; }
+          if (t.dry) { ev({ tool: "giao_viec", status: "dry", detail: `Giao: ${label} — ${String(i.ly_do).slice(0, 200)}`, workflowId: wf }); return { ...DRY }; }
           const run = await createWorkflowRun(c, { orgId: t.orgId, workflowId: wf, params: { ...p, priority: "ceo", ...(t.threadId ? { thread_id: t.threadId } : {}) }, createdBy: "agent:A01", ownerUserId: t.ownerUserId,
             runKey: `a01:${t.taskId}:${wf}:${sha256(JSON.stringify(p)).slice(0, 10)}`, title: WORKFLOWS[wf].name });
           await c.query("update kmc.tasks set parent_id = $1 where root_id = $2 and parent_id is null and id <> $1", [t.taskId, run.rootId]);
@@ -257,7 +260,7 @@ async function adTool(c: PoolClient, t: ToolCtx, i: Record<string, unknown>, ev:
     if (daily > caps.day) return { tu_choi: `${daily.toLocaleString("vi-VN")} đ/ngày vượt trần ${caps.day.toLocaleString("vi-VN")} đ/ngày CEO đã duyệt — dùng xin_ceo_quyet nếu cần nâng trần` };
   }
   const run = async <T,>(detail: string, fn: () => Promise<T>) => {
-    if (t.dry) { ev({ tool: "quang_cao", status: "dry", detail }); return { chay_thu: true, se_lam: detail }; }
+    if (t.dry) { ev({ tool: "quang_cao", status: "dry", detail }); return { ...DRY, se_lam: detail }; }
     return fn();
   };
   switch (act) {

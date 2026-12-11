@@ -33,7 +33,7 @@ export interface LoopInput {
   maxCostVnd: number;
   deep?: boolean;
   timeoutMs?: number;
-  /** Tổng thời gian tối đa (mặc định 200 giây — việc chạy trong nhịp máy chủ 300 giây). Gần hết giờ → lượt kế tiếp buộc trả lời. */
+  /** Tổng thời gian tối đa (mặc định 240 giây — việc chạy trong nhịp máy chủ 300 giây). Gần hết giờ → lượt kế tiếp buộc trả lời. */
   deadlineMs?: number;
   /** Kiểm thử: thay cho lượt gọi API thật. */
   mockReply?: (turn: number, toolResults: { name: string; result: string }[]) => { text?: string; toolCalls?: { name: string; input: Record<string, unknown> }[] };
@@ -107,7 +107,7 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
   const estTokens = (s: string) => Math.ceil(s.length / 2.6);
 
   const started = Date.now();
-  const deadline = i.deadlineMs ?? 200_000;
+  const deadline = i.deadlineMs ?? 240_000;
   for (let turn = 1; turn <= maxTurns; turn++) {
     res.turns = turn;
     // Ước chi lượt này (đầu vào tính theo giá thường cho chắc) → giữ chỗ ngân sách trước khi gọi.
@@ -123,7 +123,7 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
     try {
       // Lượt cuối: buộc trả lời bằng chữ (không gọi thêm công cụ) để luôn có câu trả lời cho CEO.
       const elapsed = Date.now() - started;
-      const last = turn === maxTurns || elapsed > deadline * 0.6;
+      const last = turn === maxTurns || elapsed > deadline * 0.7;
       resp = await postJson(providerUrl(i.provider, "/v1/messages"), providerHeaders(i.provider), {
         model: i.model, max_tokens: maxOut, system, tools, messages, ...thinkingFor(i.model, i.deep ?? false),
         ...(last ? { tool_choice: { type: "none" } } : {}),
