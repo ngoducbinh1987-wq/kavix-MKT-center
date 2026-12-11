@@ -3,7 +3,7 @@ import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste, proposeMessagingWaste } from "./waste";
-import { ensureMetaAudiences, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
+import { ensureMetaAudiences, metaAccountInfo, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
 import { messagesSummary } from "./meta_messages_library";
 import type { PoolClient } from "pg";
 import { researchAndPrepare } from "./research";
@@ -122,6 +122,26 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
     Object.assign(st, { stage: "enable", campaign_id: campaign, enable_action_id: p.id });
     await save(st);
     return { stage: st.stage, campaign };
+  }
+  if (st.stage === "enable" || st.stage === "running") {
+    if (st.stage === "enable" && st.enable_action_id) {
+      const a = (await c.query("select status from kmc.ad_actions where id = $1", [st.enable_action_id])).rows[0];
+      if (a?.status === "executed") { st.stage = "running"; await save(st); }
+    }
+    // Mỗi giờ đọc tình trạng tài khoản Meta (chỉ đọc); tài khoản không hoạt động / chưa có nguồn tiền → báo CEO.
+    const prev = (await c.query("select value from kmc.org_settings where key = 'meta_account'")).rows[0]?.value as { at?: string } | undefined;
+    if (!prev?.at || now.getTime() - new Date(prev.at).getTime() > 3600_000) {
+      const info = await metaAccountInfo(m).catch((e) => ({ error: (e as Error).message.slice(0, 300) }));
+      await c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'meta_account',$2,'approved','system:ads')
+                     on conflict (org_id, key) do update set value = excluded.value, updated_at = now()`, [orgId, JSON.stringify({ at: now.toISOString(), ...info })]);
+      const i = info as { account_status?: number; funding_source_details?: unknown };
+      if (i.account_status !== undefined && (i.account_status !== 1 || !i.funding_source_details)) await c.query(
+        `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+         select $1, u.id, 'approval_needed', 'Tài khoản quảng cáo Meta chưa chạy được', $2, '/ads', $3 || ':' || u.id
+           from kmc.users u where u.status = 'active' and u.role = 'ceo' on conflict do nothing`,
+        [orgId, `Trạng thái tài khoản ${i.account_status}${i.funding_source_details ? "" : ", chưa có phương thức thanh toán"}. Quảng cáo tin nhắn sẽ không phân phối cho tới khi xử lý.`, `meta-account:${ictDate(now)}`]);
+    }
+    return { stage: st.stage };
   }
   return { stage: st.stage };
 }

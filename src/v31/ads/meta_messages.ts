@@ -236,3 +236,9 @@ export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMess
   }
   return { campaign_id: camp.id, adsets, creatives, status: "PAUSED (chiến dịch)" };
 }
+
+/** Tình trạng tài khoản quảng cáo (chỉ đọc): trạng thái, số dư, đã chi, nguồn tiền. Để KMC báo CEO khi tài khoản không chạy được. */
+export interface MetaAccountInfo { account_status?: number; disable_reason?: number; balance?: string; amount_spent?: string; spend_cap?: string; currency?: string; funding_source_details?: { display_string?: string; type?: number } }
+export async function metaAccountInfo(cfg: MetaAdsConfig, f: Fetch = fetch): Promise<MetaAccountInfo> {
+  return graph<MetaAccountInfo>(cfg.token, "GET", `act_${cfg.adAccountId}`, { fields: "account_status,disable_reason,balance,amount_spent,spend_cap,currency,funding_source_details" }, f);
+}
