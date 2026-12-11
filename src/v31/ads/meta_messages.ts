@@ -99,7 +99,8 @@ export async function metaAddAudienceHashes(cfg: MetaAdsConfig, audienceId: stri
 export async function metaCreateLookalike(cfg: MetaAdsConfig, originId: string, f: Fetch = fetch) {
   return graph<{ id: string }>(cfg.token, "POST", `act_${cfg.adAccountId}/customaudiences`, {
     name: "KMC — Tương tự 1% VN: nhà thầu & NCC PCCC", subtype: "LOOKALIKE", origin_audience_id: originId,
-    lookalike_spec: JSON.stringify({ ratio: 0.01, country: "VN", type: "similarity" }),
+    // Meta (12/2026) bỏ country/location_spec trong lookalike_spec: vị trí lấy theo targeting của nhóm quảng cáo (Việt Nam).
+    lookalike_spec: JSON.stringify({ ratio: 0.01 }),
   }, f);
 }
 
@@ -110,7 +111,7 @@ export interface AudienceState {
 
 /** Tạo / cập nhật đối tượng từng bước, lưu tiến độ; lần sau làm tiếp phần còn thiếu. Không bao giờ gửi số gốc. */
 export async function ensureMetaAudiences(c: PoolClient, orgId: string, cfg: MetaAdsConfig, st: AudienceState, f: Fetch = fetch): Promise<AudienceState> {
-  const s: AudienceState = { ...st, uploaded: { ...(st.uploaded ?? {}) }, last_error: null };
+  const s: AudienceState = { ...st, uploaded: { ...(st.uploaded ?? {}) }, last_error: null, tos_url: undefined };
   try {
     for (const key of ["seed", "exclude"] as AudienceKey[]) {
       if (!s[key]) s[key] = (await metaCreateCustomAudience(cfg, key, f)).id;

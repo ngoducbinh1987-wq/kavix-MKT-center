@@ -92,7 +92,7 @@ describe("Meta tin nhắn — đối tượng", () => {
     expect(up[0]).toEqual({ schema: "PHONE", data: [H(1), H(2)] });
     expect(JSON.stringify(calls)).not.toContain("84980000001");
     const lal = calls.find((c) => c.body.subtype === "LOOKALIKE")!;
-    expect(JSON.parse(lal.body.lookalike_spec)).toMatchObject({ ratio: 0.01, country: "VN" });
+    expect(JSON.parse(lal.body.lookalike_spec)).toEqual({ ratio: 0.01 });
   });
   it("tệp nguồn chưa xử lý xong → giữ tiến độ, nhịp sau chỉ thử lại phần thiếu", async () => {
     const a = fakeMeta((p, b) => (b?.get("subtype") === "LOOKALIKE" ? "Nguồn quá nhỏ" : null));
