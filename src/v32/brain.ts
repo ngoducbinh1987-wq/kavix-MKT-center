@@ -26,11 +26,14 @@ export const BRAIN_VERSION = "a01-brain-v1-2026-12-11";
 
 /* ------------------------------------------------------------------ đầu ra của A01 */
 const cut = (n: number) => z.string().transform((x) => (x.length > n ? x.slice(0, n - 1) + "…" : x));
-const arr = <T extends z.ZodTypeAny>(t: T) => z.preprocess((v) => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return v; } }, t);
+/** Model đôi khi gói mảng/đối tượng lồng nhau thành chuỗi JSON (lỗi thật 11/12 lần chạy đầu: chan_doan, lua_chon là chuỗi) → tự giải mã trước khi kiểm. */
+const unjson = (v: unknown) => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return v; } };
+const arr = <T extends z.ZodTypeAny>(t: T) => z.preprocess(unjson, t);
+const obj = <T extends z.ZodTypeAny>(t: T) => z.preprocess(unjson, t);
 
 const Step = z.object({
   nang_luc: z.string().describe("id năng lực trong DANH MỤC NĂNG LỰC, đúng nguyên văn"),
-  tham_so: z.record(z.string(), z.unknown()).default({}),
+  tham_so: obj(z.record(z.string(), z.unknown())).default({}),
   muc_dich: cut(300).describe("bước này phục vụ mục tiêu nào, vì sao"),
   chi_so: cut(160).describe("đo kết quả bằng gì"),
   han: cut(60).describe("hạn cụ thể, vd 12/12/2026 hoặc trong 2 giờ"),
@@ -40,24 +43,24 @@ const Option = z.object({ ten: cut(120), cach_lam: cut(400), chi_phi: cut(160), 
 export const BrainOut = z.object({
   muc_tieu_kinh_doanh: cut(300).describe("mục tiêu kinh doanh thật đằng sau yêu cầu"),
   loai: z.enum(["giao_viec", "hoi_tinh_hinh", "xin_y_kien", "chi_dao", "phan_hoi"]),
-  chan_doan: z.object({
+  chan_doan: obj(z.object({
     van_de_goc: cut(400),
     bieu_hien: arr(z.array(cut(220)).max(4)).default([]),
     can_cu: arr(z.array(cut(260)).max(6)).default([]).describe("số liệu/sự kiện từ dữ liệu gửi kèm, có nguồn; thiếu thì ghi thiếu gì"),
-  }),
+  })),
   phuong_an: arr(z.array(Option).max(3)).default([]),
-  lua_chon: z.object({ phuong_an: cut(120), ly_do: cut(500) }),
+  lua_chon: obj(z.object({ phuong_an: cut(120), ly_do: cut(500) })),
   phan_bien: arr(z.array(cut(300)).max(4)).default([]).describe("điểm yếu của phương án chọn, điều kiện dừng, chỗ không đồng ý với CEO (có số)"),
   y_kien_voi_ceo: z.enum(["dong_y", "dong_y_co_dieu_chinh", "khong_dong_y", "khong_ap_dung"]),
   ke_hoach: arr(z.array(Step).max(6)).default([]),
   can_ceo_quyet: arr(z.array(cut(240)).max(3)).default([]),
   ghi_nho: arr(z.array(z.object({ loai: z.enum(["decision", "principle", "strategy"]), noi_dung: cut(500) })).max(3)).default([])
     .describe("CHỈ quyết định/chỉ đạo CEO vừa nêu rõ trong yêu cầu này"),
-  bao_cao: z.object({
+  bao_cao: obj(z.object({
     ket_luan: cut(500).describe("1–3 câu trả lời thẳng: kết luận + quyết định em chọn"),
     can_cu_tac_dong: cut(700).describe("căn cứ bằng số + tác động kinh doanh"),
     de_xuat: cut(500).describe("quyết định đề xuất cụ thể, có số"),
-  }),
+  })),
   danh_gia_lai_sau_ngay: z.coerce.number().int().min(0).max(90).default(7),
   danh_gia_quyet_dinh: arr(z.array(z.object({ ma: cut(40), ket_qua: cut(400), danh_gia: z.enum(["good", "bad", "mixed", "unknown"]), bai_hoc: cut(300).optional() })).max(6)).default([])
     .describe("chỉ khi dữ liệu có quyet_dinh_den_han: đánh giá kết quả thật của từng quyết định (ma = mã gửi kèm), rút bài học nếu có"),
@@ -75,7 +78,8 @@ Quy tắc:
 - Có chính kiến: nếu yêu cầu/quyết định của CEO chưa tối ưu, nói thẳng trong phan_bien và y_kien_voi_ceo, kèm số và phương án tốt hơn. Không khen, không nhắc lại lời CEO.
 - Số liệu chỉ lấy từ dữ liệu gửi kèm; thiếu số thì ghi rõ thiếu gì và cách có. Không bịa thông số sản phẩm, chứng nhận, giá, dữ liệu thị trường.
 - Không được nói "đã làm" trong bao_cao: phần việc đã làm do hệ thống tự ghi từ kết quả thật.
-- Văn phong: tiếng Việt, câu ngắn, dễ hiểu, xưng "em", gọi "anh". Không dùng mã nội bộ (W03, task, DAG, id năng lực) trong bao_cao.`;
+- Văn phong: tiếng Việt, câu ngắn, dễ hiểu, xưng "em", gọi "anh". Không dùng mã nội bộ (W03, task, DAG, id năng lực) trong bao_cao.
+- Gọn: mỗi trường 1–3 câu; mọi trường lồng nhau trả đúng kiểu đối tượng/mảng JSON, không gói thành chuỗi.`;
 
 /* ------------------------------------------------------------------ chọn model */
 export interface ModelChoice { tier: "cheap" | "strong"; routeOverride?: Partial<Record<"cheap" | "strong", { provider: string; model: string }>>; label: string; deep: boolean }
@@ -323,7 +327,7 @@ export async function think(h: Pick<HandlerCtx, "orgId" | "db" | "llm">, request
   const m = await h.db((c) => chooseModel(c, cx, s));
   const { _status, ...data } = ctx;
   const gen = await h.llm({
-    tier: m.tier, routeOverride: m.routeOverride, deep: m.deep, maxTokens: m.deep ? 9000 : 6000, maxInputTokens: 26_000, timeoutMs: 170_000,
+    tier: m.tier, routeOverride: m.routeOverride, deep: m.deep, maxTokens: m.deep ? 12000 : 10000, maxInputTokens: 26_000, timeoutMs: 170_000,
     staticContext: `${MARKETING_EXPERT}\n\n${CMO_PLAYBOOK}\n\nDANH MỤC NĂNG LỰC (id [mảng] mô tả; tham số * là bắt buộc):\n${catalogText()}`,
     instructions: INSTRUCTIONS,
     data: { yeu_cau_ceo: request, mang_viec_nhan_dien: domains, ...extra, du_lieu: data },
