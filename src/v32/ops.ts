@@ -7,8 +7,9 @@ import type { PoolClient } from "pg";
 import { out, saveArtifact, notifyRoles, type Handler } from "@/agents/ctx";
 import { createWorkflowRun } from "@/core/workflows";
 import { loadAdsReport } from "@/v31/ads/report";
-import { brainSettings, checkPlan, executePlan, renderBrief, rememberDecisions, think } from "./brain";
-import { dueForReview, recordOutcome, remember, memLine } from "./memory";
+import { brainSettings } from "./settings";
+import { runA01, evidenceLines } from "./native";
+import { dueForReview, remember, memLine } from "./memory";
 import { ictDate } from "@/lib/util";
 import { CEO_DECISIONS, CEO_DECISIONS_VERSION } from "./knowledge";
 
@@ -53,36 +54,21 @@ const REQUEST: Record<ReviewKind, string> = {
   monthly: "Đánh giá tháng (A01 tự chủ động): hiệu quả marketing theo doanh thu và lợi nhuận, đề xuất điều chỉnh chiến lược, đánh giá lại năng lực toàn phòng marketing AI; đánh giá kết quả các quyết định đến hạn.",
 };
 
-/** W25:review — một lượt điều hành chủ động. */
+/** W25:review — một lượt điều hành chủ động: Claude nguyên bản xem bất thường (code đã dò), tự xử lý trong quyền, báo CEO việc cần biết/quyết. */
 export const a01Review: Handler = async (h) => {
   const kind = (String(h.task.input_json.kind ?? "daily") as ReviewKind);
   const signals = await h.db((c) => dailySignals(c));
   const due = kind === "daily" ? [] : await h.db((c) => dueForReview(c));
-  if (kind === "daily" && !signals.length) return out({ status: "succeeded", summary: "Rà soát ngày: không có bất thường — không tạo việc, không gọi AI." });
-  const t = await think(h, REQUEST[kind], {
-    bat_thuong_code_phat_hien: signals,
-    quyet_dinh_den_han: due.map((d, i) => ({ ma: `Q${i + 1}`, noi_dung: memLine(d) })),
-  }, { forceComplexity: kind === "monthly" ? 3 : kind === "weekly" ? 2 : 1 });
-  if (!t.plan) return out({ status: "blocked", summary: `Chưa chạy được rà soát (${t.reason})` });
-  const plan = t.plan;
-  const checked = await h.db((c) => checkPlan(c, plan, `${REQUEST[kind]} ${signals.map((s) => s.text).join(" ")}`, t.ctx._status));
-  // Chủ động trong quyền: việc cần CEO duyệt chỉ tạo phiếu, không tự chạy.
-  const ev = await h.db((c) => executePlan(c, h, checked.steps, { request: REQUEST[kind] }));
-  await h.db(async (c) => {
-    for (const r of plan.danh_gia_quyet_dinh) {
-      const d = due[Number(r.ma.replace(/\D/g, "")) - 1];
-      if (!d) continue;
-      await recordOutcome(c, d.id, r.ket_qua, r.danh_gia);
-      if (r.bai_hoc) await remember(c, h.orgId, { kind: r.danh_gia === "bad" ? "mistake" : "lesson", text: r.bai_hoc, source: "a01", by: "agent:A01", evidence: [`exec_memory:${d.id}`], taskId: h.task.id });
-    }
-    await rememberDecisions(c, h.orgId, h.task.id, REQUEST[kind], plan, ev);
-  });
-  const lines = renderBrief(plan, ev, checked.warnings);
+  if (kind === "daily" && !signals.length) return out({ status: "succeeded", summary: "Rà soát ngày: không có bất thường — không gọi AI, không tạo việc." });
+  const r = await runA01(h, { mode: "review", request: `${REQUEST[kind]}\nKết thúc bằng báo cáo ngắn cho CEO: điều quan trọng nhất, việc em đã xử lý, việc cần anh quyết (nếu có).`,
+    extra: { bat_thuong_code_phat_hien: signals, quyet_dinh_den_han_danh_gia: due.map((d) => ({ id: d.id, noi_dung: memLine(d) })) },
+    forceComplexity: kind === "monthly" ? 3 : kind === "weekly" ? 2 : 1 });
+  const lines = [...r.reply.split("\n"), ...(r.evidence.length ? ["", ...evidenceLines(r.evidence)] : [])];
   const title = kind === "daily" ? `A01 rà soát ngày ${ictDate().split("-").reverse().join("/")}` : kind === "weekly" ? "A01 đánh giá tuần" : "A01 đánh giá tháng";
   await h.db(async (c) => {
-    await saveArtifact(c, h, "a01_review", title, { kind, signals, plan, evidence: ev, model: t.model });
-    const important = kind !== "daily" || signals.some((s) => s.level === "cao") || ev.some((e) => e.status === "approval");
-    if (important) await notifyRoles(c, h.orgId, ["ceo"], "a01_review", title, lines.slice(0, 3).join(" ").slice(0, 300), `/tasks/${h.task.root_id}`, `a01_review:${kind}:${ictDate()}`);
+    await saveArtifact(c, h, "a01_review", title, { kind, signals, reply: r.reply, evidence: r.evidence, model: r.model, cost_vnd: r.costVnd, tools: r.trace.map((x) => ({ name: x.name, ok: x.ok })) });
+    const important = kind !== "daily" || signals.some((s) => s.level === "cao") || r.evidence.some((e) => e.status === "approval");
+    if (important) await notifyRoles(c, h.orgId, ["ceo"], "a01_review", title, r.reply.slice(0, 300), `/tasks/${h.task.root_id}`, `a01_review:${kind}:${ictDate()}`);
   });
   return out({ status: "succeeded", summary: lines.join("\n").slice(0, 3800) });
 };
@@ -92,7 +78,7 @@ export async function scheduleOps(c: PoolClient, orgId: string, now = new Date()
   const bs = await brainSettings(c);
   if (!bs.enabled) return 0;
   // Nạp chỉ đạo CEO đã nêu vào bộ nhớ điều hành (một lần cho mỗi phiên bản danh sách).
-  if ((bs as { seeded?: string }).seeded !== CEO_DECISIONS_VERSION) {
+  if (bs.seeded !== CEO_DECISIONS_VERSION) {
     for (const d of CEO_DECISIONS) await remember(c, orgId, { kind: d.kind, text: d.text, source: "ceo", sourceRef: `CEO ${d.ref}`, by: "system:a01-seed" });
     await c.query(`update kmc.org_settings set value = value || jsonb_build_object('seeded', $1::text), updated_at = now() where key = 'a01_brain'`, [CEO_DECISIONS_VERSION]);
   }

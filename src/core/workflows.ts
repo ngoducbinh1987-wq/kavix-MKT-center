@@ -154,12 +154,11 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
     ],
   },
   W26: {
-    id: "W26", name: "Thi tuyển A01 (tình huống thực chiến, chấm độc lập)", phase: "P1",
+    id: "W26", name: "So sánh A01 với Claude nguyên bản (cùng nhiệm vụ, dữ liệu, công cụ)", phase: "P1",
     steps: [
-      { key: "a01", agent: "A01", title: "A01 (bản V3.2) xử lý tình huống — chạy khô", objective: "Phân tích, quyết định, kế hoạch; không tạo việc, không chi tiền, không gửi gì ra ngoài", deps: [], acceptance: ["Không tác động ra ngoài"], maxCostVnd: 12000, dueHours: 6 },
-      { key: "legacy", agent: "A01", title: "A01 (cách cũ, đối chứng) xử lý tình huống — chạy khô", objective: "Chạy bản đông cứng cách lập kế hoạch trước nâng cấp để có điểm gốc", deps: [], acceptance: ["Không tác động ra ngoài"], maxCostVnd: 6000, dueHours: 6 },
-      { key: "direct", agent: "A10", title: "Claude trực tiếp xử lý cùng tình huống", objective: "Một lượt gọi model mạnh nhất với cùng dữ liệu và danh mục công cụ", deps: [], acceptance: ["Cùng dữ liệu"], maxCostVnd: 10000, dueHours: 6 },
-      { key: "judge", agent: "A10", title: "Giám khảo chấm mù", objective: "Chấm mù theo 6 tiêu chí 100 điểm; code kiểm lỗi nghiêm trọng", deps: ["a01", "legacy", "direct"], acceptance: ["Đáp án ẩn danh, thứ tự ngẫu nhiên"], maxCostVnd: 10000, dueHours: 7 },
+      { key: "a01", agent: "A01", title: "A01 xử lý — công cụ chạy thử", objective: "Claude + ngữ cảnh Kavix + bộ nhớ + công cụ; không tạo việc, không chi tiền, không gửi gì ra ngoài", deps: [], acceptance: ["Không tác động ra ngoài"], maxCostVnd: 30000, dueHours: 6 },
+      { key: "direct", agent: "A10", title: "Claude nguyên bản xử lý — cùng công cụ chạy thử", objective: "Claude Opus, lời nhắc tối thiểu, cùng bộ công cụ", deps: [], acceptance: ["Cùng dữ liệu, cùng công cụ"], maxCostVnd: 30000, dueHours: 6 },
+      { key: "judge", agent: "A10", title: "Giám khảo chấm mù", objective: "Chấm mù 6 tiêu chí 100 điểm; code kiểm lỗi nghiêm trọng", deps: ["a01", "direct"], acceptance: ["Đáp án ẩn danh"], maxCostVnd: 10000, dueHours: 7 },
     ],
   },
   W13: {

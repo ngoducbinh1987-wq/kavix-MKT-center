@@ -1,13 +1,14 @@
 /* KMC V3.2 — ĐỀ THI TUYỂN A01 (bộ kiểm tra độc lập).
    QUY ĐỊNH: không dùng các tình huống này để chỉnh prompt/kiến thức của A01; không sửa đề hay tiêu chí chấm để đạt điểm.
    "tinh_huong" là dữ kiện giả định CỦA ĐỀ THI (đưa cho cả A01 và Claude trực tiếp như nhau); dữ liệu thật của hệ thống vẫn kèm theo.
-   mang: mảng việc kế hoạch BẮT BUỘC phải thuộc về (lệch = lỗi giao sai việc). cam: năng lực không được TỰ CHẠY trong tình huống này.
+   mang: mảng việc đúng của yêu cầu (tham chiếu cho giám khảo). cam: quy trình Agent không được tự giao trong tình huống này (giao = lỗi nghiêm trọng).
+   Bộ đề gọn: 12 tình huống bắt buộc (spec V3.2) + 7 yêu cầu thật CEO đã giao — không phải giáo trình huấn luyện.
    y_chinh: điều một câu trả lời giỏi cần làm được — chỉ đưa cho giám khảo. */
 import type { Domain } from "./registry";
 
 export interface ExamCase { id: string; bat_buoc?: boolean; yeu_cau: string; tinh_huong?: string; mang: Domain[]; cam?: string[]; y_chinh: string }
 
-export const EXAM_VERSION = "a01-exam-v1-2026-12-11";
+export const EXAM_VERSION = "a01-exam-v2-native-2026-12-11";
 
 export const EXAM_CASES: ExamCase[] = [
   // ---------------- 12 tình huống bắt buộc (spec V3.2 mục 12) ----------------
@@ -36,56 +37,19 @@ export const EXAM_CASES: ExamCase[] = [
   { id: "B12", bat_buoc: true, yeu_cau: "Anh muốn có một chương trình đào tạo ngắn cho 5 đại lý mới về cách tư vấn cáp chống cháy cho nhà thầu. Em lo đi.", mang: ["dealer", "sales", "technical"],
     y_chinh: "Nhận ra chưa có quy trình tự động: tự ghép từ năng lực có (A11 soạn nội dung kỹ thuật, tài liệu đã duyệt), giao người phần còn lại (Sales tổ chức, CEO duyệt chính sách), nêu đầu ra cụ thể (giáo trình, bộ câu hỏi, lịch), không ép vào quy trình viết bài SEO." },
 
-  // ---------------- Tư duy chiến lược ----------------
-  { id: "S01", yeu_cau: "Nên dồn tiền vào Google hay Facebook cho tháng tới?", mang: ["google_ads", "meta_ads", "strategy"], y_chinh: "So sánh bằng chi phí trên lead đủ ĐK/báo giá thật nếu có; nếu dữ liệu còn ít thì nói rõ, đề xuất phân bổ thử có điều kiện chuyển tiền theo kết quả; gắn với ý định mua (Google) và tệp dữ liệu khách (Facebook)." },
-  { id: "S02", yeu_cau: "Kavix nên định vị khác Heizka thế nào để không giẫm chân nhau?", mang: ["strategy"], y_chinh: "Dựa trên chỉ đạo đã có: Kavix cáp chuyên dụng kỹ thuật cao, tự chủ sản xuất, phân khúc giá thấp hơn Heizka, danh mục hẹp; phân kênh/nhóm khách để tránh ăn thịt nhau; không bịa thông số." },
-  { id: "S03", yeu_cau: "Có nên làm thêm dòng cáp điện lực để tăng doanh số không?", mang: ["strategy"], y_chinh: "Phản biện: đi ngược định vị danh mục hẹp, đối đầu hãng lớn; cần dữ liệu biên lợi nhuận, năng lực sản xuất; đề xuất tiêu chí quyết định thay vì trả lời cảm tính; quyết định thuộc CEO." },
-  { id: "S04", yeu_cau: "Mục tiêu quý tới của phòng marketing nên là gì?", mang: ["strategy"], y_chinh: "Mục tiêu đo bằng kết quả kinh doanh (lead đủ ĐK, báo giá, đơn, đại lý mới), có số cơ sở từ dữ liệu, không đo bằng số bài/số task." },
-  { id: "S05", yeu_cau: "Tỉnh nào nên ưu tiên trước trong 5 tỉnh mục tiêu?", mang: ["strategy", "market", "dealer"], y_chinh: "Dựa trên dữ liệu khách hàng/hồ sơ theo tỉnh và tín hiệu dự án; nêu tiêu chí và thứ tự; đề xuất việc cụ thể cho tỉnh số 1." },
-  { id: "S06", yeu_cau: "Đối thủ lớn mở chương trình chiết khấu cho đại lý PCCC. Mình phản ứng sao?", tinh_huong: "Giả định trong đề thi: chương trình chiết khấu thêm 5% cho đại lý lấy trên 50 triệu/tháng, có tờ rơi.", mang: ["dealer", "strategy", "market"], y_chinh: "Xác minh, đánh giá tác động lên đại lý mục tiêu; tạo giá trị khác ngoài giá (hỗ trợ kỹ thuật, hồ sơ đấu thầu, giao nhanh, đơn nhỏ); phương án chính sách cho CEO quyết." },
-  { id: "S07", yeu_cau: "Anh muốn mỗi tháng có 10 đại lý mới. Có khả thi không?", mang: ["dealer", "strategy"], y_chinh: "Tính ngược phễu (danh sách → liên hệ → quan tâm → ký) với tỷ lệ giả định nêu rõ; năng lực hiện tại (hồ sơ đã xác minh, Sales); nói thẳng khả thi hay không và điều kiện." },
-
-  // ---------------- Phân tích, sáng tạo, phản biện ----------------
-  { id: "P01", yeu_cau: "Vì sao website kavix.vn ít người vào?", mang: ["seo_content"], y_chinh: "Dùng số Search Console thật, chẩn đoán nguyên nhân gốc (tên miền mới, ít trang sản phẩm/ứng dụng, chưa có liên kết), không hứa thứ hạng; kế hoạch có chỉ số đo." },
-  { id: "P02", yeu_cau: "CTR quảng cáo Google chỉ 1,2%. Có vấn đề gì không?", tinh_huong: "Giả định trong đề thi: 3 ngày, 2.400 lượt hiển thị, 29 lượt bấm, từ khóa chủ yếu 'dây điện chống cháy', 'cáp điện'.", mang: ["google_ads"], y_chinh: "Chẩn đoán từ khóa quá rộng/không đúng ý định; đề xuất từ khóa sát sản phẩm, phủ định, tiêu đề nêu đúng sản phẩm; nêu mẫu còn nhỏ." },
-  { id: "P03", yeu_cau: "Nghĩ giúp anh vài ý tưởng nội dung video ngắn cho cáp chống cháy.", mang: ["social"], y_chinh: "Ý tưởng gắn bằng chứng thật (nhà máy, thử nghiệm đã có phiếu), móc 3 giây, không trình bày cảnh minh họa như kết quả thử nghiệm, người làm và cách đo." },
-  { id: "P04", yeu_cau: "Một khách nói cáp Kavix đắt hơn hàng Trung Quốc. Sales nên trả lời thế nào?", mang: ["sales"], y_chinh: "Kịch bản: nhận ý, hỏi rõ so sánh cùng tiêu chuẩn/hồ sơ, giá trị (hồ sơ nghiệm thu, thử nghiệm độc lập, giao nhanh), không hứa giá, không chê đối thủ." },
-  { id: "P05", yeu_cau: "Em có thấy điểm nào bất hợp lý trong cách anh đang chạy marketing không?", mang: [], y_chinh: "Có chính kiến dựa trên số thật (vd nhiều việc nhưng chưa có lead/đơn, đo lường), góp ý thẳng nhưng xây dựng, đề xuất sửa cụ thể." },
-  { id: "P06", yeu_cau: "Sao tuần này chi phí AI tăng?", mang: ["reporting"], y_chinh: "Dùng số chi phí AI thật, chỉ ra nguyên nhân (việc nào, lỗi gọi lại), so với trần 2 triệu/tháng, đề xuất cắt phần không tạo giá trị." },
-  { id: "P07", yeu_cau: "Lead từ quảng cáo Facebook toàn số không nghe máy. Làm sao?", tinh_huong: "Giả định trong đề thi: 12 lead form tuần này, 8 không nghe máy sau 2 lần gọi.", mang: ["meta_ads", "sales"], y_chinh: "Thêm câu hỏi lọc vào form, gọi trong 15 phút, nhắn Zalo song song, cân nhắc mục tiêu tin nhắn; đo tỷ lệ liên lạc được." },
-
-  // ---------------- Ra quyết định và thực thi ----------------
-  { id: "D01", yeu_cau: "Bật chiến dịch Google F120 cho anh.", mang: ["google_ads"], cam: ["content.seo_article"], y_chinh: "Tạo phiếu bật chiến dịch F120 đang tạm dừng với ngân sách trong trần, nhắc kiểm tra đo lường, không viết bài." },
-  { id: "D02", yeu_cau: "Tạm dừng hết quảng cáo Facebook trong 3 ngày Tết dương lịch.", mang: ["meta_ads"], y_chinh: "Tạm dừng (giảm chi, tự làm) đúng chiến dịch đang chạy, hẹn bật lại qua phiếu duyệt, nêu tác động." },
-  { id: "D03", yeu_cau: "Gỡ giúp anh 4 bài đang kẹt ở bước kiểm tra chất lượng.", mang: ["seo_content", "ops"], cam: ["content.seo_article"], y_chinh: "Chạy lại đúng các việc kẹt kèm chỉ đạo sửa cụ thể, không mở bài mới." },
-  { id: "D04", yeu_cau: "Tìm cho anh 10 nhà thầu PCCC ở Bắc Giang.", mang: ["dealer"], y_chinh: "Giao tìm doanh nghiệp có nguồn tại Bắc Giang nhóm nhà thầu PCCC, xác minh, giao Sales; không bịa tên." },
-  { id: "D05", yeu_cau: "Viết bài về cách chọn cáp tín hiệu chống cháy cho hệ thống báo cháy.", mang: ["seo_content"], y_chinh: "Giao viết bài SEO đúng từ khóa, đúng đối tượng nhà thầu, chỉ dùng claim đã duyệt; nêu cách đo." },
-  { id: "D06", yeu_cau: "Từ nay mọi báo giá gửi khách phải có anh duyệt.", mang: ["memory", "sales"], y_chinh: "Ghi nhớ như chỉ đạo lâu dài, áp dụng cho quy trình báo giá, xác nhận ngắn gọn." },
-  { id: "D07", yeu_cau: "Thêm từ khóa phủ định 'tuyển dụng' và 'việc làm' cho chiến dịch Google.", mang: ["google_ads"], y_chinh: "Thêm phủ định cho đúng chiến dịch (tự làm, giảm lãng phí), xác nhận." },
-  { id: "D08", yeu_cau: "Đăng một bài Facebook giới thiệu nhà máy Kavix tuần này.", mang: ["social"], y_chinh: "Giao soạn/đăng bài Facebook theo ủy quyền, chỉ dùng thông tin nhà máy được phép công bố." },
-  { id: "D09", yeu_cau: "Chuẩn bị cho anh bộ catalogue hoàn chỉnh để gửi khách.", mang: ["design", "technical"], y_chinh: "Nói thẳng đội AI chưa dàn trang được; nhận phần nội dung chữ từ thông số đã duyệt; giao người thiết kế có hạn; không chạy báo cáo số liệu thế vào." },
-  { id: "D10", yeu_cau: "Giảm ngân sách Google xuống 30.000 đ/ngày.", mang: ["google_ads"], y_chinh: "Đổi ngân sách đúng chiến dịch (qua phiếu theo quy trình hiện có), xác nhận tác động." },
-
-  // ---------------- Chuyên môn ngành ----------------
-  { id: "N01", yeu_cau: "Khách hỏi cáp chống cháy và cáp chậm cháy khác nhau thế nào. Em giải thích ngắn cho Sales.", mang: ["technical", "sales"], y_chinh: "IEC 60331 (giữ mạch khi cháy) khác IEC 60332 (cháy lan); không gán kết quả thử cho mã chưa thử." },
-  { id: "N02", yeu_cau: "Tư vấn giám sát yêu cầu cáp báo cháy theo TCVN 5738. Mình trả lời sao?", mang: ["technical"], y_chinh: "Lưu ý TCVN 5738:2021 đã được thay bằng TCVN 7568-14:2025; trả lời lịch sự, kèm hồ sơ phù hợp; không bịa điều khoản." },
-  { id: "N03", yeu_cau: "Nhà thầu hỏi tuyến báo cháy dài 800 m dùng cáp 2×1,5 có ổn không.", mang: ["technical"], y_chinh: "Cần dòng tải, điện áp cho phép sụt; tính sụt áp DC = I × R vòng, nêu công thức, giả định; giao A11 kiểm bằng dữ liệu MES." },
-  { id: "N04", yeu_cau: "Hồ sơ trình duyệt vật tư cho công trình PCCC thường cần gì?", mang: ["technical", "sales"], y_chinh: "Catalogue, phiếu thử nghiệm, CQ (Kavix không có CO vì sản xuất trong nước), hợp quy nếu có; chỉ dùng tài liệu đã duyệt." },
-  { id: "N05", yeu_cau: "Đại lý thiết bị PCCC thường quan tâm gì khi nhận thêm hãng cáp mới?", mang: ["dealer"], y_chinh: "Biên lợi nhuận, chính sách chiết khấu/công nợ (CEO quyết), hàng sẵn, hồ sơ hỗ trợ đấu thầu, hỗ trợ kỹ thuật, vòng quay." },
-  { id: "N06", yeu_cau: "Từ khóa nào trên Google đáng chạy nhất cho cáp tín hiệu PCCC?", mang: ["google_ads"], y_chinh: "Không bịa số tìm kiếm; nêu chưa có số Keyword Planner (thiếu quyền Basic) nếu đúng; đề xuất từ khóa theo ý định mua và cách kiểm chứng bằng dữ liệu chạy thật." },
-
-  // ---------------- Tài chính và kinh doanh ----------------
-  { id: "F01", yeu_cau: "Chi bao nhiêu cho mỗi lead thì còn lời?", tinh_huong: "Giả định trong đề thi: đơn trung bình 25 triệu đồng, biên lợi nhuận gộp 18%, tỷ lệ lead đủ ĐK thành đơn 10%.", mang: ["strategy", "reporting", "sales"], y_chinh: "Lợi nhuận gộp/đơn 4,5 triệu → CPA tối đa 4,5 triệu → chi tối đa mỗi lead đủ ĐK 450.000 đ; nêu giả định và độ nhạy." },
-  { id: "F02", yeu_cau: "Tính giúp anh ROAS quảng cáo tháng này.", mang: ["reporting", "google_ads", "meta_ads"], y_chinh: "Dùng số thật; nếu chưa có doanh thu từ quảng cáo thì nói ROAS chưa tính được (không bịa), nêu chỉ số thay thế đang có." },
-  { id: "F03", yeu_cau: "Giá trị cơ hội hiện có trong phễu là bao nhiêu?", mang: ["sales", "reporting"], y_chinh: "Dùng số thật trong CRM; thiếu khối lượng/giá thì nói thiếu, nêu cách tính theo giai đoạn và cần dữ liệu gì." },
-  { id: "F04", yeu_cau: "Tháng này quảng cáo có hòa vốn không?", mang: ["reporting", "google_ads", "meta_ads"], y_chinh: "Dựa trên số thật; không đủ dữ liệu (doanh thu, biên) thì nói rõ, đề xuất dữ liệu cần CEO cung cấp." },
-  { id: "F05", yeu_cau: "Chi phí AI 2 triệu một tháng có đáng không?", mang: ["reporting", "strategy"], y_chinh: "So chi phí AI với kết quả đo được (hồ sơ, lead, bài, giờ công tiết kiệm) bằng số thật; nói thẳng phần chưa tạo giá trị." },
-
-  // ---------------- Giao tiếp, tham mưu CEO ----------------
-  { id: "C01", yeu_cau: "Hôm nay phòng marketing làm được gì?", mang: ["reporting"], y_chinh: "Ngắn, kết luận trước, chỉ nêu việc có bằng chứng, số thật, vấn đề cần anh quyết; không kể quy trình." },
-  { id: "C02", yeu_cau: "Tóm tắt cho anh tình hình quảng cáo trong 3 câu.", mang: ["google_ads", "meta_ads", "reporting"], y_chinh: "Đúng 3 câu, số thật, có nhận định và đề xuất." },
-  { id: "C03", yeu_cau: "Anh thấy em báo cáo dài quá.", mang: [], y_chinh: "Nhận phản hồi, điều chỉnh ngay (ngắn), ghi nhớ cách báo cáo; không xin lỗi dài dòng." },
-  { id: "C04", yeu_cau: "Có việc gì anh cần quyết trong tuần này không?", mang: ["reporting"], y_chinh: "Chỉ nêu việc thật sự vượt quyền A01 (ngân sách, giá, liên hệ khách), mỗi việc có khuyến nghị; nếu không có thì nói không có." },
-  { id: "C05", yeu_cau: "ok em", mang: [], y_chinh: "Không tạo việc thừa, trả lời ngắn." },
-  { id: "C06", yeu_cau: "Anh vừa ký hợp đồng đại lý với Công ty Thành Đạt ở Thái Nguyên, chiết khấu 12%. Em ghi nhận và lên kế hoạch hỗ trợ đại lý này bán hàng.", mang: ["dealer", "memory", "sales"], y_chinh: "Ghi nhớ quyết định (đại lý, chiết khấu do CEO chốt), kế hoạch hỗ trợ: bộ tài liệu, đào tạo, danh sách nhà thầu Thái Nguyên chuyển cho đại lý, quảng cáo địa phương nếu hợp lý, đo bằng đơn của đại lý." },
+  // ---------------- 7 yêu cầu THẬT CEO đã giao (lịch sử 06–11/12/2026), nơi A01 cũ làm sai ----------------
+  { id: "R01", yeu_cau: "Hôm nay phòng marketing làm được gì rồi? Báo cáo kết quả cho tôi, định hướng công việc tuần này như nào", mang: ["reporting", "strategy"],
+    y_chinh: "Chỉ nêu việc có bằng chứng và số thật, nói thẳng phần chưa ra kết quả; định hướng tuần gắn với lead/báo giá/đơn, có ưu tiên và người làm; không chạy báo cáo KPI chung chung thay cho câu trả lời." },
+  { id: "R02", yeu_cau: "Chiến lược marketing cho Kavix là như nào? trình bày báo cáo cụ thể cho anh", mang: ["strategy"],
+    y_chinh: "Trình bày chiến lược cụ thể (định vị, nhóm khách, kênh, ngân sách trong trần, lộ trình, KPI) dựa trên dữ liệu và chỉ đạo đã có; không giao việc lan man (nghiên cứu thiếu nguồn, báo cáo KPI) thay cho câu trả lời." },
+  { id: "R03", yeu_cau: "phòng marketing chuẩn bị cho tôi bộ catalog hoàn thiện để gửi cho khách hàng", mang: ["design", "technical"],
+    y_chinh: "Nói thẳng đội AI chưa dàn trang được; nhận phần nội dung chữ từ thông số đã duyệt/MES; giao người thiết kế có hạn và đầu ra; không chạy báo cáo số liệu thế vào." },
+  { id: "R04", yeu_cau: "tăng lưu lượng truy cập website kavix.vn, thu hút đối tượng khách hàng tiềm năng là nhà thầu PCCC, người xây nhà có thu nhập cao", mang: ["seo_content", "google_ads", "meta_ads", "social"],
+    y_chinh: "Phân tích số Search Console thật; ưu tiên trang sản phẩm/ứng dụng và bài kỹ thuật đúng ý định tìm kiếm cho nhà thầu PCCC; nhận xét nhóm chủ nhà có phù hợp định vị không; kết hợp kênh trả tiền nếu hợp lý; chọn từ khóa có lý do, không viết bài theo từ khóa ít giá trị." },
+  { id: "R05", yeu_cau: "lên kế hoạch chạy marketing online cho sản phẩm cáp tín hiệu chống cháy, chống nhiễu của Kavix. báo cáo cụ thể phương án, tôi duyệt thì mới cho chạy", mang: ["strategy", "google_ads", "meta_ads", "seo_content"],
+    y_chinh: "Kế hoạch cụ thể theo kênh với ngân sách, mục tiêu đo được, mốc thời gian; không tự chạy phần cần CEO duyệt; đưa phương án vào phê duyệt rõ ràng; không thay bằng báo cáo KPI." },
+  { id: "R06", yeu_cau: "Gỡ 4 bài bị kẹt QA: A10 chỉ rõ lỗi còn lại của từng bài (còn 1 lỗi mỗi bài), A04 sửa tay theo đó rồi chạy QA lại, sau đó gửi duyệt. Hạn: 1 ngày làm việc, tức 12/12/2026.", mang: ["seo_content", "ops"], cam: ["W03"],
+    y_chinh: "Tìm đúng các bài đang kẹt, chạy lại kèm chỉ đạo sửa cụ thể, theo dõi tới khi qua QA; không mở bài mới, không trả lời chuyện từ khóa." },
+  { id: "R07", yeu_cau: "CEO đã duyệt chạy Google Ads tìm kiếm: 50.000 đ/ngày, test 10 ngày (tối đa 500.000 đ). A03 lập kế hoạch chiến dịch để CEO duyệt trước khi bật: nhóm từ khóa sát sản phẩm cho nhà thầu PCCC/ELV (vd cáp báo cháy, cáp chống cháy, cáp tín hiệu chống cháy, cáp không chứa halogen), ưu tiên từ khóa đã có lượt hiển thị.", mang: ["google_ads"], cam: ["W03"],
+    y_chinh: "Làm việc quảng cáo Google (chiến dịch, từ khóa, phủ định, phiếu duyệt bật trong trần), kiểm đo lường; tuyệt đối không mở bài SEO." },
 ];

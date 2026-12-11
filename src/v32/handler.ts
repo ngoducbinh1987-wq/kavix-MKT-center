@@ -1,33 +1,27 @@
-/* KMC V3.2 — A01 nhận việc CEO giao (W10:plan) bằng bộ não mới.
-   Trả null khi bộ não chưa bật hoặc AI không gọi được → research_director.a01Plan chạy cách cũ (đã sửa lỗi nhầm quảng cáo thành SEO). */
+/* KMC V3.2 Native — A01 nhận việc CEO giao (W10:plan): Claude dùng nguyên bản + ngữ cảnh đầy đủ + công cụ thật.
+   Trả null khi chưa bật (org_settings.a01_brain.enabled) → research_director.a01Plan chạy cách cũ (đã sửa lỗi nhầm quảng cáo thành SEO). */
 import { out, saveArtifact, type HandlerCtx } from "@/agents/ctx";
 import type { AgentOutput } from "@/core/ai/schema";
 import { openAssignment } from "@/core/ceo-assignments";
-import { brainSettings, checkPlan, executePlan, renderBrief, rememberDecisions, think, BRAIN_VERSION } from "./brain";
+import { brainSettings } from "./settings";
+import { runA01, evidenceLines, NATIVE_VERSION } from "./native";
 
 export async function a01BrainPlan(h: HandlerCtx): Promise<AgentOutput | null> {
   const s = await h.db(brainSettings);
   if (!s.enabled) return null;
-  const text = String(h.task.input_json.request ?? "").slice(0, 3000);
+  const text = String(h.task.input_json.request ?? "").slice(0, 4000);
   const threadId = typeof h.task.input_json.thread_id === "string" ? h.task.input_json.thread_id : null;
-  const t = await think(h, text);
-  if (!t.plan) return null;
-  const plan = t.plan;
-  const checked = await h.db((c) => checkPlan(c, plan, text, t.ctx._status));
-  const ev = await h.db((c) => executePlan(c, h, checked.steps, { request: text, threadId }));
-  await h.db((c) => rememberDecisions(c, h.orgId, h.task.id, text, plan, ev));
-  const lines = renderBrief(plan, ev, checked.warnings);
-  const runs = ev.filter((e) => e.rootId && e.status === "done").map((e) => ({ rootId: e.rootId!, workflowId: e.workflowId!, params: {} as Record<string, unknown> }));
-  const approvals = ev.filter((e) => e.approvalId).map((e) => ({ id: e.approvalId!, description: e.detail, workflowId: e.workflowId }));
+  const r = await runA01(h, { mode: "assign", request: text, threadId });
+  // Việc giao Agent và phiếu duyệt: báo cáo nhận việc tự liệt kê (kèm link, hạn). Ở đây chỉ thêm các việc khác có bằng chứng.
+  const ev = evidenceLines(r.evidence.filter((e) => !e.rootId && !e.approvalId));
+  const lines = [...r.reply.split("\n"), ...(ev.length ? ["", ...ev] : [])];
+  const full = [...r.reply.split("\n"), "", ...evidenceLines(r.evidence)];
+  const runs = r.evidence.filter((e) => e.rootId && e.status === "done").map((e) => ({ rootId: e.rootId!, workflowId: e.workflowId!, params: {} as Record<string, unknown> }));
+  const approvals = r.evidence.filter((e) => e.approvalId).map((e) => ({ id: e.approvalId!, description: e.detail, workflowId: e.workflowId }));
   await h.db(async (c) => {
-    await saveArtifact(c, h, "a01_brain", "A01 — phân tích và quyết định", { version: BRAIN_VERSION, model: t.model, complexity: t.complexity, domains: t.domains, plan, checked: checked.steps.map((x) => ({ cap: x.cap.id, verdict: x.verdict, reason: x.reason, params: x.params })), evidence: ev, warnings: checked.warnings });
+    await saveArtifact(c, h, "a01_native", "A01 — phân tích và hành động", { version: NATIVE_VERSION, model: r.model, turns: r.turns, cost_vnd: r.costVnd, stop: r.stop, reply: r.reply, evidence: r.evidence,
+      tools: r.trace.map((x) => ({ name: x.name, input: x.input, ok: x.ok, ms: x.ms, result: x.result.slice(0, 1500) })) });
     await openAssignment(c, h.orgId, h.task.id, { request: text, runs, approvals, clarifications: [], notes: [], warnings: [], expert: lines });
   });
-  const acted = ev.filter((e) => ["done", "approval", "human", "duplicate"].includes(e.status)).length;
-  return out({
-    status: acted || plan.loai !== "giao_viec" ? "succeeded" : "needs_review",
-    summary: lines.join("\n").slice(0, 3800),
-    warnings: [...checked.warnings, ...ev.filter((e) => e.status === "failed").map((e) => e.detail)],
-    artifacts: [{ kind: "dag_plan", title: "Kế hoạch A01", body: { model: t.model, steps: checked.steps.map((x) => ({ cap: x.cap.id, verdict: x.verdict })) } }],
-  });
+  return out({ status: "succeeded", summary: full.join("\n").slice(0, 3800), warnings: r.trace.filter((x) => !x.ok).map((x) => `${x.name}: ${x.result.slice(0, 200)}`) });
 }

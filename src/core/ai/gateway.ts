@@ -209,7 +209,7 @@ async function resolveRoutes(c: PoolClient, i: GenerateInput<unknown>): Promise<
   return out;
 }
 
-interface Price {
+export interface Price {
   input_usd_per_mtok: string;
   output_usd_per_mtok: string;
   cache_read_usd_per_mtok: string | null;
@@ -407,7 +407,7 @@ export function providerHeaders(provider: string): Record<string, string> {
     : { authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ""}` };
 }
 
-async function postJson(url: string, headers: Record<string, string>, body: unknown, timeoutMs: number) {
+export async function postJson(url: string, headers: Record<string, string>, body: unknown, timeoutMs: number) {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {

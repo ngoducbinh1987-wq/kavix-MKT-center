@@ -15,11 +15,9 @@ import { CAPABILITIES, businessContext, site } from "./ceo_answer";
 import { authorName, postMessage, type Message } from "@/core/threads";
 import { createWorkflowRun, cancelTree } from "@/core/workflows";
 import { ictDate } from "@/lib/util";
-import { brainSettings, chooseModel } from "@/v32/brain";
-import { executiveContext } from "@/v32/context";
-import { CMO_PLAYBOOK } from "@/v32/knowledge";
+import { brainSettings } from "@/v32/settings";
 import { remember } from "@/v32/memory";
-import { complexity, detectDomains } from "@/v32/intent";
+import { runA01, evidenceLines } from "@/v32/native";
 
 const Action = z.object({
   loai: z.enum(["giao_viec", "chay_lai", "huy_viec", "ghi_nho"]),
@@ -78,16 +76,23 @@ export const a01Chat: Handler = async (h) => {
   const ctx = await h.db((c) => businessContext(c, h.orgId, ceoText, new Date(`${ictDate()}T00:00:00+07:00`)));
   const snap = await site(ceoText);
   const history = data.msgs.map((m) => ({ ai: authorName(m.author, data.users), loai: m.kind, luc: m.created_at, noi_dung: m.body.slice(0, m.kind === "report" ? 2500 : 1500) }));
-  // V3.2: bộ não mới bật → A01 đọc thêm số quảng cáo, phễu, bộ nhớ điều hành; việc khó dùng model mạnh nhất.
-  const brain = await h.db(brainSettings);
-  const lastText = last?.body ?? "";
-  const exec = brain.enabled ? await h.db(async (c) => { const { _status, ...x } = await executiveContext(c, h.orgId, ceoText.slice(-3000)); void _status; return x; }) : null;
-  const m = brain.enabled ? await h.db((c) => chooseModel(c, complexity(lastText, detectDomains(lastText)), brain)) : null;
+  // V3.2 Native: bộ não mới bật → Claude nguyên bản + ngữ cảnh đầy đủ + công cụ thật trả lời và làm luôn.
+  if ((await h.db(brainSettings)).enabled && last) {
+    const r = await runA01(h, { mode: "chat", request: last.body, threadId, history: history.slice(0, -1).map((x) => ({ ai: x.ai, noi_dung: x.noi_dung, luc: x.luc })),
+      extra: { chu_de: data.thread.subject, viec_ceo_giao_trong_trao_doi: data.asg, viec_lien_quan: data.rel.map((x) => ({ task_id: x.id, agent: x.agent_id, viec: x.title, trang_thai: x.status, ly_do: x.reason })) } });
+    const ev = evidenceLines(r.evidence);
+    const body = [r.reply, ...(ev.length ? ["", ...ev] : [])].join("\n").trim() || "Em đã nhận tin của anh.";
+    await h.db(async (c) => {
+      await postMessage(c, { orgId: h.orgId, threadId, author: "agent:A01", body, meta: { actions: r.evidence.map((e) => e.detail), model: r.model, cost_vnd: Math.round(r.costVnd) } });
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'agent:A01','chat.reply','thread',$2,$3)",
+        [h.orgId, threadId, JSON.stringify({ message_id: messageId, actions: r.evidence.map((e) => e.detail), native: true })]);
+    });
+    return out({ status: "succeeded", summary: body.slice(0, 3000) });
+  }
   const gen = await h.llm({
-    tier: "strong", routeOverride: m?.routeOverride, maxTokens: m?.deep ? 5000 : 2500, maxInputTokens: exec ? 24_000 : undefined,
-    staticContext: exec ? `${MARKETING_EXPERT}\n\n${CMO_PLAYBOOK}` : MARKETING_EXPERT, instructions: INSTRUCTIONS,
+    tier: "strong", maxTokens: 2500, staticContext: MARKETING_EXPERT, instructions: INSTRUCTIONS,
     data: { chu_de: data.thread.subject, viec_ceo_giao: data.asg, viec_lien_quan: data.rel.map((r) => ({ ma: r.code, agent: r.agent_id, viec: r.title, trang_thai: r.status, ly_do: r.reason })),
-      lich_su_trao_doi: history, nang_luc: CAPABILITIES, ...ctx, hien_trang_website: snap, ...(exec ? { du_lieu_dieu_hanh: exec } : {}) },
+      lich_su_trao_doi: history, nang_luc: CAPABILITIES, ...ctx, hien_trang_website: snap },
     schema: ChatReply, toolName: "chat_reply",
     mock: (): ChatReplyT => ({ tra_loi: "Em đã nhận ý kiến của anh và xử lý ngay.", hanh_dong: /chạy lại|làm lại/i.test(last?.body ?? "") && data.rel[0] ? [{ loai: "chay_lai", viec: data.rel[0].code, noi_dung: last!.body }] : [] }),
   });

@@ -15,7 +15,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   let u;
   try { u = await requireAction("integration.manage"); } catch { return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 }); }
-  const p = z.object({ batch: z.string().regex(/^[a-z0-9._-]{3,60}$/i), cases: z.array(z.string().max(10)).max(80).optional(), contestants: z.array(z.enum(["a01", "legacy", "direct"])).min(1).max(3).optional() }).safeParse(await req.json().catch(() => null));
+  const p = z.object({ batch: z.string().regex(/^[a-z0-9._-]{3,60}$/i), cases: z.array(z.string().max(10)).max(80).optional(), contestants: z.array(z.enum(["a01", "direct"])).min(1).max(2).optional() }).safeParse(await req.json().catch(() => null));
   if (!p.success) return NextResponse.json({ error: "INVALID" }, { status: 400 });
   const n = await db(u, (c) => startExam(c, u.orgId, { batch: p.data.batch, caseIds: p.data.cases, contestants: p.data.contestants, by: `user:${u.userId}` }));
   return NextResponse.json({ created: n });
