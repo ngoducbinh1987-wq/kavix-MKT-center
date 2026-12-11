@@ -186,9 +186,9 @@ export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMess
     const v = await step(`đưa video ${a.name} lên Meta`, () => uploadVideo(cfg, act, a.name, bytes, f));
     const limit = Date.now() + (deps.videoWaitMs ?? 120_000);
     for (;;) {
-      const s = await step(`kiểm tra video ${a.name}`, () => graph<{ status?: { video_status?: string; processing_phase?: { status?: string; errors?: { message?: string }[] } } }>(cfg.token, "GET", v.id, { fields: "status" }, f));
+      const s = await step(`kiểm tra video ${a.name}`, () => graph<{ status?: { video_status?: string } }>(cfg.token, "GET", v.id, { fields: "status" }, f));
       if (s.status?.video_status === "ready") break;
-      if (s.status?.video_status === "error") throw new Error(`Meta báo lỗi xử lý video ${a.name}: ${(s.status.processing_phase?.errors ?? []).map((e) => e.message).join("; ") || "không rõ"}. Đã tạo: ${JSON.stringify(done)}`);
+      if (s.status?.video_status === "error") throw new Error(`Meta báo lỗi xử lý video ${a.name} (${bytes.length} byte, đầu file ${bytes.subarray(4, 12).toString("latin1")}): ${JSON.stringify(s.status).slice(0, 400)}. Đã tạo: ${JSON.stringify(done)}`);
       if (Date.now() > limit) throw new Error(`Video ${a.name} chưa xử lý xong (thử lại sau). Đã tạo: ${JSON.stringify(done)}`);
       await sleep(5_000);
     }
