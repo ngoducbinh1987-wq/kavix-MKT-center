@@ -97,6 +97,23 @@ export async function metaAddAudienceHashes(cfg: MetaAdsConfig, audienceId: stri
   return received;
 }
 
+/** Thay TOÀN BỘ thành viên đối tượng bằng danh sách mới (Meta "usersreplace"): khách bị gỡ khỏi tệp (vd. xuống hạng Loại) cũng bị gỡ trên Meta. */
+export async function metaReplaceAudienceHashes(cfg: MetaAdsConfig, audienceId: string, hashes: string[], f: Fetch = fetch) {
+  if (!/^\d{5,}$/.test(audienceId)) throw new Error("Mã đối tượng không hợp lệ");
+  if (!hashes.length || hashes.some((h) => !/^[0-9a-f]{64}$/.test(h))) throw new Error("Chỉ gửi mã băm SHA-256, không rỗng");
+  const session = Math.floor(Math.random() * 9e15) + 1;
+  const batches = Math.ceil(hashes.length / 10_000);
+  let received = 0;
+  for (let i = 0; i < batches; i++) {
+    const r = await graph<{ num_received?: number }>(cfg.token, "POST", `${audienceId}/usersreplace`, {
+      session: JSON.stringify({ session_id: session, batch_seq: i + 1, last_batch_flag: i === batches - 1, estimated_num_total: hashes.length }),
+      payload: JSON.stringify({ schema: "PHONE", data: hashes.slice(i * 10_000, (i + 1) * 10_000) }),
+    }, f);
+    received += Number(r.num_received ?? 0);
+  }
+  return received;
+}
+
 export async function metaCreateLookalike(cfg: MetaAdsConfig, originId: string, f: Fetch = fetch) {
   return graph<{ id: string }>(cfg.token, "POST", `act_${cfg.adAccountId}/customaudiences`, {
     name: "KMC — Tương tự 1% VN: nhà thầu & NCC PCCC", subtype: "LOOKALIKE", origin_audience_id: originId,

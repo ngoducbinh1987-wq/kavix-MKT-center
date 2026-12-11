@@ -3,7 +3,7 @@ import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste, proposeMessagingWaste } from "./waste";
-import { adProblems, ensureMetaAudiences, fetchAdMedia, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, metaPagePostVideo, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
+import { adProblems, ensureMetaAudiences, fetchAdMedia, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, metaPagePostVideo, metaReplaceAudienceHashes, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
 import { messagesSummary } from "./meta_messages_library";
 import type { PoolClient } from "pg";
 import { researchAndPrepare } from "./research";
@@ -166,6 +166,25 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
       await save(st);
       await c.query(`insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:ads','meta.delete_paused_ads','campaign',$2,$3)`,
         [orgId, st.campaign_id, JSON.stringify({ by: del.by, ids: del.ids, done: del.done ?? [], error: del.error ?? null })]);
+    }
+    // Đồng bộ tệp với data chung (CEO 11/12 16:16: Vàng + Bạc + Đồng, bỏ Loại): tệp đổi, hoặc mỗi 24 giờ → thay toàn bộ trên Meta.
+    const au = st.audiences ?? {};
+    if (au.seed && au.exclude) {
+      const cur = (await c.query(`select (select count(*) from kmc.ad_audience_hashes('seed'))::int seed, (select count(*) from kmc.ad_audience_hashes('exclude'))::int exclude,
+                                         md5(coalesce((select string_agg(h, ',') from kmc.ad_audience_hashes('seed') h), '') || '|' || coalesce((select string_agg(h, ',') from kmc.ad_audience_hashes('exclude') h), '')) sig`)).rows[0];
+      const sync = (au as AudienceState & { sync?: { sig?: string; at?: string; error?: string } }).sync ?? {};
+      const stale = !sync.at || now.getTime() - new Date(sync.at).getTime() > 24 * 3600_000;
+      if (sync.sig !== cur.sig || stale) {
+        try {
+          for (const key of ["seed", "exclude"] as const) {
+            const hashes = (await c.query("select h from kmc.ad_audience_hashes($1) h", [key])).rows.map((r) => r.h as string);
+            if (hashes.length) await metaReplaceAudienceHashes(m, au[key]!, hashes);
+          }
+          (au as AudienceState & { sync?: object }).sync = { sig: cur.sig, at: now.toISOString(), seed: cur.seed, exclude: cur.exclude };
+          au.uploaded = { seed: cur.seed, exclude: cur.exclude };
+        } catch (e) { (au as AudienceState & { sync?: object }).sync = { ...sync, error: (e as Error).message.slice(0, 300), tried: now.toISOString() }; }
+        st.audiences = au; await save(st);
+      }
     }
     // Đăng bài quảng cáo (video + nội dung) lên trang như bài thường — một lần, theo lệnh CEO, tôn trọng nút dừng khẩn cấp mạng xã hội.
     const pp = (st as St & { page_post?: { title: string; text: string; video_url: string; by: string; url?: string; error?: string } }).page_post;

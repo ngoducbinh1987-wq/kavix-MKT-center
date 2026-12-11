@@ -1,7 +1,7 @@
 /* KMC V3.1 — chiến dịch tin nhắn Meta (nhà thầu & NCC PCCC). Không cần Postgres; Meta là máy chủ giả (không gọi ra ngoài, không chi tiền). */
 import { describe, it, expect } from "vitest";
 import type { PoolClient } from "pg";
-import { normalizeVnPhone, hashPhone, validateMessagesPlan, metaCreateMessagesCampaign, metaAddMessagesAds, ensureMetaAudiences, messagesDailyTotal, type MetaMessagesPlan } from "@/v31/ads/meta_messages";
+import { normalizeVnPhone, hashPhone, validateMessagesPlan, metaCreateMessagesCampaign, metaAddMessagesAds, metaReplaceAudienceHashes, ensureMetaAudiences, messagesDailyTotal, type MetaMessagesPlan } from "@/v31/ads/meta_messages";
 import { pcccMessagesPlan, messagesSummary } from "@/v31/ads/meta_messages_library";
 import { findMessagingWaste } from "@/v31/ads/waste";
 import type { MetaAdsConfig } from "@/v31/ads/meta";
@@ -141,5 +141,17 @@ describe("Meta tin nhắn — thay video lỗi", () => {
     const r = await metaAddMessagesAds(cfg, { type: "messages_add_ads", campaign_id: "30001", adset_ids: ["30002", "30003"], ads: [ad], pause_ad_ids: ["40001", "40002"] }, g, { fetchImage: async () => Buffer.from("x"), fetchVideo: async () => Buffer.from("v"), sleep: async () => {} });
     expect(r.ads).toHaveLength(2);
     expect(calls.filter((c) => c.body.status === "PAUSED").map((c) => c.path)).toEqual(["40001", "40002"]);
+  });
+});
+
+describe("Meta tin nhắn — thay toàn bộ tệp", () => {
+  it("usersreplace theo lô, cờ lô cuối, chỉ mã băm", async () => {
+    const { f, calls } = fakeMeta();
+    const hs = Array.from({ length: 12_000 }, (_, i) => hashPhone(`8498${String(i).padStart(7, "0")}`));
+    await metaReplaceAudienceHashes(cfg, "20001", hs, f);
+    const rs = calls.filter((c) => c.path.endsWith("/usersreplace")).map((c) => JSON.parse(c.body.session));
+    expect(rs.map((s) => [s.batch_seq, s.last_batch_flag])).toEqual([[1, false], [2, true]]);
+    expect(new Set(rs.map((s) => s.session_id)).size).toBe(1);
+    await expect(metaReplaceAudienceHashes(cfg, "20001", ["84986497465"], f)).rejects.toThrow(/mã băm/);
   });
 });
