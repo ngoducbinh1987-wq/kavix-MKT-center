@@ -53,7 +53,7 @@ export function validateMessagesPlan(p: MetaMessagesPlan, needAudiences = true) 
   if (p.type !== "messages") throw new Error("Kế hoạch không phải quảng cáo tin nhắn");
   if (!(p.ageMin >= 18 && p.ageMax <= 65 && p.ageMin < p.ageMax)) throw new Error("Độ tuổi không hợp lệ");
   if (!p.adsets.length || p.adsets.length > 4) throw new Error("Cần 1–4 nhóm quảng cáo");
-  for (const s of p.adsets) if (!(s.dailyBudgetVnd >= 20_000)) throw new Error(`Nhóm "${s.name}": ngân sách ngày tối thiểu 20.000 đ`);
+  for (const s of p.adsets) if (!(s.dailyBudgetVnd >= 26_000)) throw new Error(`Nhóm "${s.name}": ngân sách ngày tối thiểu 26.000 đ (Meta yêu cầu 25.975 đ)`);
   if (!p.ads.length || p.ads.length > 6) throw new Error("Cần 1–6 mẫu quảng cáo");
   for (const a of p.ads) {
     if (!MEDIA_HOSTS.test(a.mediaUrl) || (a.thumbUrl && !MEDIA_HOSTS.test(a.thumbUrl))) throw new Error(`Mẫu "${a.name}": video/ảnh phải thuộc kavix.vn hoặc kavix-mkt-center.vercel.app`);
@@ -221,7 +221,7 @@ export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMess
       targeting: JSON.stringify({
         geo_locations: { countries: p.countries }, age_min: p.ageMin, age_max: p.ageMax,
         custom_audiences: [{ id: audienceId }], excluded_custom_audiences: [{ id: p.audiences!.exclude }],
-        publisher_platforms: ["facebook"], facebook_positions: ["feed", "video_feeds"],
+        publisher_platforms: ["facebook"], facebook_positions: ["feed"], // "video_feeds" đã bị Meta bỏ ở API mới
         targeting_automation: { advantage_audience: 0 }, // giữ đúng tệp nhà thầu / tương tự, không để Meta tự mở rộng
       }),
     }, f));

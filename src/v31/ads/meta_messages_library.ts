@@ -5,7 +5,7 @@
 import type { MetaMessagesPlan } from "./meta_messages";
 
 const MEDIA = "https://kavix-mkt-center.vercel.app/ads-media";
-export const META_MESSAGES_DAILY = { seed: 25_000, lookalike: 50_000 }; // tổng 75.000 đ/ngày
+export const META_MESSAGES_DAILY = { seed: 26_000, lookalike: 49_000 }; // Meta: tối thiểu 25.975 đ/nhóm // tổng 75.000 đ/ngày
 
 const TEXT_LIST = [
   "Nhà thầu, nhà cung cấp thiết bị PCCC cần cáp chống cháy giá tốt, có hàng nhanh?",

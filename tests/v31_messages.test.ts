@@ -62,7 +62,7 @@ describe("Meta tin nhắn — tạo chiến dịch (giả lập)", () => {
     const firstCamp = calls.indexOf(camp);
     expect(calls.findIndex((c) => c.path.endsWith("/advideos"))).toBeLessThan(firstCamp);
     const sets = calls.filter((c) => c.path.endsWith("/adsets"));
-    expect(sets.map((s) => s.body.daily_budget)).toEqual(["25000", "50000"]);
+    expect(sets.map((s) => s.body.daily_budget)).toEqual(["26000", "49000"]);
     for (const s of sets) {
       expect(s.body).toMatchObject({ optimization_goal: "CONVERSATIONS", destination_type: "MESSENGER" });
       expect(JSON.parse(s.body.targeting).excluded_custom_audiences).toEqual([{ id: "202" }]);
