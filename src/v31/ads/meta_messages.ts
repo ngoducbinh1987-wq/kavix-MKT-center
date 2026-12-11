@@ -266,6 +266,7 @@ export async function metaCampaignAds(cfg: MetaAdsConfig, campaignId: string, f:
 export function adProblems(ads: MetaAdStatus[]): string[] {
   const out: string[] = [];
   for (const a of ads) {
+    if (a.configured_status === "PAUSED" || a.configured_status === "ARCHIVED") continue; // đã tắt (vd. video lỗi đã thay) → không báo lại
     const why = [...(a.issues_info ?? []).map((i) => i.error_message || i.error_summary || ""), ...Object.values(a.ad_review_feedback?.global ?? {})].filter(Boolean);
     if (why.length || ["DISAPPROVED", "WITH_ISSUES"].includes(a.effective_status ?? "")) out.push(`${a.name} [${a.effective_status}]: ${why.join("; ") || "Meta không ghi lý do"}`);
   }
