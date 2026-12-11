@@ -244,3 +244,19 @@ export interface MetaAccountInfo { account_status?: number; disable_reason?: num
 export async function metaAccountInfo(cfg: MetaAdsConfig, f: Fetch = fetch): Promise<MetaAccountInfo> {
   return graph<MetaAccountInfo>(cfg.token, "GET", `act_${cfg.adAccountId}`, { fields: "account_status,disable_reason,balance,amount_spent,spend_cap,currency,funding_source_details" }, f);
 }
+
+/** Tình trạng từng quảng cáo của chiến dịch (chỉ đọc): trạng thái hiệu lực, lỗi, phản hồi duyệt của Meta. */
+export interface MetaAdStatus { id: string; name: string; effective_status?: string; configured_status?: string; issues_info?: { error_message?: string; error_summary?: string; level?: string }[]; ad_review_feedback?: { global?: Record<string, string> } }
+export async function metaCampaignAds(cfg: MetaAdsConfig, campaignId: string, f: Fetch = fetch): Promise<MetaAdStatus[]> {
+  if (!/^\d{5,}$/.test(campaignId)) throw new Error("Mã chiến dịch không hợp lệ");
+  const r = await graph<{ data?: MetaAdStatus[] }>(cfg.token, "GET", `${campaignId}/ads`, { fields: "name,effective_status,configured_status,issues_info,ad_review_feedback", limit: "50" }, f);
+  return r.data ?? [];
+}
+export function adProblems(ads: MetaAdStatus[]): string[] {
+  const out: string[] = [];
+  for (const a of ads) {
+    const why = [...(a.issues_info ?? []).map((i) => i.error_message || i.error_summary || ""), ...Object.values(a.ad_review_feedback?.global ?? {})].filter(Boolean);
+    if (why.length || ["DISAPPROVED", "WITH_ISSUES"].includes(a.effective_status ?? "")) out.push(`${a.name} [${a.effective_status}]: ${why.join("; ") || "Meta không ghi lý do"}`);
+  }
+  return out;
+}

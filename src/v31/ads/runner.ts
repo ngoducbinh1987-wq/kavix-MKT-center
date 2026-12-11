@@ -3,7 +3,7 @@ import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste, proposeMessagingWaste } from "./waste";
-import { ensureMetaAudiences, metaAccountInfo, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
+import { adProblems, ensureMetaAudiences, metaAccountInfo, metaCampaignAds, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
 import { messagesSummary } from "./meta_messages_library";
 import type { PoolClient } from "pg";
 import { researchAndPrepare } from "./research";
@@ -140,6 +140,19 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
          select $1, u.id, 'approval_needed', 'Tài khoản quảng cáo Meta chưa chạy được', $2, '/ads', $3 || ':' || u.id
            from kmc.users u where u.status = 'active' and u.role = 'ceo' on conflict do nothing`,
         [orgId, `Trạng thái tài khoản ${i.account_status}${i.funding_source_details ? "" : ", chưa có phương thức thanh toán"}. Quảng cáo tin nhắn sẽ không phân phối cho tới khi xử lý.`, `meta-account:${ictDate(now)}`]);
+    }
+    // Mỗi 30 phút đọc trạng thái từng quảng cáo (đang duyệt / bị từ chối / có lỗi) để KMC và CEO biết ngay.
+    const ap = (await c.query("select value from kmc.org_settings where key = 'meta_messages_ads'")).rows[0]?.value as { at?: string; problems?: string[] } | undefined;
+    if (st.campaign_id && (!ap?.at || now.getTime() - new Date(ap.at).getTime() > 30 * 60_000)) {
+      const ads = await metaCampaignAds(m, st.campaign_id).catch((e) => ({ error: (e as Error).message.slice(0, 300) }));
+      const problems = Array.isArray(ads) ? adProblems(ads) : [];
+      await c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'meta_messages_ads',$2,'approved','system:ads')
+                     on conflict (org_id, key) do update set value = excluded.value, updated_at = now()`, [orgId, JSON.stringify({ at: now.toISOString(), ads, problems })]);
+      if (problems.length && problems.join("|") !== (ap?.problems ?? []).join("|")) await c.query(
+        `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+         select $1, u.id, 'approval_needed', 'Meta báo lỗi quảng cáo tin nhắn', $2, '/ads/facebook', $3 || ':' || u.id
+           from kmc.users u where u.status = 'active' and u.role in ('ceo','admin') on conflict do nothing`,
+        [orgId, problems.join("\n").slice(0, 1500), `meta-ad-issue:${now.toISOString().slice(0, 13)}`]);
     }
     return { stage: st.stage };
   }
