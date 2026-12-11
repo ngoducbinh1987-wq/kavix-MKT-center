@@ -99,6 +99,16 @@ describe("Sheet và CRM đọc điểm", () => {
     expect(rows[0]).toHaveProperty("quality_score");
     expect(rows[0]).toHaveProperty("quality_tier");
   });
+  it("0038: nhóm do AI đoán không vào tệp quảng cáo Meta tới khi Sales xác nhận", async () => {
+    await add("0900000026", { customer_group: "Nhà thầu ELV / IT" });
+    await asOwner(orgId, (c) => c.query("update kmc.customer_master set industry_note = 'AI đoán (chờ sale xác nhận): FPT' where phone = '0900000026'"));
+    const seed = async () => asOwner(orgId, async (c) => (await c.query("select h from kmc.ad_audience_hashes('seed') h")).rows.map((x) => x.h as string));
+    const h = createHash("sha256").update("84900000026").digest("hex");
+    expect(await seed()).not.toContain(h);
+    await push([{ phone: "0900000026", industry_note: "FPT – tích hợp hệ thống (sale đã xác nhận)" }]);
+    expect(await seed()).toContain(h);
+    expect((await q("0900000026")).quality_tier).toBe("Đồng"); // nhóm ELV 25 điểm
+  });
   it("CRM đọc được hạng khách", async () => {
     const s = await withOrg(ctxOf(orgId), (c) => findSharedCustomer(c, { phone: "0900000024" }));
     expect(s).toMatchObject({ quality_tier: expect.any(String) });
