@@ -11,7 +11,7 @@ Cập nhật: 11/12/2026 22:30 (giờ Việt Nam). Branch: `claude/project-threa
 - Kiểm chứng 12 câu hỏi subscription với nguồn chính thức → P0_AUDIT §3.
 
 ## Đang chờ CEO (blocker)
-1. Quyết D-002 (A01 qua Max/Claude Code), D-003 (A02 qua OpenAI API), D-004 (fallback).
+1. D-002, D-003 đã duyệt 11/12 22:09. Còn D-004 (fallback khi hết quota Max).
 2. Quyền VPS Paperclip/n8n: SSH cho phiên làm việc, hoặc CEO tự chạy script cài.
 3. CEO tự chạy `claude setup-token` trên VPS (không gửi token qua chat).
 4. `OPENAI_API_KEY` nếu duyệt D-003.
