@@ -212,6 +212,8 @@ describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
     expect(metaAutoRef("Đã phát hiện và thu thập thông tin về khách hàng tiềm năng")).toBe("meta:notice");
     expect(metaAutoRef("Bùi Thành Tín đã trả lời một quảng cáo.")).toBe("meta:notice");
     expect(metaAutoRef("Chào Bùi! Chúng tôi có thể giúp gì cho bạn?")).toBe("meta:auto");
+    expect(metaAutoRef("Kavix cảm ơn anh/chị đã liên hệ. Anh/Chị vui lòng để lại số điện thoại, tên công ty và mặt hàng quan tâm, sẽ có bạn phụ trách kinh doanh của Kavix liên hệ và tư vấn anh/chị trong thời gian ngắn nhất.")).toBe("meta:auto");
+    expect(metaAutoRef("Kavix cảm ơn anh đã liên hệ, em gửi báo giá ngay ạ")).toBeNull();
     expect(metaAutoRef("Chào anh, anh quan tâm sản phẩm cáp nào bên em ah")).toBeNull();
     expect(metaAutoRef("Bạn cho xin sdt, tên công ty để sales bên mình gửi báo giá nhé")).toBeNull();
     const t = await newConv("Chào shop, cho mình hỏi cáp chống cháy 2x1.5 có giao Hà Nội không?");
