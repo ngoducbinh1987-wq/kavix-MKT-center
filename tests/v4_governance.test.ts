@@ -133,3 +133,29 @@ describe("V4 SOP, Skills, A12", () => {
     } finally { delete process.env.AI_MODE; }
   });
 });
+
+describe("V4 cổng công cụ A01", () => {
+  it("A01 tạo + chuyển nhiệm vụ qua cổng; có nhật ký; chống trùng phiên; kill switch chặn; kết thúc ghi sổ subscription một lần", async () => {
+    const { runTool, finishRun, toolCatalog } = await import("@/v4/a01_api");
+    const names = toolCatalog(orgId).map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["xem_quang_cao", "xem_crm", "tao_nhiem_vu", "chuyen_trang_thai", "xin_kiem_soat", "xem_nhiem_vu"]));
+    const call = (name: string, input: Record<string, unknown>) => runTool(orgId, name, { run_id: "run-poc-1", issue_id: "iss-1", input });
+    const r = await call("tao_nhiem_vu", { ...item({ idempotency_key: "api-1", fast_track: true }), owner: undefined });
+    expect(r.ok, r.error).toBe(true);
+    const id = (r.result as { id: string }).id;
+    expect((await call("chuyen_trang_thai", { id, trang_thai: "EXECUTING" })).error).toMatch(/không hợp lệ/);
+    expect((await call("chuyen_trang_thai", { id, trang_thai: "READY" })).ok).toBe(true);
+    const sessions = await as(A01, async (c) => (await c.query("select status from kmc.tasks where idempotency_key = 'v4:a01:run-poc-1'")).rows);
+    expect(sessions).toEqual([{ status: "running" }]);
+    const logs = await as(A01, async (c) => Number((await c.query("select count(*) n from kmc.audit_logs where action = 'v4.a01.tool' and target_id = 'run-poc-1'")).rows[0].n));
+    expect(logs).toBe(3);
+    await as(CEO, (c) => c.query("update kmc.control_flags set active = true, reason = 'test' where scope = 'all'"));
+    try { expect((await call("xem_nhiem_vu", {})).error).toMatch(/Dừng khẩn cấp/); }
+    finally { await as(CEO, (c) => c.query("update kmc.control_flags set active = false where scope = 'all'")); }
+    const f = { run_id: "run-poc-1", summary: "PoC", status: "succeeded" as const, model: "claude-opus-5-5", input_tokens: 1200, output_tokens: 300, duration_ms: 5000 };
+    expect(await finishRun(orgId, f)).toMatchObject({ ok: true });
+    expect(await finishRun(orgId, f)).toMatchObject({ ok: true, duplicate: true });
+    const led = await as(A01, async (c) => (await c.query("select mode, cost_vnd::float cost, input_tokens from kmc.llm_calls where request_hash = 'run:run-poc-1'")).rows);
+    expect(led).toEqual([{ mode: "subscription", cost: 0, input_tokens: 1200 }]);
+  });
+});

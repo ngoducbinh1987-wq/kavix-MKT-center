@@ -1,27 +1,24 @@
 # KMC V4.0 — Tiến độ (đọc file này đầu tiên khi tiếp tục)
 
-Cập nhật: 11/12/2026 22:30 (giờ Việt Nam). Branch: `claude/project-thread-5fhpqs`.
+Cập nhật: 13/12/2026 09:20 (giờ Việt Nam). Branch: `claude/project-thread-5fhpqs`. Chưa có gì lên production.
 
 ## Đang ở đâu
-**P0 — Audit và Subscription-First.** Audit + kiểm chứng xong. PoC bị chặn bởi quyền truy cập và quyết định CEO.
+P0 xong phần audit/kiểm chứng; PoC chờ VPS. P1 và P2 đã làm phần code không cần quyền truy cập; kiểm thử 373/373 đạt (11 test V4 mới).
 
 ## Đã xong
-- docs/v4: MASTER_SPEC, ARCHITECTURE, IMPLEMENTATION, ACCEPTANCE, DECISIONS, PROGRESS, P0_AUDIT; CLAUDE.md gốc repo.
-- Audit production (chỉ đọc) + chi phí AI thật: 709.410 đ / 703 lượt (06–11/12), 100% Anthropic API trả phí.
-- Kiểm chứng 12 câu hỏi subscription với nguồn chính thức → P0_AUDIT §3.
+- P0: docs v4, audit production (chỉ đọc), kiểm chứng subscription (P0_AUDIT.md). CEO duyệt D-002 (A01 = Max qua Claude Code), D-003 (A02 = OpenAI API).
+- P2: migration 0041 (+ rollback): `work_items` 12 trạng thái + cổng kiểm soát bằng trigger, `work_item_log`, `sops`, `skills_registry`, `audit_findings` (chỉ thêm), chế độ sổ `subscription`.
+- P2: 12 SOP (`src/v4/sops.ts`, nháp chờ CEO), 12 Skill (`src/v4/skills.ts`, xuất `deploy/v4/a01/.claude/skills`), `seedV4`.
+- P1: A02 = A12 (`src/v4/a02.ts`): đọc dữ liệu gốc, PASS/REVISE/BLOCK, tối đa 1 vòng sửa, không khả dụng → CEO.
+- P1: cổng công cụ A01 `/api/v4/a01/tools`, `/tools/[name]`, `/finish` (`src/v4/a01_api.ts`) + MCP proxy `deploy/v4/kmc-mcp.mjs`.
+- P1: script cài VPS `deploy/v4/install-a01.sh` + hướng dẫn `docs/v4/HUONG_DAN_VPS.md`.
 
-## Đang chờ CEO (blocker)
-1. D-002, D-003 đã duyệt 11/12 22:09. Còn D-004 (fallback khi hết quota Max).
-2. Quyền VPS Paperclip/n8n: SSH cho phiên làm việc, hoặc CEO tự chạy script cài.
-3. CEO tự chạy `claude setup-token` trên VPS (không gửi token qua chat).
-4. `OPENAI_API_KEY` nếu duyệt D-003.
+## Đang chờ
+1. CEO duyệt: áp migration 0041 + seed + trần A02 lên production, triển khai bản V4 lên Vercel (Bước 1–2 hướng dẫn).
+2. CEO chạy Bước 3–5 trên VPS/Paperclip (script, setup-token, tạo agent).
+3. OPENAI_API_KEY: CEO báo đã cấp 13/12 (chưa kiểm được cho tới khi bản V4 chạy).
+4. D-004 (fallback hết quota Max), D-009 (duyệt 12 SOP).
 
-## Bước tiếp theo (khi có quyền)
-1. Cài Claude Code trên VPS, tạo agent A01 `claude_local` trong Paperclip (giữ 7 vị trí cũ, paused).
-2. Vai trò DB chỉ đọc cho A01 (migration + rollback), công cụ KMC chỉ đọc.
-3. Chạy PoC: Paperclip → A01 đọc lead/ads → skill → việc n8n an toàn (ghi `automation_runs`) → A02 kiểm → ghi chi phí/evidence vào docs/v4/evidence/.
-4. Đo chi phí/nhiệm vụ, chốt P0, commit, sang P1.
-
-## Ghi chú cho phiên sau
-- Không đọc lại MASTER_SPEC toàn bộ; dùng bảng phân bổ trong IMPLEMENTATION.md.
-- PROGRESS.md gốc repo là tiến độ V3.1 — giữ nguyên.
+## Bước tiếp theo
+- Khi có quyền: PoC đầy đủ, bằng chứng vào docs/v4/evidence/, đóng P0.
+- Không cần quyền: P3 (chuẩn hóa n8n theo §XI, Deal Hunter 6 tầng, lịch 24/7), P4 (Dashboard 6 nhóm, Cost Center có dòng subscription).

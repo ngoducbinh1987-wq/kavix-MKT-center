@@ -43,8 +43,10 @@ Mỗi mục spec (§) được giao đúng một giai đoạn chính. Mỗi giai
 Nghiệm thu P0: PoC chạy thật với bằng chứng (run ID Paperclip, dòng `llm_calls`/`automation_runs`, kết quả A02) HOẶC CEO đã quyết phương án thay thế.
 
 ## P1 — Kiến trúc, Claude, GPT, Paperclip
-- [ ] Vai trò DB chỉ đọc cho A01, A02 (migration + rollback)
-- [ ] API công cụ KMC cho A01 (tái dùng `src/v32/tools.ts`), xác thực mã riêng, có policy check
+- [x] A01 không giữ quyền DB: cổng công cụ `/api/v4/a01/*` + MCP proxy `deploy/v4/kmc-mcp.mjs` (D-007)
+- [x] API công cụ KMC cho A01 (tái dùng `src/v32/tools.ts`), mã riêng, kill switch, trần 60 lượt/lượt chạy, nhật ký
+- [x] Script cài A01 trên VPS + hướng dẫn (`deploy/v4/install-a01.sh`, `docs/v4/HUONG_DAN_VPS.md`)
+- [x] A02 (A12) kiểm soát độc lập qua OpenAI API, PASS/REVISE/BLOCK, không khả dụng → CEO (`src/v4/a02.ts`)
 - [ ] Paperclip: agent A01 `claude_local`, agent A02; 7 vị trí cũ → paused (giữ cấu hình)
 - [ ] Gateway: tầng subscription/API/hoãn, quota "chưa xác định", circuit breaker, không tự sang API trả phí
 - [ ] Tắt gọi agent cũ thường ngày; tắt W26 thi tuyển trên production
@@ -52,11 +54,11 @@ Nghiệm thu P0: PoC chạy thật với bằng chứng (run ID Paperclip, dòng
 Nghiệm thu: A01 chạy 1 nhiệm vụ thật qua Paperclip; 0 lượt gọi agent cũ trong 24 giờ; test đạt.
 
 ## P2 — SOP, Skills, Governance
-- [ ] 12 SOP (đủ 18 mục cấu trúc) dạng dữ liệu (`kmc.sops`) + file docs
-- [ ] 12 Skill đủ 8 mục, nạp theo nhiệm vụ
-- [ ] State machine 12 trạng thái, bảng chuyển hợp lệ cưỡng chế bằng DB trigger
-- [ ] Policy engine (ngân sách, quyền, approval, chống trùng), A02 PASS/REVISE/BLOCK
-- [ ] A01 không sửa SOP/quyền (kiểm thử)
+- [x] 12 SOP (đủ 18 mục) dạng dữ liệu (`kmc.sops`, `src/v4/sops.ts`) — nháp, chờ CEO duyệt
+- [x] 12 Skill đủ 8 mục, nạp theo SOP (tối đa 3), xuất SKILL.md cho Claude Code
+- [x] State machine 12 trạng thái, bảng chuyển hợp lệ cưỡng chế bằng DB trigger
+- [x] Cổng ở DB: rủi ro cao cần A02 PASS, BLOCK cần CEO, việc cần CEO phải có CEO duyệt, COMPLETED cần bằng chứng, chống trùng, A01 không hạ rủi ro/nâng ngân sách
+- [x] A01 không sửa SOP/Skill/kết quả kiểm toán (kiểm thử)
 Nghiệm thu: chuyển trạng thái trái quy định bị chặn 100% trong test; nhiệm vụ rủi ro cao không thực thi khi chưa PASS.
 
 ## P3 — n8n, Marketing, CRM, Deal Hunter

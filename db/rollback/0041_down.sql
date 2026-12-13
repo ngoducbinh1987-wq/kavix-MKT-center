@@ -15,4 +15,8 @@ alter table kmc.agent_configs drop constraint if exists agent_configs_agent_id_c
 alter table kmc.agent_configs add constraint agent_configs_agent_id_check check (agent_id ~ '^A(0[1-9]|1[01])$');
 alter table kmc.tasks drop constraint if exists tasks_agent_id_check;
 alter table kmc.tasks add constraint tasks_agent_id_check check (agent_id ~ '^A(0[1-9]|1[01])$|^SYS$');
+-- Giữ dòng subscription làm lịch sử: đổi sang 'real' với chi phí 0 trước khi trả ràng buộc cũ
+update kmc.llm_calls set mode = 'real' where mode = 'subscription';
+alter table kmc.llm_calls drop constraint if exists llm_calls_mode_check;
+alter table kmc.llm_calls add constraint llm_calls_mode_check check (mode in ('real','batch','cache_hit','mock','blocked'));
 delete from kmc_meta.migrations where name = '0041_v4_governance.sql';

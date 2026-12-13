@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": ["mcp__kmc__*", "Read(./.claude/skills/**)", "Read(./CLAUDE.md)"],
+    "deny": ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "Read(~/.kmc-a01.env)", "Read(~/.claude/**)"]
+  },
+  "enableAllProjectMcpServers": true
+}

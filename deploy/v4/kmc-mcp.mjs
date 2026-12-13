@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+/* KMC V4 — MCP server (stdio, không phụ thuộc gói ngoài) chạy cạnh Claude Code của A01 trên VPS.
+   Chuyển lời gọi công cụ sang KMC: GET/POST {KMC_URL}/api/v4/a01/... với mã V4_A01_TOKEN.
+   A01 không có mật khẩu DB; mọi quyền/ngân sách/duyệt/chống trùng được kiểm ở KMC.
+   Biến: KMC_ENV_FILE (mặc định ~/.kmc-a01.env, quyền 600) chứa KMC_URL=… và V4_A01_TOKEN=…
+   Mã lượt chạy: PAPERCLIP_RUN_ID (Paperclip cấp) → nếu không có thì tự sinh một mã cho tiến trình này.
+   Tự kiểm: node kmc-mcp.mjs --selftest */
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+
+const envFile = process.env.KMC_ENV_FILE ?? `${homedir()}/.kmc-a01.env`;
+const cfg = {};
+try { for (const l of readFileSync(envFile, "utf8").split("\n")) { const m = l.match(/^([A-Z0-9_]+)=(.*)$/); if (m) cfg[m[1]] = m[2].trim(); } } catch { /* thiếu file → báo lỗi khi gọi */ }
+const URL_ = (cfg.KMC_URL ?? process.env.KMC_URL ?? "").replace(/\/+$/, "");
+const TOKEN = cfg.V4_A01_TOKEN ?? "";
+const RUN_ID = (process.env.PAPERCLIP_RUN_ID || `local-${new Date().toISOString().slice(0, 10)}-${randomUUID().slice(0, 8)}`).slice(0, 80);
+const ISSUE_ID = (process.env.PAPERCLIP_TASK_ID || process.env.PAPERCLIP_ISSUE_ID || "").slice(0, 80) || null;
+const STARTED = Date.now();
+
+async function kmc(method, path, body) {
+  if (!URL_ || TOKEN.length < 32) throw new Error(`Thiếu KMC_URL hoặc V4_A01_TOKEN trong ${envFile}`);
+  const r = await fetch(`${URL_}/api/v4/a01${path}`, { method, signal: AbortSignal.timeout(280_000),
+    headers: { authorization: `Bearer ${TOKEN}`, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`KMC ${method} ${path} → HTTP ${r.status}: ${t.slice(0, 200)}`);
+  return JSON.parse(t);
+}
+
+const FINISH = { name: "ket_thuc_luot", description: "Gọi MỘT lần ở cuối lượt làm việc: tóm tắt đã làm gì (chỉ việc có bằng chứng từ công cụ), việc chờ ai, rủi ro. KMC đóng phiên và ghi sổ.",
+  input_schema: { type: "object", properties: { tom_tat: { type: "string" }, ket_qua: { type: "string", enum: ["succeeded", "failed"] } }, required: ["tom_tat"], additionalProperties: false } };
+let catalog = null;
+async function tools() {
+  catalog ??= (await kmc("GET", "/tools")).tools;
+  return [...catalog, FINISH].map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema }));
+}
+async function call(name, args) {
+  if (name === FINISH.name) return kmc("POST", "/finish", { run_id: RUN_ID, summary: String(args.tom_tat ?? "").slice(0, 4000), status: args.ket_qua ?? "succeeded", duration_ms: Date.now() - STARTED });
+  return kmc("POST", `/tools/${encodeURIComponent(name)}`, { run_id: RUN_ID, issue_id: ISSUE_ID, input: args ?? {} });
+}
+
+if (process.argv.includes("--selftest")) {
+  try { const t = await tools(); console.log(`OK: ${t.length} công cụ từ ${URL_} (lượt ${RUN_ID})`); process.exit(0); }
+  catch (e) { console.error(`LỖI: ${e.message}`); process.exit(1); }
+}
+
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", async (line) => {
+  let msg; try { msg = JSON.parse(line); } catch { return; }
+  const { id, method, params } = msg;
+  if (id === undefined) return; // thông báo (notifications/*): không trả lời
+  try {
+    if (method === "initialize") return send({ jsonrpc: "2.0", id, result: { protocolVersion: params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "kmc", version: "4.0.0" } } });
+    if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });
+    if (method === "tools/list") return send({ jsonrpc: "2.0", id, result: { tools: await tools() } });
+    if (method === "tools/call") {
+      const out = await call(params?.name, params?.arguments);
+      const text = JSON.stringify(out.ok === false ? { loi: out.error, bang_chung: out.evidence } : (out.result ?? out)).slice(0, 12000);
+      return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError: out.ok === false } });
+    }
+    send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Không hỗ trợ ${method}` } });
+  } catch (e) {
+    send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: `Lỗi: ${e.message}` }], isError: true } });
+  }
+});

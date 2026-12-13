@@ -10,6 +10,10 @@ alter table kmc.agent_configs add constraint agent_configs_agent_id_check check 
 alter table kmc.tasks drop constraint if exists tasks_agent_id_check;
 alter table kmc.tasks add constraint tasks_agent_id_check check (agent_id ~ '^A(0[1-9]|1[012])$|^SYS$');
 
+-- Lượt chạy A01 bằng gói Claude Max (Claude Code trên VPS): ghi token/thời gian, chi phí biên 0 đ (phí gói tính riêng ở Cost Center)
+alter table kmc.llm_calls drop constraint if exists llm_calls_mode_check;
+alter table kmc.llm_calls add constraint llm_calls_mode_check check (mode in ('real','batch','cache_hit','mock','blocked','subscription'));
+
 create or replace function kmc.v4_actor() returns text language sql stable as $$ select coalesce(current_setting('app.actor', true), '') $$;
 alter function kmc.v4_actor() set search_path = kmc, pg_temp;
 
