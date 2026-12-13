@@ -99,11 +99,11 @@ describe("V4 SOP, Skills, A12", () => {
     const { SKILLS4, skillBody, skillsForSop } = await import("@/v4/skills");
     const { seedV4 } = await import("@/v4/seed");
     expect(SOPS.map((s) => s.sop_id)).toEqual(Array.from({ length: 12 }, (_, i) => `SOP-${String(i + 1).padStart(2, "0")}`));
-    expect(SKILLS4).toHaveLength(12);
+    expect(SKILLS4).toHaveLength(13); // 12 Skill V4 + Skill 13 Sales Execution (4.1)
     for (const k of SKILLS4) expect(skillBody(k)).toMatch(/## Cách làm\n\S/);
     expect(skillsForSop("SOP-03").map((s) => s.id)).toContain("google-ads");
     const a = await as("system:v4-seed", (c) => seedV4(c, orgId));
-    expect(a).toEqual({ sops: 12, skills: 12, a12: 1 });
+    expect(a).toEqual({ sops: 12, skills: 13, a12: 1 });
     expect(await as("system:v4-seed", (c) => seedV4(c, orgId))).toEqual({ sops: 0, skills: 0, a12: 0 });
     const st = await as(A01, async (c) => (await c.query("select status, count(*)::int n from kmc.sops where sop_id <> 'SOP-99' group by 1")).rows);
     expect(st).toEqual([{ status: "draft", n: 12 }]);
