@@ -94,7 +94,7 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
           out.cum_tu_tim_kiem_google = await levelRows(c, "google", "search_term", p, 25);
           out.nhom_facebook = await levelRows(c, "meta", "adgroup", p, 15);
           out.mau_quang_cao_facebook = await levelRows(c, "meta", "ad", p, 15);
-          out.tai_khoan_meta = (await c.query("select value from kmc.org_settings where key = 'meta_account'")).rows[0]?.value ?? null;
+          out.tai_khoan_meta = metaAccountView((await c.query("select value from kmc.org_settings where key = 'meta_account'")).rows[0]?.value);
           out.thay_doi_gan_day = (await c.query("select platform, kind, target_external_id, status, left(reason,160) ly_do, left(error,160) loi, created_at from kmc.ad_actions order by created_at desc limit 12")).rows;
         }
         return out;
@@ -330,4 +330,25 @@ async function adTool(c: PoolClient, t: ToolCtx, i: Record<string, unknown>, ev:
     }
   }
   return { tu_choi: "Hành động không hỗ trợ" };
+}
+
+/** Tài khoản Meta cho A01, đã diễn giải. "balance" của Meta là số chi CHƯA THANH TOÁN (nợ tới kỳ thanh toán), không phải số dư còn lại:
+ *  13/12/2026 A01 đọc balance 25.531 đ thành "số dư sắp hết" trong khi giới hạn chi tài khoản 820.033 đ, đã chi 145.878 đ (CEO đối chiếu Ads Manager). */
+export function metaAccountView(v: unknown): Record<string, unknown> | null {
+  if (!v || typeof v !== "object") return null;
+  const a = v as { at?: string; account_status?: number; disable_reason?: number; balance?: string; amount_spent?: string; spend_cap?: string; currency?: string; funding_source_details?: unknown; error?: string };
+  if (a.error) return { loi_doc_tai_khoan: a.error, doc_luc: a.at ?? null };
+  const num = (x?: string) => (x === undefined || x === null || x === "" ? null : Number(x));
+  const cap = num(a.spend_cap), spent = num(a.amount_spent);
+  return {
+    doc_luc: a.at ?? null,
+    trang_thai: a.account_status === 1 ? "đang hoạt động" : `không hoạt động (mã ${a.account_status ?? "N/A"}, lý do ${a.disable_reason ?? "N/A"})`,
+    co_phuong_thuc_thanh_toan: Boolean(a.funding_source_details),
+    gioi_han_chi_tai_khoan: cap && cap > 0 ? cap : "không đặt giới hạn",
+    da_chi_tinh_vao_gioi_han: spent,
+    con_lai_truoc_gioi_han: cap && cap > 0 && spent !== null ? Math.max(0, cap - spent) : "chưa xác định (không đặt giới hạn)",
+    chi_chua_thanh_toan: num(a.balance),
+    giai_thich: "chi_chua_thanh_toan (balance của Meta) là khoản đã chi chờ thanh toán, KHÔNG phải số dư còn lại. Chỉ cảnh báo hết tiền khi con_lai_truoc_gioi_han thấp hoặc trạng thái/phương thức thanh toán có vấn đề.",
+    tien_te: a.currency ?? "VND",
+  };
 }

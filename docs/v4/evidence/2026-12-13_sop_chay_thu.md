@@ -8,7 +8,7 @@ Nhật ký gốc: `kmc.work_items`, `kmc.work_item_log`, `kmc.audit_logs` (actio
 
 | SOP | Issue Paperclip | Nhiệm vụ KMC | Trạng thái | Việc A01 đã làm (theo nhật ký công cụ) |
 |---|---|---|---|---|
-| SOP-03/04 | KAV-76 (11:08), KAV-80 (11:26) | #5 | COMPLETED | Đọc số quảng cáo 7 ngày; Facebook 144.889 đ, 17 hội thoại (8.523 đ/hội thoại); hôm nay 24.502/100.000 đ. Không có lãng phí đủ căn cứ để dừng. Google 0 hiển thị từ 12/12, chưa đồng bộ. Cảnh báo số dư Meta 22.531 đ. Lượt KAV-76 chưa tạo nhiệm vụ (đã sửa mô tả routine). |
+| SOP-03/04 | KAV-76 (11:08), KAV-80 (11:26) | #5 | COMPLETED | Đọc số quảng cáo 7 ngày; Facebook 144.889 đ, 17 hội thoại (8.523 đ/hội thoại); hôm nay 24.502/100.000 đ. Không có lãng phí đủ căn cứ để dừng. Google 0 hiển thị từ 12/12, chưa đồng bộ. **Sai**: báo "số dư Meta 22.531 đ sắp hết" — đó là khoản chi chưa thanh toán (balance), còn lại trước giới hạn chi ~674.000 đ (CEO đối chiếu Ads Manager). Đã sửa công cụ xem_quang_cao. Lượt KAV-76 chưa tạo nhiệm vụ (đã sửa mô tả routine). |
 | SOP-05 | KAV-77 (11:11) | #2 | COMPLETED | Kết luận toàn bộ tín hiệu mới: 2 cơ hội thành lead (giao Sales tự động), ~28 theo dõi, ~14 bỏ qua. Tín hiệu mới quá 48 giờ: 35 → 0. Không liên hệ khách. |
 | SOP-06 | KAV-78 (11:20) | #3 | COMPLETED | Ghi bước tiếp theo + hạn cho 18/18 lead đang mở, giao Sales xử lý trước 15:00. Lead thiếu bước tiếp theo: 18 → 0. |
 | SOP-07 | KAV-79 (11:26) | #4 | COMPLETED | Đối soát tuần 07–13/12: Facebook 144.889 đ (6,2% trần tháng), Google 0 đ, AI tháng 744.102 đ (37,2% trần), phát sinh V4 0 đ. Ghi 12/12 vượt trần ngày 2.434 đ. |

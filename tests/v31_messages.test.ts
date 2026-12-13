@@ -171,3 +171,15 @@ describe("Meta hộp thư → lead CRM (SOP-06)", () => {
     expect((await metaPageConversations(cfg, new Date("2026-12-01"), ok)).map((x) => x.id)).toEqual(["t_1"]);
   });
 });
+
+describe("Tài khoản Meta cho A01 (13/12/2026: balance không phải số dư)", () => {
+  it("diễn giải spend_cap − amount_spent là phần còn lại; balance là chi chưa thanh toán", async () => {
+    const { metaAccountView } = await import("@/v32/tools");
+    const v = metaAccountView({ at: "2026-12-13T04:27:00Z", balance: "25531", spend_cap: "820033", amount_spent: "145878", currency: "VND", account_status: 1, funding_source_details: { type: 1 } })!;
+    expect(v.con_lai_truoc_gioi_han).toBe(674155);
+    expect(v.chi_chua_thanh_toan).toBe(25531);
+    expect(v.trang_thai).toBe("đang hoạt động");
+    expect(metaAccountView({ spend_cap: "0", amount_spent: "1000" })!.con_lai_truoc_gioi_han).toMatch(/chưa xác định/);
+    expect(metaAccountView(null)).toBeNull();
+  });
+});
