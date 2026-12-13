@@ -172,3 +172,18 @@ describe("V4 cổng công cụ A01", () => {
     expect(await finishRun(orgId, { ...f, run_id: "run-poc-empty" })).toMatchObject({ ok: true });
   });
 });
+
+describe("V4 máy chấm SOP (tiêu chí 1–7 bằng code)", () => {
+  it("SOP-03…07: mọi kích hoạt/quyền/công cụ/KPI/SLA/đầu ra trỏ tới cơ chế có thật, KPI chạy được", async () => {
+    const { scoreSopCode } = await import("@/v4/sop_score");
+    const { toolCatalog } = await import("@/v4/a01_api");
+    const tools = toolCatalog(orgId).map((t) => t.name);
+    for (const id of ["SOP-03", "SOP-04", "SOP-05", "SOP-06", "SOP-07"]) {
+      const r = await as(A01, (c) => scoreSopCode(c, id, tools));
+      expect(r.tru_diem.filter((x) => !x.startsWith("10:")), id).toEqual([]);
+      expect([1, 2, 3, 4, 5, 6, 7].map((k) => r.diem[k]), id).toEqual([10, 10, 10, 10, 10, 10, 10]);
+    }
+    const none = await as(A01, (c) => scoreSopCode(c, "SOP-99", tools));
+    expect(none.diem[1]).toBe(0);
+  });
+});
