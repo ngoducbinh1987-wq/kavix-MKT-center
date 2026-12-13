@@ -53,12 +53,13 @@ function v4Tools(orgId: string, db: <T>(fn: (c: PoolClient) => Promise<T>) => Pr
         ev.push({ tool: "chuyen_trang_thai", status: "done", detail: `WI-${r.code} → ${r.state}` });
         return r;
       } },
-    { name: "xin_kiem_soat", description: "Đưa nhiệm vụ (đang PLANNING, đã có kế hoạch) sang kiểm soát độc lập A02. Kết quả: PASS → duyệt/CEO; REVISE → sửa một lần; BLOCK hoặc A02 không khả dụng → CEO quyết.",
+    { name: "xin_kiem_soat", description: "Đưa nhiệm vụ (đang PLANNING, đã có kế hoạch) sang kiểm soát độc lập A02. Bắt buộc với rủi ro cao/có chi tiền; rủi ro vừa: kiểm khi bạn xin; rủi ro thấp: bỏ qua. Kết quả: PASS → duyệt/CEO; REVISE → sửa một lần; BLOCK hoặc A02 không khả dụng → CEO quyết.",
       input_schema: S({ id: { type: "string" } }, ["id"]),
       run: async (i) => {
         const w = await db(async (c) => (await c.query("select risk, budget_vnd, state from kmc.work_items where id = $1", [i.id])).rows[0]);
         if (!w) return { loi: "Không tìm thấy nhiệm vụ" };
-        if (!needsIndependentReview(w)) return { bo_qua: "Việc rủi ro thấp, không chi tiền: không cần kiểm soát độc lập (kiểm theo rủi ro)" };
+        // Kiểm theo rủi ro: bắt buộc với rủi ro cao/có chi tiền; rủi ro vừa kiểm khi A01 xin; rủi ro thấp bỏ qua.
+        if (!needsIndependentReview(w) && w.risk === "low") return { bo_qua: "Việc rủi ro thấp, không chi tiền: không cần kiểm soát độc lập (kiểm theo rủi ro)" };
         if (w.state === "PLANNING") await db((c) => transition(c, String(i.id), "PENDING_REVIEW"));
         const r = await auditWorkItem(orgId, String(i.id));
         ev.push({ tool: "xin_kiem_soat", status: "done", detail: `A02: ${r.verdict} → ${r.state}` });
@@ -118,8 +119,9 @@ export const RunFinish = z.object({
 /** Kết thúc lượt chạy: đóng phiên, ghi sổ chi phí (gói Max: chi phí biên 0 đ, token nếu Paperclip/Claude Code báo; không có thì để 0 và ghi chú). */
 export async function finishRun(orgId: string, f: z.infer<typeof RunFinish>) {
   return withOrg(ctxOf(orgId), async (c) => {
+    // Lượt không gọi công cụ nào vẫn được ghi sổ (mở phiên rồi đóng ngay).
+    await ensureSession(c, orgId, f.run_id, null);
     const s = (await c.query("select id, status from kmc.tasks where org_id = $1 and idempotency_key = $2", [orgId, `v4:a01:${f.run_id}`])).rows[0];
-    if (!s) return { ok: false, error: "Không có phiên cho run_id này" };
     if (s.status === "running") await c.query("update kmc.tasks set status = $2, output_json = $3 where id = $1", [s.id, f.status, JSON.stringify({ summary: f.summary })]);
     if ((await c.query("select 1 from kmc.llm_calls where org_id = $1 and request_hash = $2", [orgId, `run:${f.run_id}`])).rowCount) return { ok: true, session_task: s.id, duplicate: true };
     await c.query(

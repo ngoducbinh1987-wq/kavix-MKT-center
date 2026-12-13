@@ -157,5 +157,7 @@ describe("V4 cổng công cụ A01", () => {
     expect(await finishRun(orgId, f)).toMatchObject({ ok: true, duplicate: true });
     const led = await as(A01, async (c) => (await c.query("select mode, cost_vnd::float cost, input_tokens from kmc.llm_calls where request_hash = 'run:run-poc-1'")).rows);
     expect(led).toEqual([{ mode: "subscription", cost: 0, input_tokens: 1200 }]);
+    // Lượt không gọi công cụ nào vẫn đóng được và ghi sổ
+    expect(await finishRun(orgId, { ...f, run_id: "run-poc-empty" })).toMatchObject({ ok: true });
   });
 });
