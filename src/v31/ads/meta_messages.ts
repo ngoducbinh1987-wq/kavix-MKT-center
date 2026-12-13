@@ -43,8 +43,9 @@ export interface MessagesAdSet { name: string; dailyBudgetVnd: number; audience:
 export interface MetaMessagesPlan {
   type: "messages"; name: string; ageMin: number; ageMax: number; countries: string[];
   adsets: MessagesAdSet[]; ads: MessagesAd[];
-  /** Mã đối tượng trên Meta, điền khi đã tạo xong (seed = tệp khách, exclude = đã mua Heizka, lookalike = tương tự 1% VN). */
-  audiences?: { seed?: string; exclude?: string; lookalike?: string };
+  /** Mã đối tượng trên Meta, điền khi đã tạo xong (seed = tệp khách, exclude = đã mua Heizka, lookalike = tương tự 1% VN,
+   *  messaged = "Đã nhắn Fanpage – 90 ngày": CEO 13/12/2026 22:01 yêu cầu luôn chạy thêm, gộp vào nhóm tệp khách). */
+  audiences?: { seed?: string; exclude?: string; lookalike?: string; messaged?: string };
   reuse?: { campaign_id?: string };
 }
 
@@ -123,7 +124,7 @@ export async function metaCreateLookalike(cfg: MetaAdsConfig, originId: string, 
 }
 
 export interface AudienceState {
-  seed?: string; exclude?: string; lookalike?: string; uploaded?: Partial<Record<AudienceKey, number>>;
+  seed?: string; exclude?: string; lookalike?: string; messaged?: string; uploaded?: Partial<Record<AudienceKey, number>>;
   last_error?: string | null; tried_at?: string; tos_url?: string;
 }
 
@@ -244,13 +245,15 @@ export async function metaCreateMessagesCampaign(cfg: MetaAdsConfig, p: MetaMess
   done.adsets = adsets;
   for (const s of p.adsets) {
     const audienceId = p.audiences![s.audience]!;
+    // CEO 13/12/2026 22:01: luôn chạy thêm tệp "Đã nhắn Fanpage – 90 ngày" → gộp vào nhóm tệp khách (không đưa vào nhóm tương tự).
+    const include = s.audience === "seed" && p.audiences!.messaged ? [{ id: audienceId }, { id: p.audiences!.messaged }] : [{ id: audienceId }];
     const set = await step(`tạo nhóm ${s.name}`, () => graph<{ id: string }>(cfg.token, "POST", `${act}/adsets`, {
       name: `${p.name} — ${s.name}`.slice(0, 200), campaign_id: camp.id, status: "ACTIVE", daily_budget: String(Math.round(s.dailyBudgetVnd)),
       billing_event: "IMPRESSIONS", optimization_goal: "CONVERSATIONS", bid_strategy: "LOWEST_COST_WITHOUT_CAP", destination_type: "MESSENGER",
       promoted_object: JSON.stringify({ page_id: cfg.pageId }),
       targeting: JSON.stringify({
         geo_locations: { countries: p.countries }, age_min: p.ageMin, age_max: p.ageMax,
-        custom_audiences: [{ id: audienceId }], excluded_custom_audiences: [{ id: p.audiences!.exclude }],
+        custom_audiences: include, excluded_custom_audiences: [{ id: p.audiences!.exclude }],
         publisher_platforms: ["facebook"], facebook_positions: ["feed"], // "video_feeds" đã bị Meta bỏ ở API mới
         targeting_automation: { advantage_audience: 0 }, // giữ đúng tệp nhà thầu / tương tự, không để Meta tự mở rộng
       }),

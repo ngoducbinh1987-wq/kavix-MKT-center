@@ -113,7 +113,7 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
     const au = await ensureMetaAudiences(c, orgId, m, st.audiences ?? {});
     st.audiences = au;
     if (!(au.seed && au.exclude && au.lookalike)) { await save(st); return { stage: st.stage, audiences: au }; }
-    const plan: MetaMessagesPlan = { ...st.plan, audiences: { seed: au.seed, exclude: au.exclude, lookalike: au.lookalike } };
+    const plan: MetaMessagesPlan = { ...st.plan, audiences: { seed: au.seed, exclude: au.exclude, lookalike: au.lookalike, ...(au.messaged ? { messaged: au.messaged } : {}) } };
     const p = await proposeAdAction(c, orgId, { platform: "meta", kind: "create_campaign", payload: plan as unknown as Record<string, unknown>, reason: messagesSummary(plan), by: "agent:P3" });
     if (p.approvalId && st.ceo_order) await c.query(
       `update kmc.approvals set status = 'approved', decided_at = now(), decision_note = $2,
