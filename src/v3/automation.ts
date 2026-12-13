@@ -11,6 +11,7 @@ import { applyDecisions, type Decision } from "@/agents/verify";
 import { saveSignals, type SignalKind } from "@/agents/market_scan";
 import { ictDate, weekStart } from "@/core/engine/goals";
 import { unitCosts, weeklyKpi } from "./ceo";
+import { pendingSopEvents, ackSopEvents } from "@/v4/events";
 
 export const WORKFLOW_LABEL: Record<string, string> = {
   N00: "Bắt lỗi workflow", N01: "Canh lead và sức khỏe hệ thống", N02: "Theo dõi đối thủ & quy chuẩn", N03: "Xác minh doanh nghiệp theo MST",
@@ -105,6 +106,8 @@ export function auditPage(url: string, status: number, html: string): SeoIssue[]
 // ------------------------------------------------------------------ Hành động n8n gọi được
 
 export const GET_ACTIONS: Record<string, (c: PoolClient, orgId: string) => Promise<unknown>> = {
+  // V4: sự kiện SOP chờ n8n N08 gửi tới Paperclip (đánh thức A01).
+  "sop-events": (c, orgId) => pendingSopEvents(c, orgId),
   "watch-list": async (c) => ({ pages: (await c.query("select id, url, label, kind from kmc.watched_pages where enabled and kind in ('competitor','regulation') and fail_count < 10 order by last_checked_at nulls first limit 30")).rows }),
   "feed-list": async (c) => ({ feeds: (await c.query("select id, url, label from kmc.watched_pages where enabled and kind = 'feed' and fail_count < 10 order by last_checked_at nulls first limit 30")).rows }),
   "verify-queue": async (c) => ({ companies: (await c.query(
@@ -155,6 +158,7 @@ export function engineLimitMin(paperclip: boolean, now = new Date()): number {
 const TRIGGERABLE: Record<string, number> = { W15: 3, W19: 2, W21: 3, W17: 6 };
 
 export const POST_ACTIONS: Record<string, Action> = {
+  "sop-events-ack": action(z.object({ ids: z.array(z.string().uuid()).max(20), ok: z.boolean(), error: z.string().max(500).nullish() }), (c, _o, b) => ackSopEvents(c, b.ids, b.ok, b.error)),
   run: action(z.object({ ...Meta, status: z.enum(["success", "partial", "error"]), error: z.string().max(2000).nullish(), detail: z.record(z.string(), z.unknown()).optional() }), async (c, orgId, b) => {
     await run(c, orgId, b, { status: b.status, error: b.error, detail: b.detail });
     if (b.status === "error") await c.query(

@@ -187,3 +187,25 @@ describe("V4 máy chấm SOP (tiêu chí 1–7 bằng code)", () => {
     expect(none.diem[1]).toBe(0);
   });
 });
+
+describe("V4 sự kiện SOP → n8n → Paperclip", () => {
+  it("chạm 80% trần ngày Facebook: một sự kiện, không trùng; ack thì hết chờ; lỗi thì đếm lần thử", async () => {
+    const { pendingSopEvents, ackSopEvents } = await import("@/v4/events");
+    await as("system:test", async (c) => {
+      const today = (await c.query("select ((now() at time zone 'Asia/Ho_Chi_Minh')::date)::text d")).rows[0].d;
+      await c.query("insert into kmc.budgets (org_id, scope, limit_amount, period_start, approved_by) values ($1,'ads:meta:day',100000,$2,'ceo:test'), ($1,'ads:meta:month',3000000,$2,'ceo:test')", [orgId, today]);
+      await c.query("insert into kmc.ad_daily (org_id, platform, level, external_id, date, spend_vnd, impressions, clicks, conversions, platform_leads) values ($1,'meta','campaign','c-ev',$2,85000,1000,10,3,0)", [orgId, today]);
+    });
+    const r1 = await as("system:n8n", (c) => pendingSopEvents(c, orgId));
+    const ev = r1.events.filter((e) => e.su_kien === "E-NGAN-SACH-80");
+    expect(ev).toHaveLength(1);
+    expect(ev[0]).toMatchObject({ sop: "SOP-07", noi_dung: expect.stringMatching(/Facebook hôm nay chi 85\.000 đ \/ trần ngày 100\.000 đ/) });
+    const r2 = await as("system:n8n", (c) => pendingSopEvents(c, orgId));
+    expect(r2.events.filter((e) => e.su_kien === "E-NGAN-SACH-80")).toHaveLength(1);
+    await as("system:n8n", (c) => ackSopEvents(c, [ev[0].id], false, "HTTP 502"));
+    expect(await as("system:n8n", async (c) => (await c.query("select attempts, last_error from kmc.v4_events where id = $1", [ev[0].id])).rows[0])).toEqual({ attempts: 1, last_error: "HTTP 502" });
+    await as("system:n8n", (c) => ackSopEvents(c, [ev[0].id], true));
+    const r3 = await as("system:n8n", (c) => pendingSopEvents(c, orgId));
+    expect(r3.events.filter((e) => e.su_kien === "E-NGAN-SACH-80")).toHaveLength(0);
+  });
+});
