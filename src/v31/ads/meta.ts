@@ -33,7 +33,14 @@ async function graph<T>(token: string, method: "GET" | "POST", path: string, par
 }
 
 export interface MetaInsightRow { date: string; level: "campaign" | "adgroup" | "ad"; id: string; parent: string | null; campaign: string; name: string; spend: number; impressions: number; clicks: number; leads: number; conversations: number }
-const LEAD_ACTIONS = new Set(["lead", "onsite_conversion.lead_grouped", "offsite_conversion.fb_pixel_lead"]);
+/** Số lead của một dòng insights. "lead" là tổng (mọi nguồn) nên trùng với "onsite_conversion.lead_grouped" và
+    "offsite_conversion.fb_pixel_lead": cộng cả ba sẽ đếm một lead nhiều lần (PoC 13/12/2026). Có "lead" thì lấy "lead";
+    không có thì lấy lớn nhất của các loại con. */
+export function metaLeadCount(actions: { action_type: string; value: string }[] = []): number {
+  const v = (t: string) => actions.filter((a) => a.action_type === t).reduce((s, a) => s + Number(a.value || 0), 0);
+  if (actions.some((a) => a.action_type === "lead")) return v("lead");
+  return Math.max(v("onsite_conversion.lead_grouped"), v("offsite_conversion.fb_pixel_lead"));
+}
 /** Cuộc trò chuyện Messenger bắt đầu từ quảng cáo tin nhắn (chỉ số tối ưu của chiến dịch "Tin nhắn"). */
 const MSG_ACTIONS = new Set(["onsite_conversion.messaging_conversation_started_7d"]);
 
@@ -52,7 +59,7 @@ export async function metaAdInsights(cfg: MetaAdsConfig, from: string, to: strin
     for (const d of r.data ?? []) out.push({
       date: d.date_start, level: "ad", id: d.ad_id, parent: d.adset_id, campaign: d.campaign_id, name: d.ad_name ?? "",
       spend: Number(d.spend ?? 0), impressions: Number(d.impressions ?? 0), clicks: Number(d.clicks ?? 0),
-      leads: (d.actions ?? []).filter((a) => LEAD_ACTIONS.has(a.action_type)).reduce((s, a) => s + Number(a.value || 0), 0),
+      leads: metaLeadCount(d.actions),
       conversations: (d.actions ?? []).filter((a) => MSG_ACTIONS.has(a.action_type)).reduce((s, a) => s + Number(a.value || 0), 0),
     });
     after = r.paging?.cursors?.after;

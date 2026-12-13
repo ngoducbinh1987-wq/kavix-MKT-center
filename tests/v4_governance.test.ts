@@ -54,8 +54,10 @@ describe("V4 state machine", () => {
     expect(await err(as(A01, (c) => c.query("update kmc.work_items set risk = 'low' where id = $1", [w.id])))).toMatch(/hạ rủi ro/);
     await as(A12, (c) => transition(c, w.id, "PLANNING", { a02_verdict: "REVISE", a02_rounds: 1 }));
     await as(A01, (c) => transition(c, w.id, "PENDING_REVIEW", { plan: { v: 2 } }));
-    expect(await err(as(A12, (c) => transition(c, w.id, "PLANNING", { a02_verdict: "REVISE", a02_rounds: 2 })))).toMatch(/một vòng/);
-    const ok = await as(A12, (c) => transition(c, w.id, "APPROVED", { a02_verdict: "PASS", a02_rounds: 2 }));
+    await as(A12, (c) => transition(c, w.id, "PLANNING", { a02_verdict: "REVISE", a02_rounds: 2 }));
+    await as(A01, (c) => transition(c, w.id, "PENDING_REVIEW", { plan: { v: 3 } }));
+    expect(await err(as(A12, (c) => transition(c, w.id, "PLANNING", { a02_verdict: "REVISE", a02_rounds: 3 })))).toMatch(/hai vòng/);
+    const ok = await as(A12, (c) => transition(c, w.id, "APPROVED", { a02_verdict: "PASS", a02_rounds: 3 }));
     expect(ok.state).toBe("APPROVED");
   });
 
@@ -119,17 +121,26 @@ describe("V4 SOP, Skills, A12", () => {
 
   it("A12 (mô phỏng) REVISE → A01 sửa → PASS → APPROVED; nextState đúng luật", async () => {
     const { auditWorkItem, nextState } = await import("@/v4/a02");
-    expect(nextState("REVISE", { requires_ceo: false, a02_rounds: 1 })).toBe("PENDING_APPROVAL");
+    expect(nextState("REVISE", { requires_ceo: false, a02_rounds: 1 })).toBe("PLANNING");
+    expect(nextState("REVISE", { requires_ceo: false, a02_rounds: 2 })).toBe("PENDING_APPROVAL");
+    expect(nextState("BLOCK", { requires_ceo: false, a02_rounds: 0 }, true)).toBe("BLOCKED");
+    expect(nextState("BLOCK", { requires_ceo: false, a02_rounds: 0 })).toBe("PENDING_APPROVAL");
     expect(nextState("PASS", { requires_ceo: true, a02_rounds: 0 })).toBe("PENDING_APPROVAL");
     const w = await as(A01, (c) => createWorkItem(c, orgId, A01, item({ risk: "high", budget_vnd: 50000 })));
     for (const s of ["READY", "PLANNING", "PENDING_REVIEW"] as const) await as(A01, (c) => transition(c, w.id, s));
     process.env.AI_MODE = "mock";
     try {
-      const r1 = await auditWorkItem(orgId, w.id, { mock: () => ({ verdict: "REVISE", severity: "medium", findings: [{ van_de: "Thiếu số gốc CPL", can_cu: "work_items.plan", cach_sua: "Thêm CPL 30 ngày" }], notify_ceo: false }) });
+      const r1 = await auditWorkItem(orgId, w.id, { mock: () => ({ verdict: "REVISE", severity: "medium", findings: [{ van_de: "Thiếu số gốc CPL", can_cu: "work_items.plan", cach_sua: "Thêm CPL 30 ngày" }], notify_ceo: false, chi_vi_thieu_du_lieu: false, thieu_du_lieu: [] }) });
       expect(r1).toMatchObject({ verdict: "REVISE", state: "PLANNING" });
       await as(A01, (c) => transition(c, w.id, "PENDING_REVIEW", { plan: { cpl_30d: "chưa xác định" } }));
-      const r2 = await auditWorkItem(orgId, w.id, { mock: () => ({ verdict: "PASS", severity: "info", findings: [], notify_ceo: false }) });
+      const r2 = await auditWorkItem(orgId, w.id, { mock: () => ({ verdict: "PASS", severity: "info", findings: [], notify_ceo: false, chi_vi_thieu_du_lieu: false, thieu_du_lieu: [] }) });
       expect(r2).toMatchObject({ verdict: "PASS", state: "APPROVED" });
+      const w2 = await as(A01, (c) => createWorkItem(c, orgId, A01, item({ risk: "high", budget_vnd: 50000, idempotency_key: "miss-1" })));
+      for (const st of ["READY", "PLANNING", "PENDING_REVIEW"] as const) await as(A01, (c) => transition(c, w2.id, st));
+      const r3 = await auditWorkItem(orgId, w2.id, { mock: () => ({ verdict: "BLOCK", severity: "high", findings: [{ van_de: "Thiếu xuất CRM", can_cu: "inputs", cach_sua: "Sales xuất CRM 30 ngày" }], notify_ceo: true, chi_vi_thieu_du_lieu: true, thieu_du_lieu: ["Bản xuất CRM 30 ngày"] }) });
+      expect(r3).toMatchObject({ verdict: "BLOCK", state: "BLOCKED" });
+      const b = await as(A01, async (c) => (await c.query("select blocked_reason from kmc.work_items where id = $1", [w2.id])).rows[0].blocked_reason);
+      expect(b).toMatch(/Chờ dữ liệu.*CRM/);
     } finally { delete process.env.AI_MODE; }
   });
 });

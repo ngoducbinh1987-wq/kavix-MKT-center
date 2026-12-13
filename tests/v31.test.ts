@@ -7,7 +7,7 @@ import { classifyLead, slaMinutes } from "@/v31/leads/classify";
 import { remindOverdueLeads } from "@/v31/leads/sla";
 import { ingestInboundLead, changeLeadStage, InboundLeadSchema } from "@/core/leads";
 import { opCreateSearchCampaign, opNegativeKeyword, gadsSearch, gadsConfigFromEnv, gadsMissing, Q, type SearchCampaignPlan } from "@/v31/ads/google";
-import { verifyMetaSignature, metaLeadToInbound, metaCreateLeadAdsCampaign, validateLeadAdsPlan } from "@/v31/ads/meta";
+import { verifyMetaSignature, metaLeadCount, metaLeadToInbound, metaCreateLeadAdsCampaign, validateLeadAdsPlan } from "@/v31/ads/meta";
 import { pullMeta, rollup } from "@/v31/ads/sync";
 import { proposeAdAction, runAdAction, overspendPauses, campaignDailyBudget } from "@/v31/ads/guard";
 import { f120LeadAdsPlan } from "@/v31/ads/meta_library";
@@ -44,6 +44,22 @@ describe("Lead-to-Deal: phân loại bằng luật", () => {
     expect(slaMinutes("hot", null)).toBe(15);
     expect(slaMinutes("hot", { priority_minutes: { hot: 30 } })).toBe(30);
     expect(slaMinutes("hot", { priority_minutes: { hot: 1 } })).toBe(15);
+  });
+
+  it("Messenger → CRM: hội thoại thành lead một lần; số điện thoại nhắn sau được bổ sung; mốc đồng bộ ghi lại", async () => {
+    const { syncMetaInbox } = await import("@/v31/ads/meta_inbox");
+    const cfgM = { token: "t", adAccountId: "1", pageId: "555", pageToken: "pt", canWrite: false };
+    const conv = (msgs: string[]) => ({ id: "t_inbox1", updated_time: new Date().toISOString(), participants: { data: [{ id: "555", name: "Kavix" }, { id: "u9", name: "Chị Lan" }] },
+      messages: { data: msgs.map((m, i) => ({ id: `m${i}`, message: m, created_time: new Date(Date.now() - (9 - i) * 1000).toISOString(), from: { id: "u9" } })) } });
+    const fk = (msgs: string[]) => (async () => Response.json({ data: [conv(msgs)] })) as unknown as typeof fetch;
+    const r1 = await db((c) => syncMetaInbox(c, org, cfgM, new Date(), fk(["Cho em hỏi giá cáp chống cháy"])));
+    expect(r1).toMatchObject({ conversations: 1, created: 1 });
+    const r2 = await db((c) => syncMetaInbox(c, org, cfgM, new Date(), fk(["Cho em hỏi giá cáp chống cháy", "Số em 0904 111 222"])));
+    expect(r2).toMatchObject({ created: 0, skipped: 1 });
+    const [l] = await q<{ contact_name: string; contact_phone: string; source: string }>(org, "select contact_name, contact_phone, source from kmc.leads where external_event_id = 'meta_msg:t_inbox1'");
+    expect(l).toEqual({ contact_name: "Chị Lan", contact_phone: "0904111222", source: "meta_messenger" });
+    const [st] = await q<{ v: { created: number; last_error: null } }>(org, "select value v from kmc.org_settings where key = 'meta_inbox'");
+    expect(st.v).toMatchObject({ created: 0, last_error: null });
   });
 
   it("lead vào CRM: chia Sales đúng tỉnh, hạn liên hệ theo ưu tiên, nhắc quá hạn 3 lần rồi dừng; liên hệ xong thì hết nhắc", async () => {
@@ -208,7 +224,7 @@ describe("Meta: Lead Ads và đồng bộ", () => {
       if (u.pathname.endsWith("/campaigns")) return new Response(JSON.stringify({ data: [{ id: "c1", name: "C", effective_status: "ACTIVE", daily_budget: "200000" }] }));
       if (u.pathname.endsWith("/adsets")) return new Response(JSON.stringify({ data: [{ id: "s1", name: "S", effective_status: "ACTIVE", campaign_id: "c1" }] }));
       if (u.pathname.endsWith("/insights")) return new Response(JSON.stringify({ data: [
-        { date_start: "2026-12-09", ad_id: "a1", ad_name: "A1", adset_id: "s1", campaign_id: "c1", spend: "100", clicks: "2", actions: [{ action_type: "lead", value: "1" }] },
+        { date_start: "2026-12-09", ad_id: "a1", ad_name: "A1", adset_id: "s1", campaign_id: "c1", spend: "100", clicks: "2", actions: [{ action_type: "lead", value: "1" }, { action_type: "onsite_conversion.lead_grouped", value: "1" }] },
         { date_start: "2026-12-09", ad_id: "a2", ad_name: "A2", adset_id: "s1", campaign_id: "c1", spend: "50", clicks: "1" }] }));
       return new Response(JSON.stringify({ currency }));
     }) as unknown as typeof fetch;
@@ -218,6 +234,8 @@ describe("Meta: Lead Ads và đồng bộ", () => {
     expect(r.ents.find((e) => e.level === "campaign")!.meta).toMatchObject({ daily_budget_vnd: 200000 });
     await expect(pullMeta(cfg, "2026-12-01", "2026-12-10", mk("USD"))).rejects.toThrow(/VND/);
     expect(rollup([], () => "x", "campaign")).toEqual([]);
+    expect(metaLeadCount([{ action_type: "onsite_conversion.lead_grouped", value: "2" }, { action_type: "offsite_conversion.fb_pixel_lead", value: "1" }])).toBe(2);
+    expect(metaLeadCount(undefined)).toBe(0);
   });
 });
 

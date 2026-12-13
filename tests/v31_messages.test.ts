@@ -155,3 +155,19 @@ describe("Meta tin nhắn — thay toàn bộ tệp", () => {
     await expect(metaReplaceAudienceHashes(cfg, "20001", ["84986497465"], f)).rejects.toThrow(/mã băm/);
   });
 });
+
+describe("Meta hộp thư → lead CRM (SOP-06)", () => {
+  it("hội thoại có tin của khách thành lead; lấy số điện thoại trong tin; bỏ hội thoại chỉ có tin của trang", async () => {
+    const { conversationToLead, metaPageConversations } = await import("@/v31/ads/meta_inbox");
+    const page = cfg.pageId!;
+    const cv = { id: "t_1", updated_time: "2026-12-13T02:00:00+0000", participants: { data: [{ id: page, name: "Kavix" }, { id: "u1", name: "Anh Hùng" }] },
+      messages: { data: [{ id: "m2", message: "SĐT em 0986.497.465, báo giá cáp 2x1.5", created_time: "2026-12-13T02:01:00+0000", from: { id: "u1" } },
+        { id: "m1", message: "Chào anh", created_time: "2026-12-13T01:59:00+0000", from: { id: page } }] } };
+    expect(conversationToLead(cv, page)).toMatchObject({ event_id: "meta_msg:t_1", form: "contact", contact_name: "Anh Hùng", phone: "0986497465", utm: { utm_medium: "messenger" } });
+    expect(conversationToLead({ ...cv, messages: { data: [cv.messages.data[1]] } }, page)).toBeNull();
+    const deny = (async () => new Response(JSON.stringify({ error: { message: "(#200) Requires pages_messaging permission", code: 200 } }), { status: 403 })) as unknown as typeof fetch;
+    await expect(metaPageConversations(cfg, new Date(0), deny)).rejects.toThrow(/Thiếu quyền đọc tin nhắn/);
+    const ok = (async () => Response.json({ data: [cv, { ...cv, id: "t_old", updated_time: "2026-01-01T00:00:00+0000" }], paging: { next: "https://graph.facebook.com/x" } })) as unknown as typeof fetch;
+    expect((await metaPageConversations(cfg, new Date("2026-12-01"), ok)).map((x) => x.id)).toEqual(["t_1"]);
+  });
+});

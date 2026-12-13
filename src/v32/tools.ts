@@ -85,6 +85,9 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
           ky: `${p.from} → ${p.to}`, ky_truoc: `${r.prevPeriod.from} → ${r.prevPeriod.to}`, dong_bo_luc: r.lastSync,
           nen_tang: Object.fromEntries(PLATFORMS.map((x) => [x === "meta" ? "facebook" : "google", { tong: r.platforms[x].totals, pheu: r.platforms[x].funnel, chi_so: r.platforms[x].derived, ky_truoc: r.platforms[x].prev.totals, tran: r.platforms[x].caps, da_chi_thang: r.platforms[x].monthSpend }])),
           chien_dich: r.campaigns, nhan_xet_code: r.notes,
+          // V4: trần đang hiệu lực hôm nay + chi thực tế (một nguồn với A02, migration 0042).
+          ngan_sach_hom_nay: (await c.query("select platform, ngay, cap_day, cap_month, spent_today, spent_month, synced_at from kmc.v4_ads_budget_status")).rows,
+          hop_thu_messenger: (await c.query("select value from kmc.org_settings where key = 'meta_inbox'")).rows[0]?.value ?? "chưa đồng bộ",
         };
         if (i.chi_tiet) {
           out.tu_khoa_google = await levelRows(c, "google", "keyword", p, 20);

@@ -2,7 +2,7 @@
    - Chỉ kích hoạt theo rủi ro (needsIndependentReview) — không kiểm mọi việc.
    - Đọc DỮ LIỆU GỐC: work item, nhật ký trạng thái, bằng chứng, SOP, ngân sách, chi phí AI liên quan.
    - OpenAI API (CEO duyệt D-003). Không có key/ngân sách/lỗi → UNAVAILABLE và chuyển CEO (không bỏ qua kiểm soát).
-   - Tối đa 1 vòng sửa: REVISE lần 2 → CEO. BLOCK → CEO quyết. Kết quả ghi audit_findings (chỉ thêm) + cảnh báo CEO khi nghiêm trọng. */
+   - Tối đa 2 vòng sửa (0042): REVISE lần 3 → CEO. BLOCK chỉ vì thiếu dữ liệu → BLOCKED, giao người có dữ liệu; BLOCK khác → CEO quyết. Kết quả ghi audit_findings (chỉ thêm) + cảnh báo CEO khi nghiêm trọng. */
 import { z } from "zod";
 import { withOrg } from "@/lib/db";
 import { generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
@@ -18,15 +18,20 @@ export const Verdict = z.object({
   severity: z.enum(["info", "low", "medium", "high", "critical"]),
   findings: z.array(z.object({ van_de: z.string(), can_cu: z.string(), cach_sua: z.string() })).max(15),
   notify_ceo: z.boolean(),
+  // BLOCK chỉ vì thiếu dữ liệu gốc (không có vi phạm): liệt kê dữ liệu cần bổ sung → việc chờ dữ liệu, không dồn CEO.
+  chi_vi_thieu_du_lieu: z.boolean(),
+  thieu_du_lieu: z.array(z.string()).max(10),
 });
 export type Verdict = z.infer<typeof Verdict>;
 
 export interface AuditResult { verdict: Verdict["verdict"] | "UNAVAILABLE"; state: State; findingId: string; reason?: string }
 
 /** Nơi đi tiếp sau kết luận (thuần, để kiểm thử). */
-export function nextState(v: Verdict["verdict"] | "UNAVAILABLE", w: { requires_ceo: boolean; a02_rounds: number }): State {
+export const MAX_REVISIONS = 2;
+export function nextState(v: Verdict["verdict"] | "UNAVAILABLE", w: { requires_ceo: boolean; a02_rounds: number }, onlyMissingData = false): State {
   if (v === "PASS") return w.requires_ceo ? "PENDING_APPROVAL" : "APPROVED";
-  if (v === "REVISE") return w.a02_rounds < 1 ? "PLANNING" : "PENDING_APPROVAL";
+  if (v === "REVISE") return w.a02_rounds < MAX_REVISIONS ? "PLANNING" : "PENDING_APPROVAL";
+  if (v === "BLOCK" && onlyMissingData) return "BLOCKED";
   return "PENDING_APPROVAL"; // BLOCK hoặc không kiểm được → CEO quyết, không tự chạy
 }
 
@@ -37,18 +42,16 @@ export async function auditWorkItem(orgId: string, workItemId: string, opts: { m
     if (!w) throw new Error("WORK_ITEM_NOT_FOUND");
     if (w.state !== "PENDING_REVIEW") throw new Error(`Chỉ kiểm việc ở PENDING_REVIEW (đang ${w.state})`);
     const log = (await c.query("select from_state, to_state, actor, note, created_at from kmc.work_item_log where work_item_id = $1 order by id", [workItemId])).rows;
-    // Trần AI theo kỳ hiện tại; trần quảng cáo: bản CEO duyệt mới nhất đang hiệu lực (giống src/v31/ads/guard.ts).
+    // Trần AI theo kỳ hiện tại; quảng cáo: trần đang hiệu lực + chi thực tế (view 0042, một nguồn cho A01/A02/dashboard).
     const budgets = (await c.query(`select scope, limit_amount, spent, reserved, approved_by, period_start from kmc.budgets
-       where approved_by is not null and scope in ('ai:day','ai:month') and period_start = kmc.budget_period(scope)
-       union all
-       select * from (select distinct on (scope) scope, limit_amount, spent, reserved, approved_by, period_start from kmc.budgets
-         where approved_by is not null and scope like 'ads:%' and period_start <= (now() at time zone 'Asia/Ho_Chi_Minh')::date order by scope, period_start desc) a`)).rows;
+       where approved_by is not null and scope in ('ai:day','ai:month') and period_start = kmc.budget_period(scope)`)).rows;
+    const adsBudget = (await c.query("select platform, ngay, cap_day, cap_day_approved_by, cap_month, spent_today, spent_month, synced_at from kmc.v4_ads_budget_status")).rows;
     const adDaily = (await c.query(`select platform, date, sum(spend_vnd)::bigint chi_vnd from kmc.ad_daily
        where level = 'campaign' and date >= (now() at time zone 'Asia/Ho_Chi_Minh')::date - 14 group by platform, date order by platform, date`)).rows;
     const cfg = (await c.query("select * from kmc.agent_configs where agent_id = 'A12' and is_current")).rows[0] as AgentConfigRow | undefined;
-    return { w, log, budgets, adDaily, cfg };
+    return { w, log, budgets, adsBudget, adDaily, cfg };
   });
-  const sources = [{ table: "work_items", id: workItemId }, { table: "work_item_log", rows: src.log.length }, { table: "budgets", rows: src.budgets.length }, { table: "ad_daily", rows: src.adDaily.length }, { sop: src.w.sop_id }];
+  const sources = [{ table: "work_items", id: workItemId }, { table: "work_item_log", rows: src.log.length }, { table: "budgets", rows: src.budgets.length }, { table: "v4_ads_budget_status", rows: src.adsBudget.length }, { table: "ad_daily", rows: src.adDaily.length }, { sop: src.w.sop_id }];
 
   let v: Verdict | null = null, reason = "", cost = 0, model: string | null = null;
   if (!src.cfg?.enabled) reason = "Chưa cấu hình kiểm soát viên A12";
@@ -58,7 +61,8 @@ export async function auditWorkItem(orgId: string, workItemId: string, opts: { m
         orgId, taskId: null, maxCostVnd: 3000, config: src.cfg, toolName: "a12_audit", schema: Verdict, routeOverride: A12_ROUTES, tier: "strong", noCache: true,
         instructions: "Kiểm soát độc lập nhiệm vụ dưới đây theo SOP và dữ liệu gốc. Kết luận PASS/REVISE/BLOCK.",
         data: { nhiem_vu: src.w, nhat_ky_trang_thai: src.log, sop: sopById(src.w.sop_id) ?? "không tìm thấy SOP", ngan_sach_da_duyet: src.budgets, chi_quang_cao_theo_ngay_14_ngay: src.adDaily,
-          ghi_chu_nguon: "Trần ads:* trong ngan_sach_da_duyet chỉ dùng limit_amount; cột spent/reserved của ads:* không được cập nhật (hệ thống tính chi quảng cáo từ chi_quang_cao_theo_ngay_14_ngay). Không coi spent=0 của ads:* là sai lệch.", luot_kiem_truoc: src.w.a02_rounds },
+          ngan_sach_quang_cao: src.adsBudget,
+          ghi_chu_nguon: "ngan_sach_da_duyet chỉ gồm trần AI. Trần và chi quảng cáo: ngan_sach_quang_cao (trần CEO duyệt đang hiệu lực hôm nay, giờ Việt Nam; chi thực tế lấy từ đồng bộ nền tảng). Nếu chỉ thiếu dữ liệu gốc mà không có vi phạm: verdict BLOCK, chi_vi_thieu_du_lieu=true, liệt kê thieu_du_lieu.", luot_kiem_truoc: src.w.a02_rounds },
         mock: opts.mock,
       });
       if (r.mode === "unavailable") reason = r.reason;
@@ -67,16 +71,18 @@ export async function auditWorkItem(orgId: string, workItemId: string, opts: { m
   }
 
   const verdict = v?.verdict ?? "UNAVAILABLE";
-  const rounds = Math.min(2, Number(src.w.a02_rounds) + (v ? 1 : 0));
-  const to = nextState(verdict, { requires_ceo: src.w.requires_ceo, a02_rounds: Number(src.w.a02_rounds) });
+  const rounds = Math.min(MAX_REVISIONS + 1, Number(src.w.a02_rounds) + (v ? 1 : 0));
+  const missing = v?.verdict === "BLOCK" && v.chi_vi_thieu_du_lieu && v.thieu_du_lieu.length > 0 && v.severity !== "critical";
+  const to = nextState(verdict, { requires_ceo: src.w.requires_ceo, a02_rounds: Number(src.w.a02_rounds) }, missing);
   return withOrg(ctx, async (c) => {
-    const notify = !v || v.notify_ceo || ["high", "critical"].includes(v.severity) || verdict === "BLOCK";
+    const notify = !missing && (!v || v.notify_ceo || ["high", "critical"].includes(v.severity) || verdict === "BLOCK");
     const f = (await c.query(
       `insert into kmc.audit_findings (org_id, work_item_id, subject, verdict, severity, findings, checked_sources, model, cost_vnd, notify_ceo, created_by)
        values ($1,$2,'work_item',$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
       [orgId, workItemId, verdict, v?.severity ?? "medium", JSON.stringify(v?.findings ?? [{ van_de: "Không kiểm soát được", can_cu: reason, cach_sua: "CEO quyết hoặc chờ A02 khả dụng" }]),
         JSON.stringify(sources), model, cost, notify, ACTOR])).rows[0].id as string;
-    await transition(c, workItemId, to, v ? { a02_verdict: v.verdict, a02_rounds: rounds } : {});
+    await transition(c, workItemId, to, { ...(v ? { a02_verdict: v.verdict, a02_rounds: rounds } : {}),
+      ...(to === "BLOCKED" ? { blocked_reason: `Chờ dữ liệu (A02): ${v!.thieu_du_lieu.join("; ")}`.slice(0, 1000) } : {}) });
     if (notify) await notifyRoles(c, orgId, ["ceo"], "a02_finding", `Kiểm soát độc lập: ${verdict} — ${String(src.w.title).slice(0, 80)}`,
       v ? v.findings.map((x) => `• ${x.van_de}`).join("\n").slice(0, 1500) : `Không kiểm được: ${reason}. Việc chờ anh quyết.`, "/tasks", `a12:${f}`);
     return { verdict, state: to, findingId: f, reason: reason || undefined };

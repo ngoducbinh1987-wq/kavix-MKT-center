@@ -10,6 +10,7 @@ import { researchAndPrepare } from "./research";
 import { proposeAdAction } from "./guard";
 import { uploadLeadConversions } from "./conversions";
 import { gadsConfigFromEnv, gadsMutate, opBudgetAmount, opCampaignStatus, opCreateSearchCampaign, opNegativeKeyword, type SearchCampaignPlan } from "./google";
+import { syncMetaInbox } from "./meta_inbox";
 import { metaAdsConfigFromEnv, metaCreateCampaign, metaCreateLeadAdsCampaign, metaSetDailyBudget, metaSetStatus, type MetaLeadAdsPlan } from "./meta";
 
 export const platformExecutor: Executor = async (a) => {
@@ -47,6 +48,20 @@ export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executo
     const ran = (await c.query("select value->>'day' d from kmc.org_settings where key = 'ads_waste_last'")).rows[0]?.d;
     const waste = ran === day ? null : { ...await proposeWaste(c, orgId, now), messaging: await proposeMessagingWaste(c, orgId, now) };
     const messages = opts.exec ? null : await messagesPipeline(c, orgId, now).catch((e) => ({ error: (e as Error).message.slice(0, 300) }));
+    // SOP-06: hội thoại Messenger từ quảng cáo tin nhắn → lead CRM (chỉ đọc hộp thư trang).
+    const mi = opts.exec ? null : metaAdsConfigFromEnv();
+    let inbox: unknown = null;
+    if (mi?.pageId) {
+      await c.query("savepoint meta_inbox"); // lỗi SQL ở đây không làm hỏng cả vòng quảng cáo
+      try { inbox = await syncMetaInbox(c, orgId, mi, now); await c.query("release savepoint meta_inbox"); }
+      catch (e) {
+        await c.query("rollback to savepoint meta_inbox");
+        inbox = { error: (e as Error).message.slice(0, 300) };
+        await c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'meta_inbox',$2,'approved','system:ads')
+                       on conflict (org_id, key) do update set value = kmc.org_settings.value || excluded.value, updated_at = now()`,
+          [orgId, JSON.stringify({ last_error: (e as Error).message.slice(0, 300), error_at: now.toISOString() })]);
+      }
+    }
     // V3.1: nghiên cứu từ khóa thật mỗi 7 ngày + chuẩn bị 4 chiến dịch thử nghiệm (phiếu CEO duyệt; Google kiểm tra thử trước khi gửi duyệt).
     const gr = opts.research === false ? null : gadsConfigFromEnv();
     const research = gr ? await researchAndPrepare(c, orgId, gr, {
@@ -75,7 +90,7 @@ export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executo
         await c.query(`update kmc.org_settings set value = value || jsonb_build_object('last_error', $1::text, 'error_at', $2::text) where key = 'gads_conversion'`, [(e as Error).message.slice(0, 300), now.toISOString()]);
       }
     }
-    return { synced, paused: paused.length, waste, research, messages, executed, blocked: results.filter((x) => !x.done).length, conversions };
+    return { synced, paused: paused.length, waste, research, messages, inbox, executed, blocked: results.filter((x) => !x.done).length, conversions };
   });
 }
 
