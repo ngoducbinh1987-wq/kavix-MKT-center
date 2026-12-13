@@ -57,7 +57,8 @@ export async function auditWorkItem(orgId: string, workItemId: string, opts: { m
       const r = await generateStructured({
         orgId, taskId: null, maxCostVnd: 3000, config: src.cfg, toolName: "a12_audit", schema: Verdict, routeOverride: A12_ROUTES, tier: "strong", noCache: true,
         instructions: "Kiểm soát độc lập nhiệm vụ dưới đây theo SOP và dữ liệu gốc. Kết luận PASS/REVISE/BLOCK.",
-        data: { nhiem_vu: src.w, nhat_ky_trang_thai: src.log, sop: sopById(src.w.sop_id) ?? "không tìm thấy SOP", ngan_sach_da_duyet: src.budgets, chi_quang_cao_theo_ngay_14_ngay: src.adDaily, luot_kiem_truoc: src.w.a02_rounds },
+        data: { nhiem_vu: src.w, nhat_ky_trang_thai: src.log, sop: sopById(src.w.sop_id) ?? "không tìm thấy SOP", ngan_sach_da_duyet: src.budgets, chi_quang_cao_theo_ngay_14_ngay: src.adDaily,
+          ghi_chu_nguon: "Trần ads:* trong ngan_sach_da_duyet chỉ dùng limit_amount; cột spent/reserved của ads:* không được cập nhật (hệ thống tính chi quảng cáo từ chi_quang_cao_theo_ngay_14_ngay). Không coi spent=0 của ads:* là sai lệch.", luot_kiem_truoc: src.w.a02_rounds },
         mock: opts.mock,
       });
       if (r.mode === "unavailable") reason = r.reason;
