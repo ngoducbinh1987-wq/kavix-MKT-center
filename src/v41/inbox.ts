@@ -126,7 +126,9 @@ export async function submitDraft(c: PoolClient, orgId: string, convId: string, 
   }
   if (d.slots?.length) await applySlots(c, convId, d.slots);
   const prof = (await c.query("select profile from kmc.sales_conversations where id = $1", [convId])).rows[0].profile as Profile;
-  const g = guardDraft({ text: d.body, allowedFacts: d.allowedFacts, hasApprovedQuote: false, confirmedSlots: confirmedSlots(prof), channel: cv.channel });
+  const lastIn = (await c.query("select string_agg(body, E'\n') t from (select body from kmc.sales_messages where conversation_id = $1 and direction = 'in' order by platform_at desc limit 3) x", [convId])).rows[0]?.t ?? "";
+  const g = guardDraft({ text: d.body, allowedFacts: d.allowedFacts, hasApprovedQuote: false, confirmedSlots: confirmedSlots(prof), channel: cv.channel,
+    customerAskedAi: detectIntents(lastIn).includes("hoi_ai") });
   if (d.nextAction?.text) await c.query("update kmc.sales_conversations set next_action = $2, next_action_at = $3 where id = $1", [convId, d.nextAction.text.slice(0, 300), d.nextAction.at ?? null]);
   if (d.stage) await c.query("update kmc.sales_conversations set stage = $2 where id = $1 and stage not in ('won','lost')", [convId, d.stage]);
   const blocked = g.violations.length > 0;
@@ -173,7 +175,7 @@ export async function approveMessage(c: PoolClient, who: Who, msgId: string, edi
   if (!m || m.direction !== "out") throw new AppError("NOT_FOUND", "Không thấy tin", 404);
   if (!["pending_approval", "blocked", "draft"].includes(m.status)) throw new AppError("NOT_PENDING", `Tin đang ở trạng thái ${m.status}`, 409);
   const body = (editedBody ?? m.body).trim();
-  const g = guardDraft({ text: body, allowedFacts, hasApprovedQuote: !!m.quote_id, confirmedSlots: confirmedSlots(m.profile), channel: m.channel });
+  const g = guardDraft({ text: body, allowedFacts, hasApprovedQuote: !!m.quote_id, confirmedSlots: confirmedSlots(m.profile), channel: m.channel, customerAskedAi: true });
   const hard = g.violations.filter((v) => !/^Thông số|^Tiêu chuẩn/.test(v)); // người duyệt chịu trách nhiệm thông số tự viết; cấm tuyệt đối vẫn chặn
   if (hard.length) throw new AppError("GUARD_BLOCKED", `Không duyệt được: ${hard.join("; ")}`, 422);
   let apId: string = m.approval_id;

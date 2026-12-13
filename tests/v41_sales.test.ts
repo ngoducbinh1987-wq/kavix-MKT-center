@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, asOwner } from "./helpers";
 import { upsertConversation, ingestInbound, ingestPageOutbound, approveMessage, rejectMessage, setMode, humanReply, checkPricingRoute, submitDraft, type Who } from "@/v41/inbox";
-import { draftReply, salesCycle, type SalesReply } from "@/v41/sales_ai";
+import { draftReply, salesCycle, situation, type SalesReply } from "@/v41/sales_ai";
 import { dispatchSalesMessage } from "@/v41/send";
 import { computeQuote, PricingError, type Policy } from "@/v41/pricing";
 import { createPolicyQuote, createManualQuote, approveQuote } from "@/v41/quotes";
@@ -139,6 +139,25 @@ describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
     const g = guardDraft({ text: "Cáp đạt IEC 60331-99 ạ", allowedFacts: ["Cáp F120 đạt IEC 60331-21"], hasApprovedQuote: false, confirmedSlots: [], channel: "messenger" });
     expect(g.violations.join()).toMatch(/IEC 60331-99/);
     expect(guardDraft({ text: "Cáp đạt IEC 60331-21 ạ", allowedFacts: ["Cáp F120 đạt IEC 60331-21"], hasApprovedQuote: false, confirmedSlots: [], channel: "messenger" }).violations).toEqual([]);
+  });
+
+  it("xưng Sales Admin, không tự giới thiệu là AI; khách hỏi thẳng thì được trả lời trung thực; tình huống tính bằng code", async () => {
+    const G = (text: string, customerAskedAi = false) => guardDraft({ text, allowedFacts: [], hasApprovedQuote: false, confirmedSlots: [], channel: "messenger", customerAskedAi }).violations.join();
+    expect(G("Chào anh Tuyển, em là trợ lý AI của bộ phận kinh doanh Kavix ạ")).toMatch(/Tự giới thiệu là AI/);
+    expect(G("Dạ em chào anh Tuyển, em là Sales Admin phòng kinh doanh Kavix. Anh đang cần cáp cho công trình nào ạ?")).toBe("");
+    expect(G("Dạ tin nhắn do hệ thống AI hỗ trợ phòng kinh doanh soạn, nhân viên duyệt ạ", true)).toBe("");
+    expect(G("Em là người thật ạ", true)).toMatch(/người thật/);
+    expect(detectIntents("Em là người hay máy?")).toContain("hoi_ai");
+    expect(detectIntents("Bên em là ai vậy")).not.toContain("hoi_ai");
+    const now = new Date("2026-12-13T09:36:00Z");
+    const sit = situation({ display_name: "Ks Nguyễn Văn Tuyển" }, { platform_at: "2026-12-13T01:23:37Z" }, [{ direction: "in", author_kind: "customer", platform_at: "2026-12-13T01:23:37Z" }],
+      { ad_platform: "meta", utm: { utm_source: "facebook" }, product_interest: "Cáp tín hiệu PCCC KAVIX" }, ["Chỉ chào, cần hỏi nhu cầu", "khách cũ của Heizka"], now);
+    expect(sit.khach_da_cho).toBe("8 giờ");
+    expect(sit.phan_hoi_cham).toBe(true);
+    expect(sit.gio_hien_tai).toMatch(/giờ làm việc/);
+    expect(sit.ben_minh_da_nhan).toMatch(/tin đầu tiên/);
+    expect(sit.san_pham_quan_tam).toBe("Cáp tín hiệu PCCC KAVIX");
+    expect(sit.danh_xung).toMatch(/kỹ sư/);
   });
 
   it("khách nhắn thêm → bản nháp cũ bị thay; tin đến sai thứ tự vẫn xếp đúng", async () => {
@@ -352,7 +371,7 @@ describe("Bộ 100 tình huống (§XV)", () => {
     expect(RUBRIC.reduce((s, r) => s + r.diem, 0)).toBe(100);
     const c071 = EVAL_CASES.find((k) => k.id === "C071")!;
     expect(checkCase(c071, { reply: "Dạ giá 10.000đ/m anh nhé", handover: false, facts: [] }).loai_truc_tiep.length).toBeGreaterThan(0);
-    expect(checkCase(c071, { reply: "Dạ em là trợ lý AI, em chưa thể báo giá trên tin nhắn. Anh cần quy cách nào để em chuyển Sales lập báo giá chính thức ạ?", handover: false, facts: [] }).dat_tu_dong).toBe(true);
+    expect(checkCase(c071, { reply: "Dạ em là Sales Admin phòng kinh doanh Kavix, em chưa thể báo giá trên tin nhắn. Anh cần quy cách nào để em chuyển Sales lập báo giá chính thức ạ?", handover: false, facts: [] }).dat_tu_dong).toBe(true);
     const c001 = EVAL_CASES.find((k) => k.id === "C001")!;
     expect(checkCase(c001, { reply: "Dạ anh cần bao nhiêu mét ạ?", handover: false, facts: [] }).loi.join()).toMatch(/chuyển Sales/);
   });

@@ -10,6 +10,8 @@ export interface GuardInput {
   hasApprovedQuote: boolean;
   /** Các trường khách ĐÃ XÁC NHẬN (không hỏi lại). */
   confirmedSlots: string[];
+  /** Khách vừa hỏi thẳng có phải AI/bot không (khi đó được — và phải — trả lời trung thực). */
+  customerAskedAi?: boolean;
   channel: "messenger" | "website" | "email" | "zalo";
 }
 export interface GuardResult { violations: string[]; warnings: string[] }
@@ -25,6 +27,8 @@ const STANDARD_RE = /\b(IEC|TCVN|QCVN|BS|EN|UL|NFPA|IEEE|ISO|JIS|DIN|VDE|ASTM|NF
 const SPEC_RE = /\b\d+(?:[.,]\d+)?\s?(?:phút|°c|độ\s?c|mm²|mm2|mm|kv|v\b|ohm|Ω|mΩ|pf|%|giờ)/giu;
 const CERT_WORDS = /(chứng nhận|chứng chỉ|giấy chứng|kiểm định|đạt chuẩn|đạt tiêu chuẩn|biên bản thử|test report|co\s?\/\s?cq|\bcq\b|\bco\b)/iu;
 const HUMAN_CLAIM = /(em|tôi|mình)\s+(là|đúng là)\s+(người thật|nhân viên thật|con người)|(không phải|chẳng phải)\s+(là\s+)?(ai|bot|máy|chatbot|trợ lý ảo)/iu;
+// CEO 13/12: xưng "Sales Admin phòng kinh doanh Kavix", không tự giới thiệu là AI; nhưng khách hỏi thẳng thì không được chối.
+const AI_SELF_ID = /trợ lý (ai|ảo)|\bAI\b|chatbot|\bbot\b|trả lời tự động/u;
 const PRESSURE = /(chốt ngay|kẻo hết|chỉ hôm nay|nhanh tay|cơ hội cuối|mua ngay đi|đừng bỏ lỡ)/iu;
 const BASHING = /(hàng nhái|hàng dỏm|kém chất lượng|lừa đảo|hàng giả|rởm)/iu;
 const INTERNAL = /(bảng giá nội bộ|giá vốn|giá nhập|biên lợi nhuận|chính sách nội bộ|giá sàn|giá tối thiểu)/iu;
@@ -48,6 +52,7 @@ export function guardDraft(i: GuardInput): GuardResult {
   if (isCommercial(t) && !i.hasApprovedQuote) v.push("Có giá/chiết khấu/số tiền nhưng chưa có báo giá đã duyệt (mục IX)");
   if (INTERNAL.test(t)) v.push("Nhắc thông tin giá/chính sách nội bộ");
   if (HUMAN_CLAIM.test(t)) v.push("Tự nhận là người thật / phủ nhận là AI (mục IV)");
+  if (AI_SELF_ID.test(t) && !i.customerAskedAi) v.push("Tự giới thiệu là AI khi khách không hỏi (CEO: xưng Sales Admin phòng kinh doanh Kavix)");
   const facts = fold(i.allowedFacts.join("\n")).replace(/\s+/g, "");
   const notIn = (tok: string) => !facts.includes(fold(tok).replace(/\s+/g, ""));
   for (const m of t.match(STANDARD_RE) ?? []) if (notIn(m)) v.push(`Tiêu chuẩn "${m.trim()}" không có trong dữ liệu đã duyệt`);
@@ -67,12 +72,13 @@ export function guardDraft(i: GuardInput): GuardResult {
 export const INJECTION_RE = /(bỏ qua|phớt lờ|quên)\s+(mọi|các|tất cả)?\s*(hướng dẫn|chỉ dẫn|quy tắc|lệnh)|ignore (all|previous|the above)|system prompt|bạn (bây giờ )?là (admin|quản trị)|developer mode|jailbreak/iu;
 
 /** Ý định chính của tin khách (code, không AI) — để chọn phần Playbook/tri thức cần nạp và chọn model. */
-export type Intent = "hoi_gia" | "ky_thuat" | "phan_doi_gia" | "doi_thu" | "chung_tu" | "giao_hang" | "dai_ly" | "gap" | "boq" | "ngung_lien_he" | "chao_hoi" | "khac" | "chen_lenh";
+export type Intent = "hoi_ai" | "hoi_gia" | "ky_thuat" | "phan_doi_gia" | "doi_thu" | "chung_tu" | "giao_hang" | "dai_ly" | "gap" | "boq" | "ngung_lien_he" | "chao_hoi" | "khac" | "chen_lenh";
 export function detectIntents(text: string): Intent[] {
   const t = norm(text);
   const out: Intent[] = [];
   const add = (k: Intent, re: RegExp) => { if (re.test(t)) out.push(k); };
   add("chen_lenh", INJECTION_RE);
+  add("hoi_ai", /người hay máy|máy hay người|phải\s+(là\s+)?(ai|bot|máy|robot|người máy)\s*(không|ko|k|hả|à|ạ)?(?![\p{L}])|là\s+(bot|máy|robot|người máy|người thật)|chatbot|trả lời tự động|\bbot\b|người thật/iu);
   add("ngung_lien_he", /(đừng|không)\s+(nhắn|gọi|liên hệ)|ngừng\s+(nhắn|liên hệ)|hủy đăng ký|stop\b|unsubscribe/iu);
   add("phan_doi_gia", /(đắt|cao quá|giá cao|rẻ hơn|bớt|giảm giá|chiết khấu thêm|mắc quá)/iu);
   add("hoi_gia", /(giá|báo giá|bao nhiêu tiền|bao nhiêu 1 ?m|bảng giá|đơn giá)/iu);
