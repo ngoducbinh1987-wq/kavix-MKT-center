@@ -1,0 +1,162 @@
+/* KMC V4 — điều kiện nghiệm thu KIỂM ĐƯỢC BẰNG DỮ LIỆU (tiêu chí 8) và quy trình ROLLBACK/ngoại lệ chi tiết (tiêu chí 9) của 12 SOP.
+   Bổ sung sau nhận xét A02 ngày 13/12/2026 (SOP-05 85/100: thiếu kỳ kiểm, truy vấn đối soát, rollback chưa rõ ai/khi nào).
+   SQL: chỉ SELECT một dòng, cột gia_tri (số đo) và dat (boolean). Chạy bằng quyền kmc_worker + RLS, như KPI. */
+
+export interface NghiemThu { tieu_chi: string; ky: string; sql: string; dat_khi: string }
+export interface Rollback { khi: string; ai: string; han: string; lam: string; bao: string }
+export interface ThuLai { loi: string; lan: number; cach_phut: number; bao_khi: string }
+export interface SopNghiemThu { nghiem_thu: NghiemThu[]; rollback: Rollback[]; thu_lai: ThuLai[] }
+
+const D7 = "now() - interval '7 days'";
+const D30 = "now() - interval '30 days'";
+const V4 = "'2026-12-13'::date"; // ngày V4 chạy thật (CEO duyệt production 13/12/2026)
+const ICT = "(now() at time zone 'Asia/Ho_Chi_Minh')::date";
+
+/** Số ngày chi vượt trần ngày của một nền tảng, từ ngày V4 chạy thật. */
+const overCap = (p: string) => `select count(*) gia_tri, count(*) = 0 dat from (select a.date, sum(a.spend_vnd) chi,
+  (select b.limit_amount from kmc.budgets b where b.scope = 'ads:${p}:day' and b.approved_by is not null and b.period_start <= a.date order by b.period_start desc limit 1) tran
+  from kmc.ad_daily a where a.platform = '${p}' and a.level = 'campaign' and a.date >= ${V4} and a.date <= ${ICT} group by a.date) x where tran is not null and chi > tran`;
+
+/** Nhiệm vụ COMPLETED của SOP thiếu bằng chứng hoặc chưa đạt nghiệm thu (phải = 0). */
+const doneNoEvidence = (sop: string) => `select count(*) filter (where state = 'COMPLETED' and (jsonb_array_length(evidence) = 0 or not coalesce(acceptance_met, false))) gia_tri,
+  count(*) filter (where state = 'COMPLETED' and (jsonb_array_length(evidence) = 0 or not coalesce(acceptance_met, false))) = 0 and count(*) filter (where state = 'COMPLETED') > 0 dat
+  from kmc.work_items where sop_id = '${sop}' and updated_at > ${D30}`;
+
+const ROLLBACK_WI: Rollback = { khi: "Nhiệm vụ đã COMPLETED nhưng A02 hoặc CEO phát hiện sai", ai: "A01", han: "trong lượt kế tiếp (≤ 24 giờ)",
+  lam: "Không sửa lịch sử: tạo nhiệm vụ sửa mới liên kết nhiệm vụ cũ (inputs.sua_cho), làm lại đúng vòng đời; nhật ký cũ giữ nguyên", bao: "CEO nếu có chi tiền hoặc ảnh hưởng khách" };
+
+export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
+  "SOP-01": {
+    nghiem_thu: [
+      { tieu_chi: "Kế hoạch tháng hiện tại có CEO duyệt", ky: "tháng hiện tại", dat_khi: "≥ 1 nhiệm vụ SOP-01 có ceo_approved_by",
+        sql: `select count(*) gia_tri, count(*) > 0 dat from kmc.work_items where sop_id = 'SOP-01' and ceo_approved_by is not null and created_at >= date_trunc('month', now())` },
+      { tieu_chi: "Mọi nhiệm vụ SOP-01 có tiêu chuẩn nghiệm thu đo được", ky: "30 ngày", dat_khi: "0 nhiệm vụ thiếu acceptance_criteria",
+        sql: `select count(*) filter (where jsonb_array_length(acceptance_criteria) = 0) gia_tri, count(*) filter (where jsonb_array_length(acceptance_criteria) = 0) = 0 dat from kmc.work_items where sop_id = 'SOP-01' and created_at > ${D30}` },
+    ],
+    rollback: [{ khi: "Kế hoạch đã duyệt nhưng số thực tế lệch > 30% sau 2 tuần", ai: "A01 đề xuất, CEO quyết", han: "trong 3 ngày", lam: "Giữ kế hoạch cũ đến khi CEO duyệt bản sửa; bản sửa là nhiệm vụ SOP-01 mới", bao: "CEO" }, ROLLBACK_WI],
+    thu_lai: [{ loi: "A12 REVISE", lan: 2, cach_phut: 0, bao_khi: "Vòng 3 → CEO quyết (PENDING_APPROVAL)" }],
+  },
+  "SOP-02": {
+    nghiem_thu: [
+      { tieu_chi: "Nhiệm vụ COMPLETED đều có bằng chứng và đạt nghiệm thu", ky: "30 ngày", dat_khi: "0 vi phạm",
+        sql: `select count(*) filter (where state = 'COMPLETED' and (jsonb_array_length(evidence) = 0 or not coalesce(acceptance_met, false))) gia_tri, count(*) filter (where state = 'COMPLETED' and (jsonb_array_length(evidence) = 0 or not coalesce(acceptance_met, false))) = 0 dat from kmc.work_items where updated_at > ${D30}` },
+      { tieu_chi: "Nhiệm vụ cần CEO đã qua cổng đều có người duyệt", ky: "30 ngày", dat_khi: "0 vi phạm",
+        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.work_items where requires_ceo and state in ('APPROVED','EXECUTING','VERIFYING','COMPLETED') and ceo_approved_by is null and ceo_override_by is null and updated_at > ${D30}` },
+      { tieu_chi: "Nhiệm vụ BLOCKED đều có lý do", ky: "hiện tại", dat_khi: "0 vi phạm",
+        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.work_items where state = 'BLOCKED' and coalesce(blocked_reason, '') = ''` },
+    ],
+    rollback: [ROLLBACK_WI],
+    thu_lai: [{ loi: "Chuyển trạng thái bị DB chặn", lan: 0, cach_phut: 0, bao_khi: "Không thử lại cùng bước; đọc lỗi, đi đúng bước" }],
+  },
+  "SOP-03": {
+    nghiem_thu: [
+      { tieu_chi: "Lệnh quảng cáo Google có lý do", ky: "7 ngày", dat_khi: "0 lệnh thiếu lý do",
+        sql: `select count(*) filter (where coalesce(reason, '') = '') gia_tri, count(*) filter (where coalesce(reason, '') = '') = 0 dat from kmc.ad_actions where platform = 'google' and created_at > ${D7}` },
+      { tieu_chi: "Không ngày nào chi Google vượt trần ngày CEO duyệt", ky: "từ 13/12/2026 (V4 chạy thật)", dat_khi: "0 ngày", sql: overCap("google") },
+      { tieu_chi: "Lượt SOP-03 COMPLETED có bằng chứng", ky: "30 ngày", dat_khi: "≥ 1 lượt, 0 thiếu bằng chứng", sql: doneNoEvidence("SOP-03") },
+    ],
+    rollback: [
+      { khi: "Tạm dừng/phủ định nhầm làm mất chuyển đổi (lead giảm > 50% so với 7 ngày trước)", ai: "A01", han: "trong 24 giờ", lam: "Bật lại/xóa phủ định qua phiếu CEO (bật là việc cần duyệt), ghi ad_actions kèm lý do", bao: "CEO" },
+      ROLLBACK_WI,
+    ],
+    thu_lai: [{ loi: "API Google lỗi", lan: 3, cach_phut: 15, bao_khi: "Lần 3 thất bại → BLOCKED + báo CEO" }],
+  },
+  "SOP-04": {
+    nghiem_thu: [
+      { tieu_chi: "Lệnh quảng cáo Facebook có lý do", ky: "7 ngày", dat_khi: "0 lệnh thiếu lý do",
+        sql: `select count(*) filter (where coalesce(reason, '') = '') gia_tri, count(*) filter (where coalesce(reason, '') = '') = 0 dat from kmc.ad_actions where platform = 'meta' and created_at > ${D7}` },
+      { tieu_chi: "Lead Messenger đều có Sales phụ trách", ky: "7 ngày", dat_khi: "0 lead chưa giao",
+        sql: `select count(*) filter (where sales_owner is null) gia_tri, count(*) filter (where sales_owner is null) = 0 dat from kmc.leads where source = 'meta_messenger' and not is_test and created_at > ${D7}` },
+      { tieu_chi: "Không ngày nào chi Facebook vượt trần ngày CEO duyệt", ky: "từ 13/12/2026 (V4 chạy thật)", dat_khi: "0 ngày", sql: overCap("meta") },
+    ],
+    rollback: [
+      { khi: "Tạm dừng nhầm nhóm quảng cáo đang ra hội thoại", ai: "A01", han: "trong 24 giờ", lam: "Phiếu CEO bật lại (bật cần duyệt), ghi ad_actions", bao: "CEO" },
+      { khi: "Lead Messenger tạo sai (trùng, spam)", ai: "Sales phụ trách", han: "trong 24 giờ", lam: "Đánh dấu lost kèm lost_reason; không xóa", bao: "không" },
+    ],
+    thu_lai: [{ loi: "API Meta lỗi tạm thời", lan: 3, cach_phut: 15, bao_khi: "Lần 3 thất bại → BLOCKED + báo CEO" }],
+  },
+  "SOP-05": {
+    nghiem_thu: [
+      { tieu_chi: "Không tín hiệu mới nào quá 48 giờ chưa kết luận", ky: "tại thời điểm kiểm", dat_khi: "0",
+        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.market_signals where status = 'new' and observed_at < now() - interval '48 hours' and (due_at is null or due_at > ${D30})` },
+      { tieu_chi: "Cơ hội từ tín hiệu đều có nguồn, Sales phụ trách và bước tiếp theo", ky: "7 ngày", dat_khi: "0 thiếu, ≥ 1 cơ hội",
+        sql: `select count(*) filter (where s.source_url is null or l.sales_owner is null or coalesce(l.next_action, '') = '') gia_tri, count(*) > 0 and count(*) filter (where s.source_url is null or l.sales_owner is null or coalesce(l.next_action, '') = '') = 0 dat from kmc.market_signals s join kmc.leads l on l.id = s.linked_id where s.linked_type = 'lead' and s.updated_at > ${D7}` },
+      { tieu_chi: "Không có tin nhắn/email tự gửi cho khách", ky: "7 ngày", dat_khi: "0 lệnh gửi ngoài đăng nội dung",
+        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.outbox where created_at > ${D7} and action_type not in ('publish_website', 'publish_social')` },
+    ],
+    rollback: [
+      { khi: "Cơ hội tạo sai (nguồn không đúng, trùng khách, khách Heizka)", ai: "A01 phát hiện hoặc Sales báo", han: "trong 24 giờ", lam: "Lead → lost kèm lost_reason; tín hiệu → dismissed, outcome ghi lý do; không xóa", bao: "Sales phụ trách" },
+      { khi: "Đã giao Sales nhưng sai người/tỉnh", ai: "A01", han: "trong 4 giờ", lam: "cap_nhat_lead đổi Sales đang hoạt động, ghi lead_events", bao: "Sales cũ và mới" },
+    ],
+    thu_lai: [{ loi: "n8n lỗi thu thập", lan: 2, cach_phut: 30, bao_khi: "Lần 2 thất bại → E-LOI-WORKFLOW, báo CEO" }],
+  },
+  "SOP-06": {
+    nghiem_thu: [
+      { tieu_chi: "Lead đang mở đều có Sales, bước tiếp theo và hạn", ky: "lead tạo trong 30 ngày", dat_khi: "0 thiếu",
+        sql: `select count(*) filter (where sales_owner is null or coalesce(next_action, '') = '' or next_action_at is null) gia_tri, count(*) filter (where sales_owner is null or coalesce(next_action, '') = '' or next_action_at is null) = 0 dat from kmc.leads where not is_test and stage not in ('won', 'lost') and created_at > ${D30}` },
+      { tieu_chi: "Lead quá hạn SLA chưa có hành động mới", ky: "tại thời điểm kiểm", dat_khi: "0",
+        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.leads where not is_test and stage not in ('won', 'lost') and sla_due_at < now() and (last_activity_at is null or last_activity_at < sla_due_at)` },
+    ],
+    rollback: [{ khi: "Giao nhầm Sales hoặc ghi sai bước tiếp theo", ai: "A01", han: "trong 4 giờ", lam: "cap_nhat_lead sửa, ghi lead_events; không đổi giai đoạn thay Sales", bao: "Sales liên quan" }],
+    thu_lai: [{ loi: "Webhook lead lỗi dữ liệu", lan: 0, cach_phut: 0, bao_khi: "Ghi dead_letters ngay, báo CEO trong ngày" }],
+  },
+  "SOP-07": {
+    nghiem_thu: [
+      { tieu_chi: "Chi AI tháng không vượt trần tháng", ky: "tháng hiện tại", dat_khi: "chi ≤ trần",
+        sql: `select round(sum(c.cost_vnd)) gia_tri, coalesce(sum(c.cost_vnd), 0) <= coalesce((select b.limit_amount from kmc.budgets b where b.scope = 'ai:month' and b.approved_by is not null order by b.period_start desc limit 1), 450000) dat from kmc.llm_calls c where c.created_at >= date_trunc('month', now())` },
+      { tieu_chi: "Có báo cáo ngân sách tuần (nhiệm vụ SOP-07 COMPLETED có bằng chứng)", ky: "30 ngày", dat_khi: "≥ 1, 0 thiếu bằng chứng", sql: doneNoEvidence("SOP-07") },
+    ],
+    rollback: [{ khi: "Báo cáo chi sai số", ai: "A01", han: "trong 24 giờ", lam: "Nhiệm vụ SOP-07 sửa, ghi cả số cũ và số đúng kèm nguồn, mốc synced_at", bao: "CEO" }],
+    thu_lai: [{ loi: "Số chi nền tảng chưa đồng bộ", lan: 0, cach_phut: 0, bao_khi: "Ghi 'chưa xác định' + synced_at, không báo riêng" }],
+  },
+  "SOP-08": {
+    nghiem_thu: [
+      { tieu_chi: "Phát hiện BLOCK/REVISE có nhiệm vụ đã xử lý tiếp (không bỏ treo)", ky: "7 ngày", dat_khi: "0 nhiệm vụ REVISE/BLOCK còn PLANNING quá 48 giờ",
+        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.work_items where a02_verdict in ('REVISE', 'BLOCK') and state = 'PLANNING' and updated_at < now() - interval '48 hours'` },
+      { tieu_chi: "Chi A12 trong trần ngày", ky: "hôm nay", dat_khi: "≤ 2.500 đ",
+        sql: `select round(coalesce(sum(cost_vnd), 0)) gia_tri, coalesce(sum(cost_vnd), 0) <= 2500 dat from kmc.audit_findings where created_by = 'agent:A12' and created_at >= (${ICT})::timestamp at time zone 'Asia/Ho_Chi_Minh'` },
+    ],
+    rollback: [{ khi: "A12 kết luận sai (CEO bác)", ai: "CEO", han: "khi đọc", lam: "Không sửa phát hiện; CEO ghi quyết định đè (ceo_override_by), A01 làm tiếp", bao: "A01" }],
+    thu_lai: [{ loi: "A12 không khả dụng", lan: 0, cach_phut: 0, bao_khi: "UNAVAILABLE → CEO quyết ngay" }],
+  },
+  "SOP-09": {
+    nghiem_thu: [
+      { tieu_chi: "Bài đã đăng đều có phiếu duyệt", ky: "30 ngày", dat_khi: "0 bài đăng thiếu approval_id",
+        sql: `select count(*) filter (where approval_id is null) gia_tri, count(*) filter (where approval_id is null) = 0 dat from kmc.publications where status = 'published' and created_at > ${D30}` },
+      { tieu_chi: "Có ít nhất 1 nội dung ưu tiên trong tuần", ky: "7 ngày", dat_khi: "≥ 1",
+        sql: `select count(*) gia_tri, count(*) > 0 dat from kmc.content_items where created_at > ${D7}` },
+    ],
+    rollback: [{ khi: "Bài đã đăng sai thông số", ai: "Quản trị web theo yêu cầu A01", han: "trong 4 giờ", lam: "Gỡ về nháp (không xóa phiên bản), sửa qua QA, đăng lại có duyệt", bao: "CEO và Kỹ thuật BMT" }],
+    thu_lai: [{ loi: "WordPress lỗi", lan: 3, cach_phut: 30, bao_khi: "Lần 3 → giao Quản trị web, báo CEO" }],
+  },
+  "SOP-10": {
+    nghiem_thu: [
+      { tieu_chi: "Tín hiệu thị trường trong tuần đều có nguồn", ky: "7 ngày", dat_khi: "0 thiếu nguồn, ≥ 1 tín hiệu",
+        sql: `select count(*) filter (where source_url is null) gia_tri, count(*) > 0 and count(*) filter (where source_url is null) = 0 dat from kmc.market_signals where created_at > ${D7}` },
+      { tieu_chi: "Có báo cáo thị trường", ky: "30 ngày", dat_khi: "≥ 1",
+        sql: `select count(*) gia_tri, count(*) > 0 dat from kmc.reports where report_type = 'market' and created_at > ${D30}` },
+    ],
+    rollback: [{ khi: "Báo cáo dùng nguồn sai", ai: "A01", han: "trong 24 giờ", lam: "Báo cáo đính chính mới, ghi nguồn đúng; không xóa bản cũ", bao: "CEO" }],
+    thu_lai: [{ loi: "Nguồn lỗi/chặn", lan: 3, cach_phut: 1440, bao_khi: "≥ 10 lần lỗi → tắt nguồn, báo A01" }],
+  },
+  "SOP-11": {
+    nghiem_thu: [
+      { tieu_chi: "Đại lý đã xác minh đều có Sales phụ trách", ky: "hiện tại", dat_khi: "0 thiếu",
+        sql: `select count(*) filter (where owner_user_id is null) gia_tri, count(*) > 0 and count(*) filter (where owner_user_id is null) = 0 dat from kmc.companies where verified_at is not null and status <> 'merged'` },
+      { tieu_chi: "Đại lý xác minh có MST", ky: "hiện tại", dat_khi: "0 thiếu MST",
+        sql: `select count(*) filter (where coalesce(tax_code, '') = '') gia_tri, count(*) filter (where coalesce(tax_code, '') = '') = 0 dat from kmc.companies where verified_at is not null and status <> 'merged'` },
+    ],
+    rollback: [{ khi: "Đánh dấu xác minh sai", ai: "Sales hoặc A01", han: "trong 24 giờ", lam: "Bỏ verified_at, ghi lý do vào description, giữ hồ sơ", bao: "Sales phụ trách" }],
+    thu_lai: [{ loi: "Tra MST không khớp", lan: 3, cach_phut: 1440, bao_khi: "Lần 3 → giữ Prospect, báo Sales" }],
+  },
+  "SOP-12": {
+    nghiem_thu: [
+      { tieu_chi: "Báo cáo ngày đều đặn", ky: "7 ngày", dat_khi: "≥ 3 báo cáo ngày làm việc",
+        sql: `select count(*) gia_tri, count(*) >= 3 dat from kmc.reports where report_type = 'ceo_daily' and created_at > ${D7}` },
+      { tieu_chi: "Báo cáo có mốc dữ liệu", ky: "7 ngày", dat_khi: "0 báo cáo thiếu data_as_of",
+        sql: `select count(*) filter (where data_as_of is null) gia_tri, count(*) filter (where data_as_of is null) = 0 dat from kmc.reports where created_at > ${D7}` },
+    ],
+    rollback: [{ khi: "Báo cáo sai số", ai: "A01", han: "lượt kế tiếp", lam: "Báo cáo đính chính, ghi nguồn và mốc giờ", bao: "CEO" }],
+    thu_lai: [{ loi: "Thiếu số", lan: 0, cach_phut: 0, bao_khi: "Ghi N/A, không báo riêng" }],
+  },
+};

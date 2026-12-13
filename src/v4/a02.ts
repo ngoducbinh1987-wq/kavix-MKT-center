@@ -9,6 +9,7 @@ import { generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
 import { notifyRoles } from "@/agents/ctx";
 import { transition, type State } from "./workitems";
 import { sopById } from "./sops";
+import { SOP_NGHIEM_THU } from "./sop_nghiem_thu";
 
 const ACTOR = "agent:A12";
 export const A12_ROUTES = { cheap: { provider: "openai", model: "gpt-6.1-terra" }, strong: { provider: "openai", model: "gpt-6.2-sol" } };
@@ -100,18 +101,45 @@ export const SopVerdict = z.object({
 export type SopVerdict = z.infer<typeof SopVerdict>;
 export interface SopAcceptance { sop_id: string; tong: number; diem: Record<string, number>; verdict: SopVerdict["verdict"] | "UNAVAILABLE"; findingId: string; reason?: string }
 
+/** Cổng duyệt theo thiết kế V4 (DB trigger v4_work_item_guard chặn bước sai): để A12 không coi APPROVED do A01 ghi là vi phạm khi hợp lệ. */
+const QUY_TAC_CONG = "Luật DB (trigger v4_work_item_guard, A01 không lách được): risk high/critical → APPROVED cần A12 PASS hoặc CEO quyết (ceo_override_by); requires_ceo → chỉ CEO duyệt (ceo_approved_by); A12 BLOCK → chỉ CEO đè; COMPLETED cần bằng chứng + acceptance_met. Ngoài các trường hợp trên (risk low/medium, không cần CEO), A01 tự chuyển PLANNING → APPROVED là hợp lệ, không cần bản ghi duyệt. Chính sách thêm: việc có chi tiền phải xin A12; quảng cáo giảm chi/tạm dừng/phủ định là tu_lam, bật/tăng chi cần phiếu CEO (approvals).";
+
 export async function auditSop(orgId: string, sopId: string, code: import("./sop_score").CodeScore, opts: { mock?: () => SopVerdict } = {}): Promise<SopAcceptance> {
   const { SOP_MAY } = await import("./sop_may");
   const ctx = { orgId, actor: ACTOR, role: "kmc_worker" as const };
   const src = await withOrg(ctx, async (c) => {
     const items = (await c.query(
-      `select id, code, title, state, risk, plan, evidence, acceptance_criteria, acceptance_met, blocked_reason, a02_verdict, created_at, updated_at
+      `select id, code, title, state, risk, budget_vnd, requires_ceo, fast_track, ceo_approved_by, plan, evidence, acceptance_criteria, acceptance_met, blocked_reason, a02_verdict, created_at, updated_at
          from kmc.work_items where sop_id = $1 order by created_at desc limit 8`, [sopId])).rows;
     const ids = items.map((w) => w.id);
     const log = ids.length ? (await c.query("select work_item_id, from_state, to_state, actor, note, created_at from kmc.work_item_log where work_item_id = any($1) order by id", [ids])).rows : [];
     const findings = ids.length ? (await c.query("select work_item_id, verdict, severity, findings, created_at from kmc.audit_findings where work_item_id = any($1) order by created_at", [ids])).rows : [];
     const cfg = (await c.query("select * from kmc.agent_configs where agent_id = 'A12' and is_current")).rows[0] as AgentConfigRow | undefined;
-    return { items, log, findings, cfg };
+    // Kết quả công cụ do HỆ THỐNG ghi (audit_logs), không phải lời kể của A01: trong khung thời gian các nhiệm vụ của SOP.
+    const tools = ids.length ? (await c.query(
+      `select a.created_at, a.result, a.detail->>'tool' tool, a.detail->>'error' loi, left((a.detail->'evidence')::text, 600) bang_chung
+         from kmc.audit_logs a
+        where a.action = 'v4.a01.tool'
+          and a.created_at between (select min(created_at) - interval '30 minutes' from kmc.work_items where id = any($1))
+                               and (select max(updated_at) + interval '10 minutes' from kmc.work_items where id = any($1))
+        order by a.created_at limit 80`, [ids])).rows : [];
+    // Đầu ra thật trong cùng khung: chỉ số đếm (không gửi dữ liệu khách ra ngoài).
+    const outputs: { bang: string; ten: string; so_ban_ghi_moi: number | null }[] = [];
+    for (const d of SOP_MAY[sopId]?.dau_ra ?? []) {
+      if (!/^[a-z0-9_]+$/.test(d.noi_luu)) continue;
+      try {
+        await c.query("savepoint o");
+        const n = ids.length ? (await c.query(
+          `select count(*)::int n from kmc.${d.noi_luu} where created_at between (select min(created_at) - interval '30 minutes' from kmc.work_items where id = any($1))
+                                                              and (select max(updated_at) + interval '10 minutes' from kmc.work_items where id = any($1))`, [ids])).rows[0].n : 0;
+        await c.query("release savepoint o");
+        outputs.push({ bang: d.noi_luu, ten: d.ten, so_ban_ghi_moi: n });
+      } catch {
+        await c.query("rollback to savepoint o").catch(() => undefined);
+        outputs.push({ bang: d.noi_luu, ten: d.ten, so_ban_ghi_moi: null });
+      }
+    }
+    return { items, log, findings, cfg, tools, outputs };
   });
   let v: SopVerdict | null = null, reason = "", cost = 0, model: string | null = null;
   if (!src.cfg?.enabled) reason = "Chưa cấu hình kiểm soát viên A12";
@@ -119,8 +147,9 @@ export async function auditSop(orgId: string, sopId: string, code: import("./sop
     try {
       const r = await generateStructured({
         orgId, taskId: null, maxCostVnd: 3000, config: src.cfg, toolName: "a12_sop_acceptance", schema: SopVerdict, routeOverride: A12_ROUTES, tier: "strong", noCache: true,
-        instructions: "Nghiệm thu độc lập một SOP. Chấm 0/5/10: (8) điều kiện nghiệm thu kiểm được bằng dữ liệu; (9) ngoại lệ, xử lý lỗi, số lần thử lại, người được báo, rollback; (10) thực thi thật: nhiệm vụ của SOP đi đúng vòng đời, có bằng chứng từ công cụ, dừng đúng cổng duyệt. Chỉ dựa vào dữ liệu gốc dưới đây. PASS chỉ khi cả ba tiêu chí 10 điểm.",
-        data: { sop: sopById(sopId) ?? "không tìm thấy", phan_may_doc: SOP_MAY[sopId] ?? null, diem_code: code, nhiem_vu: src.items, nhat_ky: src.log, kiem_soat_truoc: src.findings },
+        instructions: "Nghiệm thu độc lập một SOP. Chấm 0/5/10: (8) điều kiện nghiệm thu kiểm được bằng dữ liệu (xem dieu_kien_nghiem_thu: có kỳ kiểm, truy vấn và kết quả đo thật trong diem_code.nghiem_thu); (9) ngoại lệ, xử lý lỗi, số lần thử lại, khoảng cách thử lại, người được báo, rollback có người làm và hạn; (10) thực thi thật: nhiệm vụ của SOP đi đúng vòng đời, có bằng chứng từ công cụ (ket_qua_cong_cu là nhật ký HỆ THỐNG ghi, không phải lời kể của A01; dau_ra_thuc_te là số bản ghi mới trong khung thời gian), dừng đúng cổng duyệt theo quy_tac_cong. Một điều kiện nghiệm thu đo ra 'chưa đạt' là phát hiện về KẾT QUẢ vận hành: nêu ở tiêu chí 10, không trừ tiêu chí 8 nếu điều kiện đã đo được. Chỉ dựa vào dữ liệu gốc dưới đây. PASS chỉ khi cả ba tiêu chí 10 điểm.",
+        data: { sop: sopById(sopId) ?? "không tìm thấy", phan_may_doc: SOP_MAY[sopId] ?? null, dieu_kien_nghiem_thu: SOP_NGHIEM_THU[sopId] ?? null, diem_code: code,
+          quy_tac_cong: QUY_TAC_CONG, nhiem_vu: src.items, nhat_ky: src.log, ket_qua_cong_cu: src.tools, dau_ra_thuc_te: src.outputs, kiem_soat_truoc: src.findings },
         mock: opts.mock,
       });
       if (r.mode === "unavailable") reason = r.reason;

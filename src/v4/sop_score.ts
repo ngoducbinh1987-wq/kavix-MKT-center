@@ -3,6 +3,7 @@
 import type { PoolClient } from "pg";
 import { SOP_MAY } from "./sop_may";
 import { TRIGGERS, CONTROLS, KMC_FUNCTIONS } from "./sop_registry";
+import { SOP_NGHIEM_THU } from "./sop_nghiem_thu";
 
 export interface CodeScore {
   sop_id: string;
@@ -10,6 +11,8 @@ export interface CodeScore {
   tru_diem: string[];
   kpi: { ten: string; gia_tri: string | null; loi?: string }[];
   thuc_thi: { nhiem_vu: number; co_bang_chung: number; trang_thai: Record<string, number> };
+  /** Điều kiện nghiệm thu đo trên dữ liệu thật (tiêu chí 8, A12 chấm chất lượng). */
+  nghiem_thu?: { tieu_chi: string; ky: string; dat_khi: string; gia_tri: string | null; dat: boolean | null; loi?: string }[];
 }
 
 const s3 = (ok: number, total: number) => (total > 0 && ok === total ? 10 : ok > 0 ? 5 : 0);
@@ -91,5 +94,26 @@ export async function scoreSopCode(c: PoolClient, sopId: string, toolNames: stri
   diem["10a"] = ketThucDungLuat > 0 && co_bang_chung > 0 ? 10 : nhiem_vu > 0 ? 5 : 0;
   if (!nhiem_vu) tru.push("10: chưa có lượt chạy thật");
 
-  return { sop_id: sopId, diem, tru_diem: tru, kpi, thuc_thi: { nhiem_vu, co_bang_chung, trang_thai } };
+  // Điều kiện nghiệm thu kiểm bằng dữ liệu (tiêu chí 8–9 do A12 chấm; ở đây chỉ đo và ghi điểm trừ để sửa đúng chỗ).
+  const nt = SOP_NGHIEM_THU[sopId];
+  const nghiem_thu: NonNullable<CodeScore["nghiem_thu"]> = [];
+  if (!nt?.nghiem_thu.length) tru.push("8: chưa có điều kiện nghiệm thu đo bằng dữ liệu");
+  if (!nt?.rollback.length) tru.push("9: chưa có quy trình rollback");
+  for (const n of nt?.nghiem_thu ?? []) {
+    const base = { tieu_chi: n.tieu_chi, ky: n.ky, dat_khi: n.dat_khi };
+    if (!/^\s*select\b/i.test(n.sql) || n.sql.includes(";")) { nghiem_thu.push({ ...base, gia_tri: null, dat: null, loi: "SQL không phải SELECT đơn" }); continue; }
+    try {
+      await c.query("savepoint nt");
+      const r = (await c.query(n.sql)).rows[0];
+      await c.query("release savepoint nt");
+      nghiem_thu.push({ ...base, gia_tri: r?.gia_tri == null ? null : String(r.gia_tri), dat: r?.dat == null ? null : Boolean(r.dat) });
+      if (r && r.dat === false) tru.push(`8: chưa đạt '${n.tieu_chi}' (${n.ky}): ${r.gia_tri ?? "N/A"}`);
+    } catch (e) {
+      await c.query("rollback to savepoint nt").catch(() => undefined);
+      nghiem_thu.push({ ...base, gia_tri: null, dat: null, loi: (e as Error).message.slice(0, 200) });
+      tru.push(`8: lỗi đo '${n.tieu_chi}': ${(e as Error).message.slice(0, 120)}`);
+    }
+  }
+
+  return { sop_id: sopId, diem, tru_diem: tru, kpi, thuc_thi: { nhiem_vu, co_bang_chung, trang_thai }, nghiem_thu };
 }

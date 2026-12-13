@@ -180,7 +180,10 @@ describe("V4 máy chấm SOP (tiêu chí 1–7 bằng code)", () => {
     const tools = toolCatalog(orgId).map((t) => t.name);
     for (const id of ["SOP-01", "SOP-02", "SOP-03", "SOP-04", "SOP-05", "SOP-06", "SOP-07", "SOP-08", "SOP-09", "SOP-10", "SOP-11", "SOP-12"]) {
       const r = await as(A01, (c) => scoreSopCode(c, id, tools));
-      expect(r.tru_diem.filter((x) => !x.startsWith("10:")), id).toEqual([]);
+      expect(r.tru_diem.filter((x) => !x.startsWith("10:") && !x.startsWith("8: chưa đạt")), id).toEqual([]);
+      // Điều kiện nghiệm thu: có, chạy được trên DB thật (đạt hay chưa là kết quả vận hành).
+      expect(r.nghiem_thu!.length, id).toBeGreaterThanOrEqual(2);
+      expect(r.nghiem_thu!.filter((n) => n.loi || n.dat === null), id).toEqual([]);
       expect([1, 2, 3, 4, 5, 6, 7].map((k) => r.diem[k]), id).toEqual([10, 10, 10, 10, 10, 10, 10]);
     }
     const none = await as(A01, (c) => scoreSopCode(c, "SOP-99", tools));
