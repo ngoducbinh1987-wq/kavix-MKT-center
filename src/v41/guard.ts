@@ -58,6 +58,7 @@ export function guardDraft(i: GuardInput): GuardResult {
   for (const m of t.match(STANDARD_RE) ?? []) if (notIn(m)) v.push(`Tiêu chuẩn "${m.trim()}" không có trong dữ liệu đã duyệt`);
   for (const m of t.match(SPEC_RE) ?? []) if (notIn(m) && !isCommercial(m)) v.push(`Thông số "${m.trim()}" không có trong dữ liệu đã duyệt`);
   if (CERT_WORDS.test(t) && !i.allowedFacts.some((f) => CERT_WORDS.test(f))) w.push("Nhắc chứng nhận/kiểm định: chỉ được nêu chứng nhận đã duyệt, kiểm lại");
+  if (/[()]/.test(t) && i.channel !== "email") w.push("Dùng ngoặc đơn trong tin nhắn (không tự nhiên)");
   const q = (t.match(/\?/g) ?? []).length;
   if (q > 2) w.push(`Hỏi ${q} câu trong một lượt (tối đa 2)`);
   const max = i.channel === "email" ? 3000 : 900;
