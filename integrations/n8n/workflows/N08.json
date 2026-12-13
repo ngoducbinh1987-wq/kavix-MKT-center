@@ -1,0 +1,245 @@
+{
+  "id": "kmcN08workflow",
+  "name": "N08 Sự kiện SOP sang Paperclip",
+  "nodes": [
+    {
+      "id": "n41",
+      "name": "Lịch",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        480
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 * * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "n42",
+      "name": "Sự kiện chờ",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        480
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/sop-events",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    },
+    {
+      "id": "n43",
+      "name": "Từng sự kiện",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        480
+      ],
+      "parameters": {
+        "fieldToSplitOut": "events",
+        "options": {}
+      }
+    },
+    {
+      "id": "n44",
+      "name": "Gửi Paperclip",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        480
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "__PAPERCLIP_EVENT_URL__",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ su_kien: $json.su_kien, tieu_de: $json.tieu_de, sop: $json.sop, noi_dung: $json.noi_dung, ma: $json.ma }) }}",
+        "options": {
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pcEvent01",
+          "name": "Paperclip sự kiện"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "n45",
+      "name": "Kết quả giao",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        600
+      ],
+      "parameters": {
+        "jsCode": "const src = $('Từng sự kiện').all();\nconst ok = [], bad = [];\n$input.all().forEach((r, i) => { const s = Number(r.json.statusCode ?? 0); (s >= 200 && s < 300 ? ok : bad).push(src[i].json.id); });\nconst out = [];\nif (ok.length) out.push({ json: { ids: ok, ok: true } });\nif (bad.length) out.push({ json: { ids: bad, ok: false, error: 'Paperclip trả lỗi' } });\nreturn out;"
+      }
+    },
+    {
+      "id": "n46",
+      "name": "Báo KMC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        600
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.KMC_URL }}/api/v3/automation/sop-events-ack",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 110000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "kmcAutomation01",
+          "name": "KMC automation"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 4000
+    },
+    {
+      "id": "n47",
+      "name": "Chạy tay",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        440,
+        600
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Lịch": {
+      "main": [
+        [
+          {
+            "node": "Sự kiện chờ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sự kiện chờ": {
+      "main": [
+        [
+          {
+            "node": "Từng sự kiện",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Từng sự kiện": {
+      "main": [
+        [
+          {
+            "node": "Gửi Paperclip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gửi Paperclip": {
+      "main": [
+        [
+          {
+            "node": "Kết quả giao",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kết quả giao": {
+      "main": [
+        [
+          {
+            "node": "Báo KMC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chạy tay": {
+      "main": [
+        [
+          {
+            "node": "Sự kiện chờ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionTimeout": 600,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "errorWorkflow": "kmcN00workflow"
+  },
+  "tags": []
+}

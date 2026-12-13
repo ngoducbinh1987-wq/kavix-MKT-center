@@ -1,4 +1,4 @@
-/* Sinh 8 workflow n8n vào integrations/n8n/workflows/*.json. Chạy: node integrations/n8n/build.mjs
+/* Sinh 9 workflow n8n vào integrations/n8n/workflows/*.json. Chạy: node integrations/n8n/build.mjs
    Nguyên tắc: n8n thu thập + gọi API; luật quyết định nằm ở KMC (src/v3/automation.ts). Không node nào gửi khách, đăng bài, chi tiền hay gọi AI.
    Biến n8n: KMC_URL, (tùy chọn) VIETQR_URL. Mã bí mật nằm trong credential "KMC automation" (Header Auth: Authorization = Bearer …), không nằm trong file. */
 import { writeFileSync, mkdirSync } from "node:fs";
@@ -62,4 +62,20 @@ wf("N06", "Báo cáo thị trường và hiệu quả tuần", [cron("30 16 * * 
 
 wf("N07", "Nhập danh sách doanh nghiệp", [node("Nhận danh sách", "webhook", 2, { httpMethod: "POST", path: "kmc-companies", authentication: "headerAuth", responseMode: "lastNode", options: {} }, { webhookId: "kmc-companies", credentials: CRED }),
   kmcPost("Gửi KMC", "companies", "={{ JSON.stringify({ workflow: 'N07', execution_id: String($execution.id), companies: $json.body.companies ?? [] }) }}")]);
-console.log("Đã sinh N00–N07");
+// N08 (V4): sự kiện SOP do KMC phát hiện → webhook routine Paperclip "R-SU-KIEN" (đánh thức A01) → báo KMC đã giao.
+// URL webhook điền lúc cài (deploy/v4/install-n08.sh), mã bí mật nằm trong credential "Paperclip sự kiện", không nằm trong file.
+{ const PC = { httpHeaderAuth: { id: "pcEvent01", name: "Paperclip sự kiện" } };
+  const a = cron("*/15 * * * *"), b = kmcGet("Sự kiện chờ", "sop-events"), c = split("Từng sự kiện", "events"),
+    d = node("Gửi Paperclip", "httpRequest", 4.2, { method: "POST", url: "__PAPERCLIP_EVENT_URL__", authentication: "genericCredentialType", genericAuthType: "httpHeaderAuth", sendBody: true, specifyBody: "json",
+      jsonBody: "={{ JSON.stringify({ su_kien: $json.su_kien, tieu_de: $json.tieu_de, sop: $json.sop, noi_dung: $json.noi_dung, ma: $json.ma }) }}",
+      options: { timeout: 30000, batching: { batch: { batchSize: 1, batchInterval: 2000 } }, response: { response: { fullResponse: true, neverError: true } } } }, { credentials: PC, ...RETRY, onError: "continueRegularOutput" }),
+    e = code("Kết quả giao", `const src = $('Từng sự kiện').all();
+const ok = [], bad = [];
+$input.all().forEach((r, i) => { const s = Number(r.json.statusCode ?? 0); (s >= 200 && s < 300 ? ok : bad).push(src[i].json.id); });
+const out = [];
+if (ok.length) out.push({ json: { ids: ok, ok: true } });
+if (bad.length) out.push({ json: { ids: bad, ok: false, error: 'Paperclip trả lỗi' } });
+return out;`),
+    f = kmcPost("Báo KMC", "sop-events-ack", "={{ JSON.stringify($json) }}");
+  wf("N08", "Sự kiện SOP sang Paperclip", [a, b, c, d, e, f], true, [[a.name, b.name, 0], [b.name, c.name, 0], [c.name, d.name, 0], [d.name, e.name, 0], [e.name, f.name, 0]]); }
+console.log("Đã sinh N00–N08");
