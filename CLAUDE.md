@@ -5,6 +5,9 @@
 - Phân bổ yêu cầu theo giai đoạn P0–P5: `docs/v4/IMPLEMENTATION.md`. Quyết định: `docs/v4/DECISIONS.md`.
 - Mỗi giai đoạn một commit riêng `V4 P<n>: ...`; cập nhật PROGRESS.md sau mỗi nhóm việc.
 
+## KMC 4.1 Sales AI (branch claude/project-thread-49djmr)
+- Tiến độ: `docs/v41/PROGRESS.md`; thiết kế + audit: `docs/v41/README.md`; quyết định: `docs/v41/DECISIONS.md`. Commit `V4.1 P<n>: ...`.
+
 ## Quy tắc bắt buộc
 - Trao đổi tiếng Việt, ngắn. Không bịa số liệu, thông số, chứng nhận; thiếu dữ liệu ghi "chưa xác định"/N/A, không thay bằng 0.
 - Không merge vào `dev`/production, không deploy, không phát sinh chi phí, không đổi kiến trúc đã chốt khi CEO chưa duyệt.
