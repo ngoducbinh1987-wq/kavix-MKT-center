@@ -172,6 +172,17 @@ describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
     expect(sit.danh_xung).toMatch(/kỹ sư/);
   });
 
+  it("CEO 13/12: lệch MES–catalogue → tuân thủ MES; nháp nêu số catalogue sai bị chặn, số MES được phép", async () => {
+    await asOwner(orgId, (c) => c.query(`insert into kmc.spec_conflicts (org_id, sku, field, catalog_value, mes_value, catalog_ref, mes_ref, severity, status, decided_value, decided_source, decided_by, decided_at, rule_version)
+      values ($1,'HOME-KV075X2LZ','sheath_thickness_mm','0,80','0,65','Catalogue','MES','high','resolved','0,65','mes','rule:mes-first', now(), 't')`, [orgId]));
+    const t = await newConv("Dây HOME 2x0,75 vỏ dày bao nhiêu em?");
+    const bad = await as(A, (c) => submitDraft(c, orgId, t.convId, { body: "Dạ HOME-KV075X2LZ vỏ dày 0,80 mm anh ạ", basedOnMsgId: t.msgId, author: "sales_ai", allowedFacts: ["vỏ 0,80 mm", "vỏ 0,65 mm"] }));
+    expect(bad.guard.violations.join()).toMatch(/catalogue sai — dùng giá trị MES 0,65/);
+    const t2 = await newConv("Dây HOME 2x0,75 vỏ dày bao nhiêu em?");
+    const ok = await as(A, (c) => submitDraft(c, orgId, t2.convId, { body: "Dạ HOME-KV075X2LZ vỏ dày 0,65 mm anh ạ", basedOnMsgId: t2.msgId, author: "sales_ai", allowedFacts: ["vỏ 0,65 mm"] }));
+    expect(ok.status).toBe("pending_approval");
+  });
+
   it("khách nhắn thêm → bản nháp cũ bị thay; tin đến sai thứ tự vẫn xếp đúng", async () => {
     const t0 = new Date(Date.now() - 60_000);
     const t = await newConv("Cần cáp báo cháy", t0);

@@ -7,6 +7,7 @@ import { can, type Role } from "@/lib/rbac";
 import { requestApproval, decideApproval } from "@/core/approvals";
 import { notifyRoles } from "@/agents/ctx";
 import { guardDraft, detectIntents, type GuardResult } from "./guard";
+import { conflictFindings, openConflicts } from "@/core/catalog/v3";
 import { extractHard, mergeProfile, confirmedSlots, LOAI_TO_SEGMENT, type Profile, type SlotUpdate } from "./profile";
 
 export type Channel = "messenger" | "website" | "email" | "zalo";
@@ -129,6 +130,8 @@ export async function submitDraft(c: PoolClient, orgId: string, convId: string, 
   const lastIn = (await c.query("select string_agg(body, E'\n') t from (select body from kmc.sales_messages where conversation_id = $1 and direction = 'in' order by platform_at desc limit 3) x", [convId])).rows[0]?.t ?? "";
   const g = guardDraft({ text: d.body, allowedFacts: d.allowedFacts, hasApprovedQuote: false, confirmedSlots: confirmedSlots(prof), channel: cv.channel,
     customerAskedAi: detectIntents(lastIn).includes("hoi_ai") });
+  // CEO 13/12: sai lệch MES–catalogue → tuân thủ MES. Nháp nêu giá trị catalogue sai (hoặc giá trị còn đang mâu thuẫn) bị chặn như bài viết.
+  for (const f of conflictFindings(d.body, await openConflicts(c))) g.violations.push(f.message);
   if (d.nextAction?.text) await c.query("update kmc.sales_conversations set next_action = $2, next_action_at = $3 where id = $1", [convId, d.nextAction.text.slice(0, 300), d.nextAction.at ?? null]);
   if (d.stage) await c.query("update kmc.sales_conversations set stage = $2 where id = $1 and stage not in ('won','lost')", [convId, d.stage]);
   const blocked = g.violations.length > 0;
