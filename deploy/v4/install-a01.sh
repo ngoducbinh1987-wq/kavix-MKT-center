@@ -32,6 +32,7 @@ fi
 CLAUDE_BIN=$(as bash -lc 'command -v claude || echo "$HOME/.local/bin/claude"')
 [ -x "$CLAUDE_BIN" ] || die "Không thấy lệnh claude sau khi cài"
 ln -sf "$CLAUDE_BIN" /usr/local/bin/claude
+ln -sf "$CLAUDE_BIN" /usr/bin/claude  # dịch vụ Paperclip chỉ tìm trong /opt/kavix/node/bin:/usr/bin:/bin
 VER=$(as "$CLAUDE_BIN" --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
 echo "Claude Code $VER"
 [ "$(printf '%s\n%s\n' "$MIN_CLAUDE" "$VER" | sort -V | head -1)" = "$MIN_CLAUDE" ] || die "Cần Claude Code >= $MIN_CLAUDE để dùng Opus 5.5. Chạy: sudo -u $PC_USER -H claude update"
