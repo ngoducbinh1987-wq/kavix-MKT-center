@@ -11,5 +11,6 @@
 | D-005 | 11/12/2026 | P0 không thay đổi production: không tắt A01 V3.2, không chạm quảng cáo | Spec §XXI; CEO vừa duyệt bật A01 V3.2 lúc 20:48 | — | Áp dụng |
 | D-006 | 13/12/2026 | Kiểm soát viên A02 của đặc tả dùng mã nội bộ **A12** trong DB (actor `agent:A12`) | Không lẫn với lịch sử Agent A02 cũ (Market Intelligence) và trần `ai:agent:A02:day` cũ | Kỹ thuật | Áp dụng |
 | D-007 | 13/12/2026 | A01 không có mật khẩu DB. Mọi đọc/ghi qua cổng `/api/v4/a01/*` (mã `V4_A01_TOKEN`) dùng lại bộ công cụ có kiểm soát V3.2 + công cụ nhiệm vụ V4. Claude Code của A01 bị chặn Bash/Edit/Write | Least privilege (§XX); một nơi kiểm soát | Kỹ thuật | Áp dụng |
-| D-008 | 13/12/2026 | Trần A02: 2.500 đ/ngày (`ai:agent:A12:day`, tối đa ~77.500 đ/tháng) | Suy từ ước tính CEO đã duyệt ở D-003 | Theo D-003 | Chờ áp lên production |
+| D-008 | 13/12/2026 | Trần A02: 2.500 đ/ngày (`ai:agent:A12:day`, tối đa ~77.500 đ/tháng) | Suy từ ước tính CEO đã duyệt ở D-003 | Theo D-003; CEO duyệt đưa lên production 13/12/2026 09:09 | Đã áp 13/12/2026 |
 | D-009 | 13/12/2026 | 12 SOP nạp ở trạng thái nháp; SOP quan trọng chỉ active khi CEO duyệt (DB chặn) | §IX "Thay đổi SOP quan trọng phải được CEO phê duyệt" | Chờ CEO | Đề xuất |
+| D-010 | 13/12/2026 | Đưa V4 lên production: áp 0041, nạp SOP nháp/Skill/A12, trần A12, gộp branch vào `dev` (Vercel) | V3 giữ nguyên, có rollback `db/rollback/0041_down.sql` | CEO (thẻ quyết định 13/12/2026 09:09) | Đã làm 13/12/2026 |

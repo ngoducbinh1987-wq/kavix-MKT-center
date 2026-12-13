@@ -1,6 +1,6 @@
 # KMC V4.0 — Tiến độ (đọc file này đầu tiên khi tiếp tục)
 
-Cập nhật: 13/12/2026 09:20 (giờ Việt Nam). Branch: `claude/project-thread-5fhpqs`. Chưa có gì lên production.
+Cập nhật: 13/12/2026 09:25 (giờ Việt Nam). Branch: `claude/project-thread-5fhpqs`, đã gộp vào `dev` (commit 60bb3ff).
 
 ## Đang ở đâu
 P0 xong phần audit/kiểm chứng; PoC chờ VPS. P1 và P2 đã làm phần code không cần quyền truy cập; kiểm thử 373/373 đạt (11 test V4 mới).
@@ -13,8 +13,12 @@ P0 xong phần audit/kiểm chứng; PoC chờ VPS. P1 và P2 đã làm phần c
 - P1: cổng công cụ A01 `/api/v4/a01/tools`, `/tools/[name]`, `/finish` (`src/v4/a01_api.ts`) + MCP proxy `deploy/v4/kmc-mcp.mjs`.
 - P1: script cài VPS `deploy/v4/install-a01.sh` + hướng dẫn `docs/v4/HUONG_DAN_VPS.md`.
 
+## Production (13/12/2026, CEO duyệt 09:09)
+- Supabase: 0041 đã áp (đối chiếu md5 hàm/ràng buộc/cột/trigger/policy khớp bản test), 12 SOP nháp, 12 Skill, A12 config, trần `ai:agent:A12:day` 2.500 đ, audit_logs `v4.deploy`.
+- Vercel: dev → production, trạng thái Vercel success; `/api/v4/a01/tools` trả 401 (cần token); V3 Tổng quan chạy bình thường.
+- VPS: OVH `vps-c345ac5f.vps.ovh.ca` (Paperclip :8443, n8n :9443).
+
 ## Đang chờ
-1. CEO duyệt: áp migration 0041 + seed + trần A02 lên production, triển khai bản V4 lên Vercel (Bước 1–2 hướng dẫn).
 2. CEO chạy Bước 3–5 trên VPS/Paperclip (script, setup-token, tạo agent).
 3. OPENAI_API_KEY: CEO báo đã cấp 13/12 (chưa kiểm được cho tới khi bản V4 chạy).
 4. D-004 (fallback hết quota Max), D-009 (duyệt 12 SOP).
