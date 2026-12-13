@@ -94,8 +94,9 @@ export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
     nghiem_thu: [
       { tieu_chi: "Lead đang mở đều có Sales, bước tiếp theo và hạn", ky: "lead tạo trong 30 ngày", dat_khi: "0 thiếu",
         sql: `select count(*) filter (where sales_owner is null or coalesce(next_action, '') = '' or next_action_at is null) gia_tri, count(*) filter (where sales_owner is null or coalesce(next_action, '') = '' or next_action_at is null) = 0 dat from kmc.leads where not is_test and stage not in ('won', 'lost') and created_at > ${D30}` },
-      { tieu_chi: "Lead quá hạn SLA chưa có hành động mới", ky: "tại thời điểm kiểm", dat_khi: "0",
-        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.leads where not is_test and stage not in ('won', 'lost') and sla_due_at < now() and (last_activity_at is null or last_activity_at < sla_due_at)` },
+      // Đo bằng first_contact_at (Sales liên hệ thật), không bằng last_activity_at: A01 ghi bước tiếp cũng cập nhật hoạt động (13/12: 6 lead quá SLA, 0 lead Sales đã liên hệ).
+      { tieu_chi: "Lead quá hạn SLA mà Sales chưa liên hệ", ky: "tại thời điểm kiểm", dat_khi: "0",
+        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.leads where not is_test and stage not in ('won', 'lost') and sla_due_at < now() and first_contact_at is null` },
     ],
     rollback: [{ khi: "Giao nhầm Sales hoặc ghi sai bước tiếp theo", ai: "A01", han: "trong 4 giờ", lam: "cap_nhat_lead sửa, ghi lead_events; không đổi giai đoạn thay Sales", bao: "Sales liên quan" }],
     thu_lai: [{ loi: "Webhook lead lỗi dữ liệu", lan: 0, cach_phut: 0, bao_khi: "Ghi dead_letters ngay, báo CEO trong ngày" }],
