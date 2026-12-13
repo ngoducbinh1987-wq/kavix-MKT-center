@@ -12,6 +12,7 @@ import type { AgentTool } from "@/core/ai/agent_loop";
 import { createWorkItem, transition, NewWorkItem, STATES, TRANSITIONS, needsIndependentReview, type State } from "./workitems";
 import { auditWorkItem } from "./a02";
 import { skillsForSop } from "./skills";
+import { execTools } from "./a01_exec_tools";
 
 const ACTOR = "agent:A01";
 export const MAX_TOOL_CALLS_PER_RUN = 60;
@@ -53,7 +54,7 @@ function v4Tools(orgId: string, db: <T>(fn: (c: PoolClient) => Promise<T>) => Pr
         ev.push({ tool: "chuyen_trang_thai", status: "done", detail: `WI-${r.code} → ${r.state}` });
         return r;
       } },
-    { name: "xin_kiem_soat", description: "Đưa nhiệm vụ (đang PLANNING, đã có kế hoạch) sang kiểm soát độc lập A02. Bắt buộc với rủi ro cao/có chi tiền; rủi ro vừa: kiểm khi bạn xin; rủi ro thấp: bỏ qua. Kết quả: PASS → duyệt/CEO; REVISE → sửa một lần; BLOCK hoặc A02 không khả dụng → CEO quyết.",
+    { name: "xin_kiem_soat", description: "Đưa nhiệm vụ (đang PLANNING, đã có kế hoạch) sang kiểm soát độc lập A02. Bắt buộc với rủi ro cao/có chi tiền; rủi ro vừa: kiểm khi bạn xin; rủi ro thấp: bỏ qua. Kết quả: PASS → duyệt/CEO; REVISE → sửa (tối đa hai lần); BLOCK chỉ vì thiếu dữ liệu → BLOCKED chờ người có dữ liệu (giao_nguoi); BLOCK khác hoặc A02 không khả dụng → CEO quyết.",
       input_schema: S({ id: { type: "string" } }, ["id"]),
       run: async (i) => {
         const w = await db(async (c) => (await c.query("select risk, budget_vnd, state from kmc.work_items where id = $1", [i.id])).rows[0]);
@@ -81,7 +82,9 @@ function v4Tools(orgId: string, db: <T>(fn: (c: PoolClient) => Promise<T>) => Pr
 
 export function toolsFor(orgId: string, session: { id: string; owner_user_id: string | null }, evidence: Evidence[]): AgentTool[] {
   const db = <T,>(fn: (c: PoolClient) => Promise<T>) => withOrg(ctxOf(orgId), fn);
-  return [...a01Tools({ orgId, taskId: session.id, ownerUserId: session.owner_user_id, actor: ACTOR, db, evidence }), ...v4Tools(orgId, db, evidence)];
+  const base = [...a01Tools({ orgId, taskId: session.id, ownerUserId: session.owner_user_id, actor: ACTOR, db, evidence }), ...v4Tools(orgId, db, evidence)];
+  const all: AgentTool[] = [...base, ...execTools(orgId, db, evidence, () => all.map((t) => t.name))];
+  return all;
 }
 
 /** Danh sách công cụ (tên, mô tả, schema) cho MCP proxy trên VPS. Không cần phiên. */

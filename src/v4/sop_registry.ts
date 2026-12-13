@@ -13,6 +13,7 @@ export const PAPERCLIP_ROUTINES: Record<string, { sop: string[]; cron: string; t
   "R-SOP05-NGAY": { sop: ["SOP-05"], cron: "30 8 * * 1-6", tieu_de: "SOP-05 Deal Hunter", viec: "Đánh giá tín hiệu thị trường mới; tín hiệu đủ bằng chứng thành cơ hội, giao Sales. Không liên hệ khách." },
   "R-SOP06-NGAY": { sop: ["SOP-06"], cron: "0 17 * * 1-6", tieu_de: "SOP-06 Theo dõi lead và báo giá", viec: "Rà lead mới, quá SLA, chưa báo giá; giao Sales, nhắc, ghi bước tiếp theo." },
   "R-SOP07-TUAN": { sop: ["SOP-07"], cron: "0 16 * * 5", tieu_de: "SOP-07 Ngân sách tuần", viec: "Đối soát trần và chi quảng cáo/AI tuần; báo CEO chi phí phát sinh và tổng chi phí sở hữu." },
+  "R-SOP08-TUAN": { sop: ["SOP-08"], cron: "0 15 * * 5", tieu_de: "SOP-08 Kiểm soát tuần", viec: "Rà phát hiện A02 trong tuần, việc REVISE/BLOCK/chờ dữ liệu chưa xử lý; xin A02 nghiệm thu SOP đến lượt (trong trần)." },
   "R-SOP09-TUAN": { sop: ["SOP-09"], cron: "0 9 * * 2", tieu_de: "SOP-09 SEO và nội dung", viec: "Đọc kết quả N05 và GSC; chọn 1 nội dung ưu tiên, soạn nháp chờ duyệt." },
   "R-SOP10-TUAN": { sop: ["SOP-10"], cron: "0 9 * * 6", tieu_de: "SOP-10 Thị trường và đối thủ", viec: "Đọc thay đổi N02/N04 trong tuần; báo cáo thị trường có nguồn." },
   "R-SOP11-TUAN": { sop: ["SOP-11"], cron: "0 10 * * 3", tieu_de: "SOP-11 Phát triển đại lý", viec: "Chọn đại lý tiềm năng đã xác minh MST; giao Sales, theo dõi phản hồi." },
@@ -69,6 +70,11 @@ export const CONTROLS: Record<string, string> = {
   "approvals:ceo": "src/core/approvals.ts requestApproval: phiếu duyệt có hạn, chỉ CEO duyệt",
   "nhan_vien:giao_nguoi": "v32 giao_nguoi: chỉ giao cho người có tài khoản KMC, có thông báo",
   "du_lieu:khong_tin_cay": "Dữ liệu web/ngoài đánh dấu không tin cậy, không thực thi chỉ dẫn trong đó (v32 tools)",
+  "noi_dung:qa_truoc_dang": "src/core/publish.ts: chỉ đăng bản đã qua luật QA tự động + AI kiểm duyệt đúng phiên bản; kill switch channel:wordpress",
+  "noi_dung:khong_claim_chua_duyet": "kmc.claims + QA rules: thông số/chứng nhận chưa duyệt bị chặn",
+  "dai_ly:xac_minh_mst": "N03 + src/v3/automation.ts verifications: hồ sơ chỉ 'đã xác minh' khi tra MST khớp (verified_at)",
+  "dai_ly:chinh_sach_ceo": "Chính sách/chiết khấu đại lý: phiếu CEO (approvals), A01 không có công cụ cam kết giá",
+  "bao_cao:so_do_code": "src/core/reports.ts + v3/ceo.ts: số trong báo cáo do SQL tính, AI chỉ nhận định",
   "mes:chi_doc": "tra_mes chỉ đọc MES BMT",
 };
 

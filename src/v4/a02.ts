@@ -88,3 +88,58 @@ export async function auditWorkItem(orgId: string, workItemId: string, opts: { m
     return { verdict, state: to, findingId: f, reason: reason || undefined };
   });
 }
+
+/* ---------- Nghiệm thu SOP (docs/v4/SOP_NGHIEM_THU.md): A12 chấm tiêu chí 8–10 từ dữ liệu gốc ---------- */
+export const SopVerdict = z.object({
+  diem_nghiem_thu: z.number().int().min(0).max(10),   // tiêu chí 8
+  diem_ngoai_le: z.number().int().min(0).max(10),     // tiêu chí 9
+  diem_thuc_thi: z.number().int().min(0).max(10),     // tiêu chí 10
+  verdict: z.enum(["PASS", "REVISE", "BLOCK"]),
+  findings: z.array(z.object({ tieu_chi: z.string(), van_de: z.string(), can_cu: z.string(), cach_sua: z.string() })).max(12),
+});
+export type SopVerdict = z.infer<typeof SopVerdict>;
+export interface SopAcceptance { sop_id: string; tong: number; diem: Record<string, number>; verdict: SopVerdict["verdict"] | "UNAVAILABLE"; findingId: string; reason?: string }
+
+export async function auditSop(orgId: string, sopId: string, code: import("./sop_score").CodeScore, opts: { mock?: () => SopVerdict } = {}): Promise<SopAcceptance> {
+  const { SOP_MAY } = await import("./sop_may");
+  const ctx = { orgId, actor: ACTOR, role: "kmc_worker" as const };
+  const src = await withOrg(ctx, async (c) => {
+    const items = (await c.query(
+      `select id, code, title, state, risk, plan, evidence, acceptance_criteria, acceptance_met, blocked_reason, a02_verdict, created_at, updated_at
+         from kmc.work_items where sop_id = $1 order by created_at desc limit 8`, [sopId])).rows;
+    const ids = items.map((w) => w.id);
+    const log = ids.length ? (await c.query("select work_item_id, from_state, to_state, actor, note, created_at from kmc.work_item_log where work_item_id = any($1) order by id", [ids])).rows : [];
+    const findings = ids.length ? (await c.query("select work_item_id, verdict, severity, findings, created_at from kmc.audit_findings where work_item_id = any($1) order by created_at", [ids])).rows : [];
+    const cfg = (await c.query("select * from kmc.agent_configs where agent_id = 'A12' and is_current")).rows[0] as AgentConfigRow | undefined;
+    return { items, log, findings, cfg };
+  });
+  let v: SopVerdict | null = null, reason = "", cost = 0, model: string | null = null;
+  if (!src.cfg?.enabled) reason = "Chưa cấu hình kiểm soát viên A12";
+  else {
+    try {
+      const r = await generateStructured({
+        orgId, taskId: null, maxCostVnd: 3000, config: src.cfg, toolName: "a12_sop_acceptance", schema: SopVerdict, routeOverride: A12_ROUTES, tier: "strong", noCache: true,
+        instructions: "Nghiệm thu độc lập một SOP. Chấm 0/5/10: (8) điều kiện nghiệm thu kiểm được bằng dữ liệu; (9) ngoại lệ, xử lý lỗi, số lần thử lại, người được báo, rollback; (10) thực thi thật: nhiệm vụ của SOP đi đúng vòng đời, có bằng chứng từ công cụ, dừng đúng cổng duyệt. Chỉ dựa vào dữ liệu gốc dưới đây. PASS chỉ khi cả ba tiêu chí 10 điểm.",
+        data: { sop: sopById(sopId) ?? "không tìm thấy", phan_may_doc: SOP_MAY[sopId] ?? null, diem_code: code, nhiem_vu: src.items, nhat_ky: src.log, kiem_soat_truoc: src.findings },
+        mock: opts.mock,
+      });
+      if (r.mode === "unavailable") reason = r.reason;
+      else { v = r.output; cost = r.costVnd; model = r.model; }
+    } catch (e) { reason = (e as Error).message.slice(0, 300); }
+  }
+  const snap = (x: number | undefined) => (x === undefined ? 0 : x >= 10 ? 10 : x >= 5 ? 5 : 0); // thang 0/5/10
+  const diem: Record<string, number> = { ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((k) => [String(k), code.diem[k] ?? 0])),
+    8: snap(v?.diem_nghiem_thu), 9: snap(v?.diem_ngoai_le), 10: Math.min(code.diem["10a"] ?? 0, snap(v?.diem_thuc_thi)) };
+  const tong = Object.values(diem).reduce((s, x) => s + x, 0);
+  const verdict = v?.verdict ?? "UNAVAILABLE";
+  return withOrg(ctx, async (c) => {
+    const f = (await c.query(
+      `insert into kmc.audit_findings (org_id, work_item_id, subject, verdict, severity, findings, checked_sources, model, cost_vnd, notify_ceo, created_by)
+       values ($1,null,$2,$3,$4,$5,$6,$7,$8,false,$9) returning id`,
+      [orgId, `sop:${sopId}`, verdict, verdict === "PASS" ? "info" : "medium",
+        JSON.stringify({ tong, diem, findings: v?.findings ?? [{ tieu_chi: "-", van_de: "Không nghiệm thu được", can_cu: reason, cach_sua: "Thử lại khi A02 khả dụng" }], tru_diem_code: code.tru_diem, kpi: code.kpi }),
+        JSON.stringify([{ table: "work_items", rows: src.items.length }, { table: "work_item_log", rows: src.log.length }, { table: "audit_findings", rows: src.findings.length }, { sop: sopId }]),
+        model, cost, ACTOR])).rows[0].id as string;
+    return { sop_id: sopId, tong, diem, verdict, findingId: f, reason: reason || undefined };
+  });
+}

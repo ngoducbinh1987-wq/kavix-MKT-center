@@ -30,12 +30,27 @@ async function kmc(method, path, body) {
 
 const FINISH = { name: "ket_thuc_luot", description: "Gọi MỘT lần ở cuối lượt làm việc: tóm tắt đã làm gì (chỉ việc có bằng chứng từ công cụ), việc chờ ai, rủi ro. KMC đóng phiên và ghi sổ.",
   input_schema: { type: "object", properties: { tom_tat: { type: "string" }, ket_qua: { type: "string", enum: ["succeeded", "failed"] } }, required: ["tom_tat"], additionalProperties: false } };
+// Cập nhật issue Paperclip của chính lượt này (mã agent ngắn hạn Paperclip cấp: PAPERCLIP_API_URL/KEY). Không đọc/ghi issue khác.
+const PC_URL = (process.env.PAPERCLIP_API_URL ?? "").replace(/\/+$/, ""), PC_KEY = process.env.PAPERCLIP_API_KEY ?? "";
+const ISSUE = { name: "cap_nhat_issue", description: "Cập nhật issue Paperclip của lượt này: trạng thái (in_progress đang làm, in_review chờ CEO/người duyệt, blocked bị chặn, done xong) kèm ghi chú ngắn bằng tiếng Việt cho CEO. Gọi trước ket_thuc_luot.",
+  input_schema: { type: "object", properties: { trang_thai: { type: "string", enum: ["in_progress", "in_review", "blocked", "done"] }, ghi_chu: { type: "string" } }, required: ["trang_thai", "ghi_chu"], additionalProperties: false } };
+async function updateIssue(args) {
+  if (!ISSUE_ID || !PC_URL || !PC_KEY) return { ok: false, error: "Lượt này không gắn issue Paperclip (thiếu PAPERCLIP_TASK_ID/API)" };
+  const r = await fetch(`${PC_URL}/api/issues/${encodeURIComponent(ISSUE_ID)}`, { method: "PATCH", signal: AbortSignal.timeout(30_000),
+    headers: { authorization: `Bearer ${PC_KEY}`, "content-type": "application/json", "x-paperclip-run-id": process.env.PAPERCLIP_RUN_ID ?? "" },
+    body: JSON.stringify({ status: args.trang_thai, comment: String(args.ghi_chu ?? "").slice(0, 4000) }) });
+  const t = await r.text();
+  let j = null; try { j = JSON.parse(t); } catch { /* rỗng = thất bại */ }
+  if (!r.ok || !j || j.status !== args.trang_thai) return { ok: false, error: `Paperclip HTTP ${r.status}: ${t.slice(0, 200) || "không có phản hồi"}` };
+  return { ok: true, result: { issue: ISSUE_ID, trang_thai: j.status } };
+}
 let catalog = null;
 async function tools() {
   catalog ??= (await kmc("GET", "/tools")).tools;
-  return [...catalog, FINISH].map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema }));
+  return [...catalog, ISSUE, FINISH].map((t) => ({ name: t.name, description: t.description, inputSchema: t.input_schema }));
 }
 async function call(name, args) {
+  if (name === ISSUE.name) return updateIssue(args ?? {});
   if (name === FINISH.name) return kmc("POST", "/finish", { run_id: RUN_ID, summary: String(args.tom_tat ?? "").slice(0, 4000), status: args.ket_qua ?? "succeeded", duration_ms: Date.now() - STARTED });
   return kmc("POST", `/tools/${encodeURIComponent(name)}`, { run_id: RUN_ID, issue_id: ISSUE_ID, input: args ?? {} });
 }

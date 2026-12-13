@@ -178,7 +178,7 @@ describe("V4 máy chấm SOP (tiêu chí 1–7 bằng code)", () => {
     const { scoreSopCode } = await import("@/v4/sop_score");
     const { toolCatalog } = await import("@/v4/a01_api");
     const tools = toolCatalog(orgId).map((t) => t.name);
-    for (const id of ["SOP-03", "SOP-04", "SOP-05", "SOP-06", "SOP-07"]) {
+    for (const id of ["SOP-01", "SOP-02", "SOP-03", "SOP-04", "SOP-05", "SOP-06", "SOP-07", "SOP-08", "SOP-09", "SOP-10", "SOP-11", "SOP-12"]) {
       const r = await as(A01, (c) => scoreSopCode(c, id, tools));
       expect(r.tru_diem.filter((x) => !x.startsWith("10:")), id).toEqual([]);
       expect([1, 2, 3, 4, 5, 6, 7].map((k) => r.diem[k]), id).toEqual([10, 10, 10, 10, 10, 10, 10]);
@@ -207,5 +207,40 @@ describe("V4 sự kiện SOP → n8n → Paperclip", () => {
     await as("system:n8n", (c) => ackSopEvents(c, [ev[0].id], true));
     const r3 = await as("system:n8n", (c) => pendingSopEvents(c, orgId));
     expect(r3.events.filter((e) => e.su_kien === "E-NGAN-SACH-80")).toHaveLength(0);
+  });
+});
+
+describe("V4 công cụ thực thi A01 + nghiệm thu SOP", () => {
+  it("tín hiệu → cơ hội (lead project, chia Sales), không xử lý lại; cập nhật lead có nhật ký; nghiệm thu SOP ghi audit_findings", async () => {
+    const { runTool, toolCatalog } = await import("@/v4/a01_api");
+    const names = toolCatalog(orgId).map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["xem_tin_hieu", "xu_ly_tin_hieu", "cap_nhat_lead", "cham_diem_sop", "xin_nghiem_thu_sop"]));
+    expect(names.some((n) => /gui_tin|nhan_tin|goi_dien/.test(n))).toBe(false);
+    const sid = await as("system:test", async (c) => (await c.query(
+      `insert into kmc.market_signals (org_id, kind, title, summary, province, product_line, source_url, source_host, confidence, confidence_basis, action, route_agent, due_at, rule_version, status, hash)
+       values ($1,'project','Dự án nhà xưởng KCN Yên Phong 2','Gói thầu PCCC nhà xưởng 20.000 m2, cần cáp tín hiệu chống cháy','Bắc Ninh','F120','https://vd.test/goi-thau-1','vd.test',0.8,'tin RSS','Đánh giá cơ hội cho Sales','A01',now() + interval '2 days','test','new','h-sig-1') returning id`, [orgId])).rows[0].id);
+    const call = (name: string, input: Record<string, unknown>) => runTool(orgId, name, { run_id: "run-exec-1", issue_id: null, input });
+    const r = await call("xu_ly_tin_hieu", { id: sid, ket_luan: "co_hoi", ly_do: "Gói thầu PCCC nhà xưởng có hạng mục cáp tín hiệu", ten_du_an: "Nhà xưởng KCN Yên Phong 2" });
+    expect(r.ok, r.error).toBe(true);
+    const leadId = (r.result as { lead_id: string }).lead_id;
+    const [l] = await as(A01, async (c) => (await c.query("select lead_type, source, province, need from kmc.leads where id = $1", [leadId])).rows);
+    expect(l).toMatchObject({ lead_type: "project", source: expect.stringMatching(/^deal_hunter/), province: expect.any(String) });
+    expect(l.need).toMatch(/vd\.test\/goi-thau-1/);
+    expect(((await call("xu_ly_tin_hieu", { id: sid, ket_luan: "bo_qua", ly_do: "x" })).result as { loi: string }).loi).toMatch(/đã xử lý/);
+    const u = await call("cap_nhat_lead", { id: leadId, ghi_chu: "Cần Sales gọi chủ đầu tư", buoc_tiep_theo: "Gọi xác nhận nhu cầu", han_buoc_tiep: "2026-12-15T09:00:00+07:00" });
+    expect(u.ok, u.error).toBe(true);
+    const evs = await as(A01, async (c) => (await c.query("select actor, note from kmc.lead_events where lead_id = $1 and actor = 'agent:A01'", [leadId])).rows);
+    expect(evs[0].note).toMatch(/Gọi xác nhận/);
+    const { auditSop } = await import("@/v4/a02");
+    const { scoreSopCode } = await import("@/v4/sop_score");
+    const code = await as(A01, (c) => scoreSopCode(c, "SOP-05", names));
+    process.env.AI_MODE = "mock";
+    try {
+      const acc = await auditSop(orgId, "SOP-05", code, { mock: () => ({ diem_nghiem_thu: 10, diem_ngoai_le: 10, diem_thuc_thi: 10, verdict: "PASS", findings: [] }) });
+      expect(acc.diem["1"]).toBe(10);
+      expect(acc.tong).toBe(70 + 20 + Math.min(code.diem["10a"], 10));
+      const [f] = await as(A01, async (c) => (await c.query("select subject, verdict from kmc.audit_findings where id = $1", [acc.findingId])).rows);
+      expect(f).toEqual({ subject: "sop:SOP-05", verdict: "PASS" });
+    } finally { delete process.env.AI_MODE; }
   });
 });

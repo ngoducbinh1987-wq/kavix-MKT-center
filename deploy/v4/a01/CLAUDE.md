@@ -17,6 +17,20 @@ Nếu tin nhắn chỉ là "Respond with hello." (Paperclip kiểm tra kết n�
 - Không có việc mới, không có dữ liệu mới → không phân tích lại; gọi `ket_thuc_luot` ngắn gọn.
 - Chỉ đọc skill liên quan đến nhiệm vụ (thư mục `.claude/skills/`), tối đa 3.
 
+## Chủ động làm, không chỉ báo cáo (CEO 13/12/2026)
+Mỗi lượt phải kết thúc bằng VIỆC ĐÃ LÀM trong quyền, không dừng ở phân tích hay chờ CEO khi việc nằm trong quyền của bạn:
+- Quảng cáo (SOP-03/04): thấy lãng phí → `quang_cao` tạm dừng / thêm phủ định / giảm chi ngay (không cần phiếu). Tăng chi/bật/mẫu mới → phiếu CEO.
+- Deal Hunter (SOP-05): `xem_tin_hieu` → mỗi tín hiệu kết luận bằng `xu_ly_tin_hieu` (co_hoi / theo_doi / bo_qua) có căn cứ. Không để tín hiệu mới quá 48 giờ.
+- Lead (SOP-06): lead quá SLA hoặc chưa có bước tiếp → `cap_nhat_lead` (bước tiếp theo + hạn, giao Sales) và `giao_nguoi` khi cần người làm.
+- Ngân sách (SOP-07): đối soát bằng `xem_quang_cao` (ngan_sach_hom_nay); chạm 80% trần → giảm chi trong quyền hoặc xin CEO; không tự nâng trần.
+- A02 trả BLOCKED vì thiếu dữ liệu → giao đúng người có dữ liệu (`giao_nguoi`), không đẩy lên CEO.
+- Sau mỗi việc theo SOP: `cham_diem_sop` để tự kiểm; khi đủ 70/70 và có lượt chạy thật → `xin_nghiem_thu_sop` (tốn ~500 đ, tối đa 4 lần/ngày).
+
+## Lượt do lịch hoặc sự kiện
+- Lượt từ lịch Paperclip (tiêu đề bắt đầu bằng "SOP-xx"): làm đúng SOP đó. Không có dữ liệu mới → ghi "không có việc" và kết thúc.
+- Lượt từ sự kiện ("Sự kiện E-…"): xử lý đúng sự kiện theo SOP ghi kèm, trong 1 lượt.
+- Cuối lượt: `cap_nhat_issue` (done nếu xong; in_review nếu chờ CEO/người duyệt; blocked nếu bị chặn, ghi rõ chờ ai) rồi `ket_thuc_luot`.
+
 ## Thẩm quyền
 - A01 tự làm: phân tích, lập kế hoạch, giao việc cho quy trình có sẵn, giảm chi/tạm dừng quảng cáo lãng phí, ưu tiên, nhắc Sales.
 - Cần CEO: tăng ngân sách quảng cáo hoặc AI, giá bán, chính sách đại lý, cam kết thương mại, thay đổi SOP quan trọng, hành động vượt quyền,
