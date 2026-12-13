@@ -3,7 +3,7 @@ import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste, proposeMessagingWaste } from "./waste";
-import { adProblems, ensureMetaAudiences, fetchAdMedia, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, metaPagePostVideo, metaReplaceAudienceHashes, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
+import { adProblems, ensureMetaAudiences, fetchAdMedia, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, metaFindRegions, metaPagePostVideo, metaSetAdsetRegions, metaReplaceAudienceHashes, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
 import { messagesSummary } from "./meta_messages_library";
 import type { PoolClient } from "pg";
 import { researchAndPrepare } from "./research";
@@ -201,6 +201,25 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
         } catch (e) { (au as AudienceState & { sync?: object }).sync = { ...sync, error: (e as Error).message.slice(0, 300), tried: now.toISOString() }; }
         st.audiences = au; await save(st);
       }
+    }
+    // Đổi khu vực chạy theo lệnh CEO (13/12 19:58): chỉ đổi vị trí địa lý của các nhóm, giữ nguyên đối tượng khách. Không tăng chi.
+    const geo = (st as St & { set_geo?: { names: string[]; extra?: string[]; by: string; done?: unknown[]; regions?: unknown[]; missing?: string[]; error?: string; at?: string } }).set_geo;
+    if (geo && !geo.done && !geo.error && st.create_action_id) {
+      try {
+        const res = (await c.query("select result from kmc.ad_actions where id = $1", [st.create_action_id])).rows[0]?.result as { adsets?: { id: string }[] } | undefined;
+        const adsetIds = (res?.adsets ?? []).map((x) => x.id);
+        if (!adsetIds.length) throw new Error("Không tìm thấy nhóm quảng cáo của chiến dịch");
+        const core = await metaFindRegions(m, geo.names);
+        if (core.missing.length) throw new Error(`Meta không có vùng: ${core.missing.join(", ")}`);
+        const extra = geo.extra?.length ? await metaFindRegions(m, geo.extra) : { found: [], missing: [] };
+        const regions = [...core.found, ...extra.found];
+        const done = [];
+        for (const id of adsetIds) done.push(await metaSetAdsetRegions(m, id, regions.map((r) => r.key)));
+        geo.regions = regions; geo.missing = extra.missing; geo.done = done; geo.at = now.toISOString();
+      } catch (e) { geo.error = (e as Error).message.slice(0, 300); geo.at = now.toISOString(); }
+      await save(st);
+      await c.query(`insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:ads','meta.set_adset_regions','campaign',$2,$3)`,
+        [orgId, st.campaign_id ?? "", JSON.stringify(geo)]);
     }
     // Đăng bài quảng cáo (video + nội dung) lên trang như bài thường — một lần, theo lệnh CEO, tôn trọng nút dừng khẩn cấp mạng xã hội.
     const pp = (st as St & { page_post?: { title: string; text: string; video_url: string; by: string; url?: string; error?: string } }).page_post;

@@ -334,6 +334,36 @@ export async function metaDeletePausedAds(cfg: MetaAdsConfig, campaignId: string
   return deleted;
 }
 
+/** Bỏ dấu, chữ thường, bỏ tiền tố/hậu tố hành chính → so khớp tên tỉnh Meta với tên CEO đưa. */
+export function normProvince(x: string) {
+  return x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase()
+    .replace(/\b(province|city|tinh|thanh pho|tp\.?)\b/g, "").replace(/[^a-z]/g, "");
+}
+
+/** Tìm mã vùng (region) Việt Nam trên Meta cho từng tên tỉnh; chỉ nhận tên khớp đúng sau khi chuẩn hóa. */
+export async function metaFindRegions(cfg: MetaAdsConfig, names: string[], f: Fetch = fetch) {
+  const found: { name: string; key: string; meta_name: string }[] = []; const missing: string[] = [];
+  for (const name of names) {
+    const r = await graph<{ data?: { key: string; name: string; type: string; country_code?: string }[] }>(cfg.token, "GET", "search",
+      { type: "adgeolocation", location_types: JSON.stringify(["region"]), country_code: "VN", q: name, limit: "25" }, f);
+    const hit = (r.data ?? []).find((d) => d.type === "region" && (d.country_code ?? "VN") === "VN" && normProvince(d.name) === normProvince(name));
+    if (hit) found.push({ name, key: String(hit.key), meta_name: hit.name }); else missing.push(name);
+  }
+  return { found, missing };
+}
+
+/** Đổi khu vực của nhóm quảng cáo sang danh sách tỉnh; giữ nguyên mọi phần đối tượng khác (tệp khách, tuổi, loại trừ, vị trí hiển thị). */
+export async function metaSetAdsetRegions(cfg: MetaAdsConfig, adsetId: string, regionKeys: string[], f: Fetch = fetch) {
+  if (!cfg.canWrite) throw new Error("Chưa có META_ADS_TOKEN quyền ads_management");
+  if (!/^\d{5,}$/.test(adsetId) || !regionKeys.length || regionKeys.length > 20) throw new Error("Tham số khu vực không hợp lệ");
+  const cur = await graph<{ targeting?: Record<string, unknown> }>(cfg.token, "GET", adsetId, { fields: "targeting" }, f);
+  if (!cur.targeting) throw new Error(`Không đọc được đối tượng của nhóm ${adsetId}`);
+  const before = cur.targeting.geo_locations ?? null;
+  const targeting = { ...cur.targeting, geo_locations: { regions: regionKeys.map((key) => ({ key })), location_types: ["home", "recent"] } };
+  await graph(cfg.token, "POST", adsetId, { targeting: JSON.stringify(targeting) }, f);
+  return { adset: adsetId, before, after: targeting.geo_locations };
+}
+
 /** Đăng video kèm bài viết lên trang Kavix Việt Nam (bài thường, không phải quảng cáo). CEO yêu cầu 11/12/2026 15:59. */
 export async function metaPagePostVideo(cfg: MetaAdsConfig, bytes: Buffer, title: string, description: string, f: Fetch = fetch): Promise<{ id: string; url: string }> {
   if (!cfg.pageId) throw new Error("Chưa có mã trang Facebook");
