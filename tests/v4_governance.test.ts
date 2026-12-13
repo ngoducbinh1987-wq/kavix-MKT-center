@@ -1,0 +1,135 @@
+/* KMC V4 P2 — state machine 12 trạng thái, cổng kiểm soát, phân quyền A01/A12/CEO, SOP/Skill registry. Postgres thật. */
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { withOrg, closePool } from "@/lib/db";
+import { resetDb } from "./helpers";
+import { createWorkItem, transition, TRANSITIONS, STATES, type NewWorkItem } from "@/v4/workitems";
+
+let orgId: string;
+const as = <T,>(actor: string, fn: Parameters<typeof withOrg<T>>[1]) => withOrg<T>({ orgId, actor, role: "kmc_worker" }, fn);
+const A01 = "agent:A01", A12 = "agent:A12", CEO = "ceo:Ngô Đức Bình";
+let n = 0;
+const item = (o: Partial<NewWorkItem> = {}): NewWorkItem => ({
+  objective_id: "OBJ-F120-Q1", sop_id: "SOP-03", title: "Tối ưu từ khóa Google F120", owner: A01, risk: "low",
+  required_output: "Danh sách từ khóa phủ định", due_at: "2026-12-20T10:00:00Z", acceptance_criteria: ["Có danh sách và lý do"],
+  idempotency_key: `t-${++n}`, ...o,
+});
+const err = async (p: Promise<unknown>) => { try { await p; return ""; } catch (e) { return (e as Error).message; } };
+
+beforeAll(async () => { orgId = await resetDb(); });
+afterAll(async () => { await closePool(); });
+
+describe("V4 state machine", () => {
+  it("bảng chuyển TypeScript khớp hàm DB cho mọi cặp trạng thái", async () => {
+    const rows = await as(A01, async (c) => (await c.query("select f, t, kmc.v4_transition_ok(f, t) ok from unnest($1::text[]) f, unnest($1::text[]) t", [STATES])).rows);
+    for (const r of rows) expect(r.ok, `${r.f}->${r.t}`).toBe(TRANSITIONS[r.f as keyof typeof TRANSITIONS].includes(r.t));
+  });
+
+  it("luồng rút gọn cho việc rủi ro thấp; COMPLETED cần bằng chứng + nghiệm thu", async () => {
+    const w = await as(A01, (c) => createWorkItem(c, orgId, A01, item({ fast_track: true })));
+    expect(w.state).toBe("BACKLOG");
+    for (const s of ["READY", "PLANNING", "APPROVED", "EXECUTING", "VERIFYING"] as const) await as(A01, (c) => transition(c, w.id, s));
+    expect(await err(as(A01, (c) => transition(c, w.id, "COMPLETED")))).toMatch(/bằng chứng/);
+    expect(await err(as(A01, (c) => transition(c, w.id, "COMPLETED", { evidence: [{ n8n: "exec 1" }] })))).toMatch(/nghiệm thu/);
+    const done = await as(A01, (c) => transition(c, w.id, "COMPLETED", { evidence: [{ n8n: "exec 1" }], acceptance_met: true }));
+    expect(done.state).toBe("COMPLETED");
+    expect(await err(as(A01, (c) => transition(c, w.id, "FAILED")))).toMatch(/đã đóng|không hợp lệ/);
+    const log = await as(A01, async (c) => (await c.query("select to_state from kmc.work_item_log where work_item_id = $1 order by id", [w.id])).rows.map((r) => r.to_state));
+    expect(log).toEqual(["BACKLOG", "READY", "PLANNING", "APPROVED", "EXECUTING", "VERIFYING", "COMPLETED"]);
+  });
+
+  it("chặn chuyển trái quy định và tạo sẵn kết quả duyệt", async () => {
+    const w = await as(A01, (c) => createWorkItem(c, orgId, A01, item()));
+    expect(await err(as(A01, (c) => transition(c, w.id, "EXECUTING")))).toMatch(/không hợp lệ/);
+    expect(await err(as(A01, (c) => c.query("insert into kmc.work_items (org_id, objective_id, sop_id, title, owner, risk, required_output, due_at, acceptance_criteria, idempotency_key, created_by, a02_verdict) values ($1,'o','SOP-01','abc','x','low','y',now(),'[\"a\"]','k-x','x','PASS')", [orgId])))).toMatch(/kèm sẵn/);
+    expect(await err(as(A01, (c) => transition(c, w.id, "READY").then(() => transition(c, w.id, "BLOCKED"))))).toMatch(/lý do/);
+  });
+
+  it("việc rủi ro cao: không đi tắt, cần A12 PASS, A01 không tự ghi kết luận, tối đa 1 vòng sửa", async () => {
+    const w = await as(A01, (c) => createWorkItem(c, orgId, A01, item({ risk: "high", budget_vnd: 100000 })));
+    await as(A01, (c) => transition(c, w.id, "READY"));
+    await as(A01, (c) => transition(c, w.id, "PLANNING", { plan: { v: 1 } }));
+    expect(await err(as(A01, (c) => transition(c, w.id, "APPROVED")))).toMatch(/rút gọn|PASS/);
+    await as(A01, (c) => transition(c, w.id, "PENDING_REVIEW"));
+    expect(await err(as(A01, (c) => transition(c, w.id, "APPROVED", { a02_verdict: "PASS" })))).toMatch(/kiểm soát viên/);
+    expect(await err(as(A01, (c) => c.query("update kmc.work_items set risk = 'low' where id = $1", [w.id])))).toMatch(/hạ rủi ro/);
+    await as(A12, (c) => transition(c, w.id, "PLANNING", { a02_verdict: "REVISE", a02_rounds: 1 }));
+    await as(A01, (c) => transition(c, w.id, "PENDING_REVIEW", { plan: { v: 2 } }));
+    expect(await err(as(A12, (c) => transition(c, w.id, "PLANNING", { a02_verdict: "REVISE", a02_rounds: 2 })))).toMatch(/một vòng/);
+    const ok = await as(A12, (c) => transition(c, w.id, "APPROVED", { a02_verdict: "PASS", a02_rounds: 2 }));
+    expect(ok.state).toBe("APPROVED");
+  });
+
+  it("A12 BLOCK: không duyệt được nếu CEO không quyết; việc cần CEO phải có CEO duyệt", async () => {
+    const w = await as(A01, (c) => createWorkItem(c, orgId, A01, item({ risk: "high", requires_ceo: true })));
+    for (const s of ["READY", "PLANNING", "PENDING_REVIEW"] as const) await as(A01, (c) => transition(c, w.id, s));
+    await as(A12, (c) => transition(c, w.id, "PENDING_APPROVAL", { a02_verdict: "BLOCK", a02_rounds: 1 }));
+    expect(await err(as(A01, (c) => transition(c, w.id, "APPROVED", { ceo_approved_by: CEO })))).toMatch(/CEO\/người có quyền/);
+    expect(await err(as(CEO, (c) => transition(c, w.id, "APPROVED", { ceo_approved_by: CEO })))).toMatch(/BLOCK|PASS/);
+    const ok = await as(CEO, (c) => transition(c, w.id, "APPROVED", { ceo_approved_by: CEO, ceo_override_by: CEO }));
+    expect(ok.state).toBe("APPROVED");
+  });
+
+  it("chống tạo trùng bằng idempotency_key", async () => {
+    const a = await as(A01, (c) => createWorkItem(c, orgId, A01, item({ idempotency_key: "dup-1" })));
+    const b = await as(A01, (c) => createWorkItem(c, orgId, A01, item({ idempotency_key: "dup-1" })));
+    expect(b).toMatchObject({ id: a.id, duplicate: true });
+  });
+});
+
+describe("V4 registry + kiểm toán", () => {
+  it("AI không sửa SOP; SOP quan trọng chỉ active khi CEO duyệt; phát hiện kiểm toán chỉ A12 ghi và không sửa được", async () => {
+    const spec = JSON.stringify(Object.fromEntries(["muc_tieu", "pham_vi", "kich_hoat", "dau_vao", "phu_trach", "quyen_han", "buoc_bat_buoc", "buoc_linh_hoat", "cong_cu", "cong_kiem_soat", "dieu_kien_duyet", "kpi_sla", "dau_ra", "nghiem_thu", "ngoai_le", "rollback", "nhat_ky"].map((k) => [k, "x"])));
+    const ins = "insert into kmc.sops (org_id, sop_id, version, title, priority, spec, created_by) values ($1,'SOP-99','1.0','t','P0',$2,$3)";
+    expect(await err(as(A01, (c) => c.query(ins, [orgId, spec, A01])))).toMatch(/AI không được/);
+    await as("system:v4-seed", (c) => c.query(ins, [orgId, spec, "system:v4-seed"]));
+    expect(await err(as("system:x", (c) => c.query("update kmc.sops set status = 'active' where sop_id = 'SOP-99'")))).toMatch(/CEO/);
+    await as(CEO, (c) => c.query("update kmc.sops set status = 'active', approved_by = $1, approved_at = now() where sop_id = 'SOP-99'", [CEO]));
+    const f = "insert into kmc.audit_findings (org_id, subject, verdict, severity, created_by) values ($1,'weekly','PASS','info',$2) returning id";
+    expect(await err(as(A01, (c) => c.query(f, [orgId, A01])))).toMatch(/kiểm soát viên|check/);
+    const id = (await as(A12, (c) => c.query(f, [orgId, A12]))).rows[0].id;
+    expect(await err(as(A12, (c) => c.query("update kmc.audit_findings set verdict = 'BLOCK' where id = $1", [id])))).toMatch(/append-only|permission denied/);
+  });
+});
+
+describe("V4 SOP, Skills, A12", () => {
+  it("12 SOP đủ 18 mục, 12 Skill đủ 8 mục; seed chạy lại không tạo trùng; SOP ở trạng thái nháp chờ CEO", async () => {
+    const { SOPS } = await import("@/v4/sops");
+    const { SKILLS4, skillBody, skillsForSop } = await import("@/v4/skills");
+    const { seedV4 } = await import("@/v4/seed");
+    expect(SOPS.map((s) => s.sop_id)).toEqual(Array.from({ length: 12 }, (_, i) => `SOP-${String(i + 1).padStart(2, "0")}`));
+    expect(SKILLS4).toHaveLength(12);
+    for (const k of SKILLS4) expect(skillBody(k)).toMatch(/## Cách làm\n\S/);
+    expect(skillsForSop("SOP-03").map((s) => s.id)).toContain("google-ads");
+    const a = await as("system:v4-seed", (c) => seedV4(c, orgId));
+    expect(a).toEqual({ sops: 12, skills: 12, a12: 1 });
+    expect(await as("system:v4-seed", (c) => seedV4(c, orgId))).toEqual({ sops: 0, skills: 0, a12: 0 });
+    const st = await as(A01, async (c) => (await c.query("select status, count(*)::int n from kmc.sops where sop_id <> 'SOP-99' group by 1")).rows);
+    expect(st).toEqual([{ status: "draft", n: 12 }]);
+  });
+
+  it("A12 không khả dụng (chưa có key) → ghi UNAVAILABLE, chuyển CEO, không tự duyệt", async () => {
+    const { auditWorkItem } = await import("@/v4/a02");
+    const w = await as(A01, (c) => createWorkItem(c, orgId, A01, item({ risk: "high", budget_vnd: 50000 })));
+    for (const s of ["READY", "PLANNING", "PENDING_REVIEW"] as const) await as(A01, (c) => transition(c, w.id, s));
+    const r = await auditWorkItem(orgId, w.id);
+    expect(r).toMatchObject({ verdict: "UNAVAILABLE", state: "PENDING_APPROVAL" });
+    const f = await as(A01, async (c) => (await c.query("select verdict, notify_ceo, created_by from kmc.audit_findings where id = $1", [r.findingId])).rows[0]);
+    expect(f).toEqual({ verdict: "UNAVAILABLE", notify_ceo: true, created_by: "agent:A12" });
+  });
+
+  it("A12 (mô phỏng) REVISE → A01 sửa → PASS → APPROVED; nextState đúng luật", async () => {
+    const { auditWorkItem, nextState } = await import("@/v4/a02");
+    expect(nextState("REVISE", { requires_ceo: false, a02_rounds: 1 })).toBe("PENDING_APPROVAL");
+    expect(nextState("PASS", { requires_ceo: true, a02_rounds: 0 })).toBe("PENDING_APPROVAL");
+    const w = await as(A01, (c) => createWorkItem(c, orgId, A01, item({ risk: "high", budget_vnd: 50000 })));
+    for (const s of ["READY", "PLANNING", "PENDING_REVIEW"] as const) await as(A01, (c) => transition(c, w.id, s));
+    process.env.AI_MODE = "mock";
+    try {
+      const r1 = await auditWorkItem(orgId, w.id, { mock: () => ({ verdict: "REVISE", severity: "medium", findings: [{ van_de: "Thiếu số gốc CPL", can_cu: "work_items.plan", cach_sua: "Thêm CPL 30 ngày" }], notify_ceo: false }) });
+      expect(r1).toMatchObject({ verdict: "REVISE", state: "PLANNING" });
+      await as(A01, (c) => transition(c, w.id, "PENDING_REVIEW", { plan: { cpl_30d: "chưa xác định" } }));
+      const r2 = await auditWorkItem(orgId, w.id, { mock: () => ({ verdict: "PASS", severity: "info", findings: [], notify_ceo: false }) });
+      expect(r2).toMatchObject({ verdict: "PASS", state: "APPROVED" });
+    } finally { delete process.env.AI_MODE; }
+  });
+});
