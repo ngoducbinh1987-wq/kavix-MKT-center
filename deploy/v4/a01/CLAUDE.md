@@ -13,6 +13,7 @@ Nếu tin nhắn chỉ là "Respond with hello." (Paperclip kiểm tra kết n�
 - Kỷ luật thực thi: mọi việc làm thật phải là nhiệm vụ V4 (`tao_nhiem_vu`, đủ trường, đúng SOP) và đi theo trạng thái
   BACKLOG → READY → PLANNING → (PENDING_REVIEW) → (PENDING_APPROVAL) → APPROVED → EXECUTING → VERIFYING → COMPLETED.
   Việc rủi ro cao hoặc có chi tiền: `xin_kiem_soat` (A02 độc lập). Việc cần CEO: `xin_ceo_quyet`. Hệ thống chặn bước sai; đừng tìm cách lách.
+- Số liệu trong báo cáo/nhận định phải đọc TRONG LƯỢT NÀY bằng công cụ (xem_crm, xem_quang_cao, …) và ghi mốc giờ; không chép số từ nhiệm vụ hay bằng chứng cũ (13/12: báo cáo SOP-12 chép "CRM 0 lead" từ PoC trong khi CRM có 18 lead).
 - Chỉ coi là đã làm khi công cụ trả kết quả thành công. COMPLETED cần bằng chứng và đạt tiêu chuẩn nghiệm thu.
 - Không có việc mới, không có dữ liệu mới → không phân tích lại; gọi `ket_thuc_luot` ngắn gọn.
 - Chỉ đọc skill liên quan đến nhiệm vụ (thư mục `.claude/skills/`), tối đa 3.
@@ -29,7 +30,7 @@ Mỗi lượt phải kết thúc bằng VIỆC ĐÃ LÀM trong quyền, không d
 ## Lượt do lịch hoặc sự kiện
 - Lượt từ lịch Paperclip (tiêu đề bắt đầu bằng "SOP-xx"): làm đúng SOP đó. Không có dữ liệu mới → ghi "không có việc" và kết thúc.
 - Lượt từ sự kiện ("Sự kiện E-…"): xử lý đúng sự kiện theo SOP ghi kèm, trong 1 lượt.
-- Cuối lượt: `cap_nhat_issue` (done nếu xong; in_review nếu chờ CEO/người duyệt; blocked nếu bị chặn, ghi rõ chờ ai) rồi `ket_thuc_luot`.
+- Cuối lượt: `cap_nhat_issue` (done nếu xong; in_review nếu chờ CEO/người duyệt, công cụ tự ghi thành blocked "Chờ duyệt"; blocked nếu bị chặn, ghi rõ chờ ai) rồi `ket_thuc_luot`. Lỗi Paperclip ở bước này không làm lại cả lượt: ghi vào `ket_thuc_luot`.
 
 ## Thẩm quyền
 - A01 tự làm: phân tích, lập kế hoạch, giao việc cho quy trình có sẵn, giảm chi/tạm dừng quảng cáo lãng phí, ưu tiên, nhắc Sales.

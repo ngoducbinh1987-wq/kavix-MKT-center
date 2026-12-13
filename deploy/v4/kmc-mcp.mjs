@@ -32,16 +32,19 @@ const FINISH = { name: "ket_thuc_luot", description: "Gọi MỘT lần ở cu�
   input_schema: { type: "object", properties: { tom_tat: { type: "string" }, ket_qua: { type: "string", enum: ["succeeded", "failed"] } }, required: ["tom_tat"], additionalProperties: false } };
 // Cập nhật issue Paperclip của chính lượt này (mã agent ngắn hạn Paperclip cấp: PAPERCLIP_API_URL/KEY). Không đọc/ghi issue khác.
 const PC_URL = (process.env.PAPERCLIP_API_URL ?? "").replace(/\/+$/, ""), PC_KEY = process.env.PAPERCLIP_API_KEY ?? "";
-const ISSUE = { name: "cap_nhat_issue", description: "Cập nhật issue Paperclip của lượt này: trạng thái (in_progress đang làm, in_review chờ CEO/người duyệt, blocked bị chặn, done xong) kèm ghi chú ngắn bằng tiếng Việt cho CEO. Gọi trước ket_thuc_luot.",
+const ISSUE = { name: "cap_nhat_issue", description: "Cập nhật issue Paperclip của lượt này: trạng thái (in_progress đang làm, in_review chờ CEO/người duyệt — ghi vào Paperclip là blocked kèm “Chờ duyệt”, vì phiếu duyệt nằm trong KMC; blocked bị chặn, ghi rõ chờ ai; done xong) kèm ghi chú ngắn bằng tiếng Việt cho CEO. Gọi trước ket_thuc_luot.",
   input_schema: { type: "object", properties: { trang_thai: { type: "string", enum: ["in_progress", "in_review", "blocked", "done"] }, ghi_chu: { type: "string" } }, required: ["trang_thai", "ghi_chu"], additionalProperties: false } };
 async function updateIssue(args) {
   if (!ISSUE_ID || !PC_URL || !PC_KEY) return { ok: false, error: "Lượt này không gắn issue Paperclip (thiếu PAPERCLIP_TASK_ID/API)" };
+  const want = args.trang_thai === "in_review" ? "blocked" : args.trang_thai;
   const r = await fetch(`${PC_URL}/api/issues/${encodeURIComponent(ISSUE_ID)}`, { method: "PATCH", signal: AbortSignal.timeout(30_000),
     headers: { authorization: `Bearer ${PC_KEY}`, "content-type": "application/json", "x-paperclip-run-id": process.env.PAPERCLIP_RUN_ID ?? "" },
-    body: JSON.stringify({ status: args.trang_thai, comment: String(args.ghi_chu ?? "").slice(0, 4000) }) });
+    // Paperclip từ chối in_review khi issue không gắn người duyệt/phiếu của Paperclip (422, thấy ở lượt SOP-01 13/12/2026):
+    // phiếu CEO nằm trong KMC, nên "chờ duyệt" ghi là blocked kèm lý do.
+    body: JSON.stringify({ status: want, comment: (args.trang_thai === "in_review" ? "Chờ duyệt (phiếu trong KMC): " : "") + String(args.ghi_chu ?? "").slice(0, 3900) }) });
   const t = await r.text();
   let j = null; try { j = JSON.parse(t); } catch { /* rỗng = thất bại */ }
-  if (!r.ok || !j || j.status !== args.trang_thai) return { ok: false, error: `Paperclip HTTP ${r.status}: ${t.slice(0, 200) || "không có phản hồi"}` };
+  if (!r.ok || !j || j.status !== want) return { ok: false, error: `Paperclip HTTP ${r.status}: ${t.slice(0, 200) || "không có phản hồi"}` };
   return { ok: true, result: { issue: ISSUE_ID, trang_thai: j.status } };
 }
 let catalog = null;
