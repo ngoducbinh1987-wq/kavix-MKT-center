@@ -37,12 +37,18 @@ export async function auditWorkItem(orgId: string, workItemId: string, opts: { m
     if (!w) throw new Error("WORK_ITEM_NOT_FOUND");
     if (w.state !== "PENDING_REVIEW") throw new Error(`Chỉ kiểm việc ở PENDING_REVIEW (đang ${w.state})`);
     const log = (await c.query("select from_state, to_state, actor, note, created_at from kmc.work_item_log where work_item_id = $1 order by id", [workItemId])).rows;
-    const budgets = (await c.query(`select scope, limit_amount, spent, reserved, approved_by from kmc.budgets
-       where approved_by is not null and period_start = kmc.budget_period(scope) and (scope like 'ads:%' or scope in ('ai:day','ai:month'))`)).rows;
+    // Trần AI theo kỳ hiện tại; trần quảng cáo: bản CEO duyệt mới nhất đang hiệu lực (giống src/v31/ads/guard.ts).
+    const budgets = (await c.query(`select scope, limit_amount, spent, reserved, approved_by, period_start from kmc.budgets
+       where approved_by is not null and scope in ('ai:day','ai:month') and period_start = kmc.budget_period(scope)
+       union all
+       select * from (select distinct on (scope) scope, limit_amount, spent, reserved, approved_by, period_start from kmc.budgets
+         where approved_by is not null and scope like 'ads:%' and period_start <= (now() at time zone 'Asia/Ho_Chi_Minh')::date order by scope, period_start desc) a`)).rows;
+    const adDaily = (await c.query(`select platform, date, sum(spend_vnd)::bigint chi_vnd from kmc.ad_daily
+       where level = 'campaign' and date >= (now() at time zone 'Asia/Ho_Chi_Minh')::date - 14 group by platform, date order by platform, date`)).rows;
     const cfg = (await c.query("select * from kmc.agent_configs where agent_id = 'A12' and is_current")).rows[0] as AgentConfigRow | undefined;
-    return { w, log, budgets, cfg };
+    return { w, log, budgets, adDaily, cfg };
   });
-  const sources = [{ table: "work_items", id: workItemId }, { table: "work_item_log", rows: src.log.length }, { table: "budgets", rows: src.budgets.length }, { sop: src.w.sop_id }];
+  const sources = [{ table: "work_items", id: workItemId }, { table: "work_item_log", rows: src.log.length }, { table: "budgets", rows: src.budgets.length }, { table: "ad_daily", rows: src.adDaily.length }, { sop: src.w.sop_id }];
 
   let v: Verdict | null = null, reason = "", cost = 0, model: string | null = null;
   if (!src.cfg?.enabled) reason = "Chưa cấu hình kiểm soát viên A12";
@@ -51,7 +57,7 @@ export async function auditWorkItem(orgId: string, workItemId: string, opts: { m
       const r = await generateStructured({
         orgId, taskId: null, maxCostVnd: 3000, config: src.cfg, toolName: "a12_audit", schema: Verdict, routeOverride: A12_ROUTES, tier: "strong", noCache: true,
         instructions: "Kiểm soát độc lập nhiệm vụ dưới đây theo SOP và dữ liệu gốc. Kết luận PASS/REVISE/BLOCK.",
-        data: { nhiem_vu: src.w, nhat_ky_trang_thai: src.log, sop: sopById(src.w.sop_id) ?? "không tìm thấy SOP", ngan_sach_da_duyet: src.budgets, luot_kiem_truoc: src.w.a02_rounds },
+        data: { nhiem_vu: src.w, nhat_ky_trang_thai: src.log, sop: sopById(src.w.sop_id) ?? "không tìm thấy SOP", ngan_sach_da_duyet: src.budgets, chi_quang_cao_theo_ngay_14_ngay: src.adDaily, luot_kiem_truoc: src.w.a02_rounds },
         mock: opts.mock,
       });
       if (r.mode === "unavailable") reason = r.reason;
