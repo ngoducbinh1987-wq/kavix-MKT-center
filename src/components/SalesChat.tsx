@@ -4,7 +4,7 @@
 import { When, Hidden } from "@/components/ui";
 import { approveSalesMessage, rejectSalesMessage, sendHumanReply } from "@/app/actions/sales";
 
-export interface ChatMsg { id: string; direction: string; author_kind: string; body: string; status: string; platform_at: string | Date; block_reason: string | null; original_body: string | null }
+export interface ChatMsg { id: string; direction: string; author_kind: string; author_ref?: string | null; body: string; status: string; platform_at: string | Date; block_reason: string | null; original_body: string | null }
 export interface ChatConv { id: string; channel: string; mode: string; opted_out: boolean; last_inbound_at: string | Date | null; display_name: string | null }
 
 const WHO: Record<string, string> = { customer: "Khách", sales_ai: "Bản nháp AI", human: "Kavix", system: "Báo giá" };
@@ -23,7 +23,7 @@ export function SalesChat({ conv, msgs, back, canSend }: { conv: ChatConv; msgs:
           color: out && m.status === "sent" ? "#fff" : "inherit", border: m.author_kind === "sales_ai" ? "1px dashed #0b7d3e" : "none" }}>
           <div style={{ whiteSpace: "pre-line" }}>{m.body}</div>
           <div style={{ fontSize: 11, opacity: 0.75, marginTop: 2 }}>
-            {WHO[m.author_kind] ?? m.author_kind}{ST[m.status] ? ` · ${ST[m.status]}` : ""} · <When d={m.platform_at} />
+            {m.author_ref?.startsWith("meta:") ? "Meta (tự động)" : WHO[m.author_kind] ?? m.author_kind}{ST[m.status] ? ` · ${ST[m.status]}` : ""} · <When d={m.platform_at} />
           </div>
           {m.block_reason && m.status !== "sent" && <div style={{ fontSize: 12, marginTop: 2 }}>{m.block_reason}</div>}
         </div>

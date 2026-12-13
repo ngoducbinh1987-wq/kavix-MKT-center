@@ -31,7 +31,7 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
     // Hội thoại Sales (Messenger…) gắn lead này — khung chat trực tiếp với khách
     const conv = (await c.query("select id, channel, mode, opted_out, last_inbound_at, display_name from kmc.sales_conversations where lead_id = $1 order by coalesce(last_inbound_at, created_at) desc limit 1", [id])).rows[0] as ChatConv | undefined;
     const msgs = conv ? (await c.query(
-      "select id, direction, author_kind, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 300", [conv.id])).rows as ChatMsg[] : [];
+      "select id, direction, author_kind, author_ref, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 300", [conv.id])).rows as ChatMsg[] : [];
     return { l, ev, orders, shared, conv, msgs };
   });
   if (!d) notFound();

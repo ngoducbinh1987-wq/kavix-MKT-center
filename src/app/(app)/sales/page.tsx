@@ -35,7 +35,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
       `select id, display_name, stage, mode, channel, last_inbound_at from kmc.sales_conversations order by coalesce(last_inbound_at, created_at) desc limit 15`)).rows;
     const conv = sp.c ? (await c.query("select * from kmc.sales_conversations where id = $1", [sp.c])).rows[0] ?? null : null;
     const msgs = conv ? (await c.query(
-      `select id, direction, author_kind, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 200`, [conv.id])).rows : [];
+      `select id, direction, author_kind, author_ref, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 200`, [conv.id])).rows : [];
     const ch = (await c.query("select value from kmc.org_settings where key = 'sales_channels'")).rows[0]?.value ?? {};
     const ai = (await c.query("select value from kmc.org_settings where key = 'sales_ai'")).rows[0]?.value ?? {};
     return { board, drafts, quotes, fu, recent, conv, msgs, ch, ai };
@@ -132,7 +132,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
           {d.conv.summary && <p className="muted">Tóm tắt: {d.conv.summary}</p>}
           <ul className="list">{d.msgs.map((m) => (
             <li key={m.id} style={{ marginLeft: m.direction === "out" ? 24 : 0 }}>
-              <b>{m.direction === "in" ? "Khách" : m.author_kind === "sales_ai" ? "Sales AI" : m.author_kind === "system" ? "Báo giá" : "Sales"}</b> <span className="muted">· {m.status}</span> <When d={m.platform_at} />
+              <b>{m.direction === "in" ? "Khách" : m.author_kind === "sales_ai" ? "Sales AI" : m.author_kind === "system" ? (m.author_ref?.startsWith("meta:") ? "Meta (tự động)" : "Báo giá") : "Sales"}</b> <span className="muted">· {m.status}</span> <When d={m.platform_at} />
               <div style={{ whiteSpace: "pre-line" }}>{m.body}</div>
               {m.original_body && <div className="muted">Bản AI gốc: {m.original_body}</div>}
               {m.block_reason && <div className="muted">{m.block_reason}</div>}
