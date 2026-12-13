@@ -269,6 +269,16 @@ describe("Chính sách giá, Playbook, cài đặt: chỉ CEO duyệt; báo giá
     await web(`user:${ceoId}`, (c) => c.query("update kmc.price_policies set status = 'approved', approved_by = $2, approved_at = now() where id = $1", [pid, ceoId]));
     expect(await err(web(`user:${ceoId}`, (c) => c.query("update kmc.price_policies set rules = '{\"price_vnd\":1}' where id = $1", [pid])))).toMatch(/IMMUTABLE/);
     expect(await err(as(A, (c) => c.query("insert into kmc.org_settings (org_id, key, value, updated_by) values ($1,'sales_channels','{\"messenger\":{\"send_enabled\":true}}','agent:A01')", [orgId])))).toMatch(/CEO_ONLY/);
+    // Nút "AI soạn nháp" (setSalesDrafting): CEO bật được, Sales/AI không; giữ các khóa khác của sales_ai
+    const upd = `insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'sales_ai',$2,'approved',$3)
+      on conflict (org_id, key) do update set value = kmc.org_settings.value || excluded.value, updated_by = excluded.updated_by, updated_at = now()`;
+    expect(await err(web(`user:${salesId}`, (c) => c.query(upd, [orgId, '{"drafting":true}', `user:${salesId}`])))).toMatch(/CEO_ONLY/);
+    expect(await err(as(A, (c) => c.query(upd, [orgId, '{"drafting":true}', "agent:A01"])))).toMatch(/CEO_ONLY/);
+    await web(`user:${ceoId}`, (c) => c.query(upd, [orgId, '{"drafting":true}', `user:${ceoId}`]));
+    const v = await as("system:test", async (c) => (await c.query("select value from kmc.org_settings where org_id = $1 and key = 'sales_ai'", [orgId])).rows[0].value);
+    expect(v.drafting).toBe(true);
+    expect(v.heizka_transacted_statuses).toEqual(["Đã mua"]);
+    await web(`user:${ceoId}`, (c) => c.query(upd, [orgId, '{"drafting":false}', `user:${ceoId}`]));
     const pb = await as(A, async (c) => (await c.query("insert into kmc.sales_playbooks (org_id, version, body) values ($1,'1.0','{}') returning id", [orgId])).rows[0].id);
     expect(await err(as(A, (c) => c.query("update kmc.sales_playbooks set status = 'approved', approved_by = $2 where id = $1", [pb, ceoId])))).toMatch(/PLAYBOOK_APPROVER/);
   });

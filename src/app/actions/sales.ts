@@ -66,3 +66,21 @@ export async function approveSalesQuote(f: FormData) {
     return r.queued ? "Đã duyệt báo giá — đang gửi khách" : `Đã duyệt báo giá${r.messageId ? `, chưa gửi: ${r.reason ?? ""}` : ""}`.slice(0, 300);
   }, u);
 }
+
+/** CEO bật/tắt "AI soạn nháp" (sales_ai.drafting). Bật = tốn API trong trần ai:agent:A01S:day; KHÔNG gửi khách (gửi vẫn cần duyệt từng tin
+ *  và kênh/hội thoại được bật gửi). DB (sales_settings_guard) chỉ cho CEO sửa. */
+export async function setSalesDrafting(f: FormData) {
+  const u = await requireAction();
+  return runAction("/sales", async () => {
+    if (u.role !== "ceo") throw new AppError("FORBIDDEN", "Chỉ CEO bật/tắt AI soạn nháp");
+    const on = str(f, "on", 5) === "1";
+    await db(u, async (c) => {
+      await c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'sales_ai',$2,'approved',$3)
+        on conflict (org_id, key) do update set value = kmc.org_settings.value || excluded.value, updated_by = excluded.updated_by, updated_at = now()`,
+        [u.orgId, JSON.stringify({ drafting: on }), `user:${u.userId}`]);
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, detail) values ($1,$2,'sales.drafting','org_settings',$3)",
+        [u.orgId, `user:${u.userId}`, JSON.stringify({ on })]);
+    });
+    return on ? "Đã bật AI soạn nháp — mọi tin vẫn chờ anh duyệt, chưa gửi khách" : "Đã tắt AI soạn nháp";
+  }, u);
+}

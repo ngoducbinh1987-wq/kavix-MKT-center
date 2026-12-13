@@ -6,7 +6,7 @@ import { PageHead, Empty, When, Flash, Hidden } from "@/components/ui";
 import { fmtVnd } from "@/lib/util";
 import { salesBoard } from "@/v41/dashboard";
 import { SLOT_VI, SLOTS, type Profile } from "@/v41/profile";
-import { approveSalesMessage, rejectSalesMessage, setSalesMode, setPilotSend, sendHumanReply, approveSalesQuote } from "@/app/actions/sales";
+import { approveSalesMessage, rejectSalesMessage, setSalesMode, setPilotSend, sendHumanReply, approveSalesQuote, setSalesDrafting } from "@/app/actions/sales";
 
 const MODE: Record<string, string> = { supervised: "AI soạn, CEO duyệt", auto: "AI tự trả lời", human: "Sales tiếp quản", paused: "Tạm dừng" };
 const STAGE: Record<string, string> = { new: "Mới", consulting: "Đang tư vấn", need_defined: "Đã rõ nhu cầu", quote_requested: "Cần báo giá", quoted: "Đã báo giá",
@@ -37,7 +37,8 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     const msgs = conv ? (await c.query(
       `select id, direction, author_kind, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 200`, [conv.id])).rows : [];
     const ch = (await c.query("select value from kmc.org_settings where key = 'sales_channels'")).rows[0]?.value ?? {};
-    return { board, drafts, quotes, fu, recent, conv, msgs, ch };
+    const ai = (await c.query("select value from kmc.org_settings where key = 'sales_ai'")).rows[0]?.value ?? {};
+    return { board, drafts, quotes, fu, recent, conv, msgs, ch, ai };
   });
   const b = d.board;
   const tile = (label: string, v: string | number, href?: string) => (
@@ -48,6 +49,11 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     <>
       <PageHead title="Bán hàng" sub={<>Sales AI (Skill 13 của A01) · Messenger: {sendOn ? "đã bật gửi" : "chưa bật gửi thật — chỉ hội thoại thí điểm CEO cho phép"} · mọi tin gửi khách cần CEO duyệt</>} />
       <Flash sp={sp} />
+      {u.role === "ceo" && <section className="card" style={{ marginBottom: 12 }}>
+        <form action={setSalesDrafting}><Hidden name="on" value={d.ai?.drafting === true ? "0" : "1"} />
+          <span>AI soạn nháp: <b>{d.ai?.drafting === true ? "đang bật" : "đang tắt"}</b> <span className="muted">· trần 10.000 đ/ngày · tin nháp chờ anh duyệt, không tự gửi khách</span></span>{" "}
+          <button className="small ghost">{d.ai?.drafting === true ? "Tắt AI soạn nháp" : "Bật AI soạn nháp"}</button></form>
+      </section>}
 
       <section className="card" style={{ marginBottom: 12 }}>
         <h2>Tin trả lời chờ duyệt ({d.drafts.filter((x) => x.status !== "approved").length})</h2>
