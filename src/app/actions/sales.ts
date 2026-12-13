@@ -8,7 +8,11 @@ import { approveQuote } from "@/v41/quotes";
 import { approvedFacts } from "@/v41/sales_ai";
 import { detectIntents } from "@/v41/guard";
 
-const back = (f: FormData) => { const c = str(f, "c", 60); return c ? `/sales?c=${c}` : "/sales"; };
+const back = (f: FormData) => {
+  const b = String(f.get("back") ?? "");
+  if (/^\/crm\/leads\/[0-9a-f-]{36}$/.test(b)) return `${b}#chat`;   // khung chat trên trang lead (chỉ đường dẫn nội bộ cố định)
+  const c = str(f, "c", 60); return c ? `/sales?c=${c}` : "/sales";
+};
 const who = (u: Awaited<ReturnType<typeof requireAction>>) => ({ userId: u.userId, role: u.role, orgId: u.orgId });
 
 export async function approveSalesMessage(f: FormData) {

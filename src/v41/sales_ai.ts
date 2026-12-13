@@ -125,7 +125,17 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
       `select note from kmc.lead_events where lead_id = $1 and note is not null and event_type = 'note' and actor not like 'system:%' and actor <> 'agent:${SALES_AGENT}'
         order by created_at desc limit 3`, [cv.lead_id])).rows.map((r) => String(r.note).slice(0, 200)).filter((n) => !/he[i1]z[ck]a/iu.test(n)) : [];
     const pbRow = (await c.query("select version, body from kmc.sales_playbooks where status = 'approved' limit 1")).rows[0];
-    return { cv, last, answered, hist, lead, notes, playbook: (pbRow?.body as Playbook | undefined) ?? PLAYBOOK_V1, playbookVersion: pbRow ? pbRow.version : `${PLAYBOOK_V1.version}-chua-duyet` };
+    // Học từ người thật (0 đ, SQL): tin CEO/Sales tự gõ đã gửi, bản AI bị sửa trước khi gửi, lý do từ chối bản nháp — mới nhất, ngắn, không có giá/thương hiệu cấm.
+    const hoc = (await c.query(
+      `(select 'mau' k, body a, null b from kmc.sales_messages where author_kind = 'human' and status = 'sent' and not commercial and length(body) <= 400
+          and body !~* 'he[i1]z[ck]a' order by platform_at desc limit 6)
+       union all
+       (select 'sua', original_body, body from kmc.sales_messages where author_kind = 'sales_ai' and original_body is not null and status in ('approved','queued','sent')
+          and not commercial and body !~* 'he[i1]z[ck]a' order by updated_at desc limit 3)
+       union all
+       (select 'tu_choi', body, ai_meta->>'reject_note' from kmc.sales_messages where author_kind = 'sales_ai' and status = 'rejected'
+          and coalesce(ai_meta->>'reject_note', '') not in ('', 'CEO tự trả lời trên khung chat') order by updated_at desc limit 3)`)).rows as { k: string; a: string; b: string | null }[];
+    return { cv, last, answered, hist, lead, notes, hoc, playbook: (pbRow?.body as Playbook | undefined) ?? PLAYBOOK_V1, playbookVersion: pbRow ? pbRow.version : `${PLAYBOOK_V1.version}-chua-duyet` };
   });
   if (!s) return { status: "not_found", messageId: null };
   if (!["supervised", "auto"].includes(s.cv.mode) || s.cv.opted_out) return { status: "skipped", messageId: null, reason: `Chế độ ${s.cv.mode}${s.cv.opted_out ? ", khách xin ngừng liên hệ" : ""}` };
@@ -148,6 +158,12 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
         tinh_huong: tinhHuong, khach: s.cv.display_name ?? "chưa rõ tên", kenh: s.cv.channel, giai_doan: s.cv.stage, y_dinh_phat_hien: intents,
         tom_tat_truoc: s.cv.summary ?? "(chưa có)", ho_so: profileForPrompt(s.cv.profile as Profile),
         du_lieu_da_duyet: facts.map((f) => `[${f.id}] ${f.text}`),
+        hoc_tu_nguoi_that: {
+          huong_dan: "Học giọng văn, độ dài, cách xưng hô từ tin nhân viên thật; tránh lặp lỗi đã bị sửa/từ chối. Không chép nội dung riêng của khách khác.",
+          tin_nhan_vien_that: s.hoc.filter((x) => x.k === "mau").map((x) => x.a),
+          ban_ai_bi_sua: s.hoc.filter((x) => x.k === "sua").map((x) => ({ ai_viet: x.a, nhan_vien_sua_thanh: x.b })),
+          ban_ai_bi_tu_choi: s.hoc.filter((x) => x.k === "tu_choi").map((x) => ({ ai_viet: x.a, ly_do: x.b })),
+        },
       },
       untrusted: [{ source: "hoi_thoai_khach", text: convo }],
       schema: SalesReply, toolName: "sales_reply", mock: opts.mock, timeoutMs: 45_000,

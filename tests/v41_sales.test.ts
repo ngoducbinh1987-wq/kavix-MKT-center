@@ -129,6 +129,19 @@ describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
     expect(h.reason).toMatch(/SALES_COMMERCIAL_NEEDS_QUOTE/);
   });
 
+  it("CEO chat trực tiếp (khung chat trang lead): gửi được dù kênh chưa bật gửi cho AI; Sales gõ thì chờ CEO duyệt; AI vẫn bị chặn", async () => {
+    const t = await newConv("Chào em, bên anh cần cáp tín hiệu");
+    const h = await web(`user:${ceoId}`, (c) => humanReply(c, ceo, t.convId, "Dạ em chào anh, anh cần cho hệ thống báo cháy hay điều khiển ạ?"));
+    expect(h.queued).toBe(true);
+    expect((await msg(h.id)).status).toBe("queued");
+    const s2 = await web(`user:${salesId}`, (c) => humanReply(c, sales, t.convId, "Dạ anh cho em xin số lõi ạ"));
+    expect(s2.queued).toBe(false);
+    expect((await msg(s2.id)).status).toBe("pending_approval");
+    const ai = await draftReply(orgId, (await newConv("Cần cáp")).convId, { mock: mockReply() });
+    const q = await web(`user:${ceoId}`, (c) => approveMessage(c, ceo, ai.messageId!));
+    expect(q.reason).toMatch(/SALES_CHANNEL_SEND_DISABLED/);
+  });
+
   it("rule engine chặn bản nháp có giá / bịa tiêu chuẩn / nhận là người → chuyển Sales", async () => {
     const t = await newConv("Giá cáp 2x1.5 bao nhiêu 1 mét?");
     const r = await draftReply(orgId, t.convId, { mock: mockReply({ reply: "Dạ giá 12.500 đ/m, đạt IEC 60331-99 ạ, em là nhân viên thật nhé" }) });
