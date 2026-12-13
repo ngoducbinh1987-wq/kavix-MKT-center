@@ -1,0 +1,143 @@
+/* KMC 4.1 — Bán hàng: việc cần xử lý trước (tin chờ duyệt, báo giá chờ duyệt, khách cần chăm sóc), số liệu Sales, chi tiết hội thoại.
+   Một trang, không thêm menu con. */
+import Link from "next/link";
+import { requirePage, db } from "@/lib/session";
+import { PageHead, Empty, When, Flash, Hidden } from "@/components/ui";
+import { fmtVnd } from "@/lib/util";
+import { salesBoard } from "@/v41/dashboard";
+import { SLOT_VI, SLOTS, type Profile } from "@/v41/profile";
+import { approveSalesMessage, rejectSalesMessage, setSalesMode, setPilotSend, sendHumanReply, approveSalesQuote } from "@/app/actions/sales";
+
+const MODE: Record<string, string> = { supervised: "AI soạn, CEO duyệt", auto: "AI tự trả lời", human: "Sales tiếp quản", paused: "Tạm dừng" };
+const STAGE: Record<string, string> = { new: "Mới", consulting: "Đang tư vấn", need_defined: "Đã rõ nhu cầu", quote_requested: "Cần báo giá", quoted: "Đã báo giá",
+  negotiating: "Đàm phán", won: "Thắng", lost: "Mất", dormant: "Tạm ngủ" };
+const ROUTE: Record<string, string> = { unchecked: "Chưa đối chiếu", policy: "Theo chính sách", sales_decides: "Heizka — Sales quyết giá", verify_first: "Cần xác minh trước báo giá" };
+const LY_DO: Record<string, string> = { can_sales_nhan: "Cần Sales nhận", gia_do_sales: "Giá do Sales quyết", theo_doi_bao_gia: "Theo dõi báo giá", sap_lay_hang: "Sắp lấy hàng",
+  nguy_co_mat: "Nguy cơ mất", thieu_thong_tin: "Thiếu thông tin", den_han: "Đến hạn" };
+const na = (v: number | null, f: (n: number) => string = String) => (v === null ? "chưa xác định" : f(v));
+
+export default async function SalesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
+  const u = await requirePage("crm.read");
+  const d = await db(u, async (c) => {
+    const board = await salesBoard(c);
+    const drafts = (await c.query(
+      `select m.id, m.body, m.status, m.ai_meta, m.block_reason, m.created_at, c.id conv_id, c.display_name, c.channel, c.pilot_send,
+              (select body from kmc.sales_messages i where i.id = m.based_on_msg_id) cau_khach
+         from kmc.sales_messages m join kmc.sales_conversations c on c.id = m.conversation_id
+        where m.direction = 'out' and (m.status in ('pending_approval','blocked') or (m.status = 'approved' and m.block_reason is not null and m.created_at > now() - interval '2 days'))
+        order by m.created_at limit 20`)).rows;
+    const quotes = (await c.query(
+      `select q.id, q.quote_ref, q.amount_vnd, q.items, q.valid_until, q.required_role, q.computed_by, q.conversation_id, c.display_name
+         from kmc.quotes q left join kmc.sales_conversations c on c.id = q.conversation_id where q.status = 'pending_approval' order by q.created_at limit 10`)).rows;
+    const fu = (await c.query("select * from kmc.v41_sales_followups where ly_do is not null order by next_action_at nulls last limit 20")).rows;
+    const recent = (await c.query(
+      `select id, display_name, stage, mode, channel, last_inbound_at from kmc.sales_conversations order by coalesce(last_inbound_at, created_at) desc limit 15`)).rows;
+    const conv = sp.c ? (await c.query("select * from kmc.sales_conversations where id = $1", [sp.c])).rows[0] ?? null : null;
+    const msgs = conv ? (await c.query(
+      `select id, direction, author_kind, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 200`, [conv.id])).rows : [];
+    const ch = (await c.query("select value from kmc.org_settings where key = 'sales_channels'")).rows[0]?.value ?? {};
+    return { board, drafts, quotes, fu, recent, conv, msgs, ch };
+  });
+  const b = d.board;
+  const tile = (label: string, v: string | number, href?: string) => (
+    <div className="card" style={{ padding: 10 }}><div className="muted" style={{ fontSize: 12 }}>{label}</div><div style={{ fontSize: 20, fontWeight: 600 }}>{href ? <Link href={href}>{v}</Link> : v}</div></div>);
+  const sendOn = !!d.ch?.messenger?.send_enabled;
+
+  return (
+    <>
+      <PageHead title="Bán hàng" sub={<>Sales AI (Skill 13 của A01) · Messenger: {sendOn ? "đã bật gửi" : "chưa bật gửi thật — chỉ hội thoại thí điểm CEO cho phép"} · mọi tin gửi khách cần CEO duyệt</>} />
+      <Flash sp={sp} />
+
+      <section className="card" style={{ marginBottom: 12 }}>
+        <h2>Tin trả lời chờ duyệt ({d.drafts.filter((x) => x.status !== "approved").length})</h2>
+        {d.drafts.length === 0 ? <Empty>Không có tin chờ duyệt.</Empty> : d.drafts.map((m) => (
+          <div key={m.id} style={{ borderTop: "1px solid var(--line, #ddd)", padding: "8px 0" }}>
+            <div><Link href={`/sales?c=${m.conv_id}`} className="item-title">{m.display_name ?? "Khách"}</Link> <span className="muted">· {m.channel}{m.pilot_send ? " · được gửi thật" : ""}</span> <When d={m.created_at} /></div>
+            {m.cau_khach && <div className="muted" style={{ whiteSpace: "pre-line" }}>Khách: {m.cau_khach}</div>}
+            {m.block_reason && <div className={`banner ${m.status === "approved" ? "warn" : "bad"}`} style={{ margin: "4px 0" }}>{m.block_reason}</div>}
+            {(m.ai_meta?.guard?.warnings ?? []).length > 0 && <div className="banner warn" style={{ margin: "4px 0" }}>Lưu ý: {m.ai_meta.guard.warnings.join("; ")}</div>}
+            {m.status !== "approved" && <>
+              <form action={approveSalesMessage}>
+                <Hidden name="id" value={m.id} /><Hidden name="c" value={sp.c ?? ""} />
+                <textarea name="body" defaultValue={m.body} rows={4} style={{ width: "100%" }} aria-label="Nội dung gửi khách (sửa được)" />
+                <button className="small" type="submit">Duyệt {m.ai_meta?.model ? "" : ""}(gửi nếu kênh cho phép)</button>
+                <span className="muted" style={{ marginLeft: 8 }}>{m.ai_meta?.model ?? ""}{m.ai_meta?.cost_vnd != null ? ` · ${Math.round(Number(m.ai_meta.cost_vnd))} đ` : ""}</span>
+              </form>
+              <form action={rejectSalesMessage} style={{ marginTop: 4 }}>
+                <Hidden name="id" value={m.id} /><Hidden name="c" value={sp.c ?? ""} />
+                <input name="note" placeholder="Lý do từ chối (để Sales AI học)" style={{ width: "70%" }} /> <button className="small ghost" type="submit">Từ chối</button>
+              </form>
+            </>}
+          </div>
+        ))}
+      </section>
+
+      <section className="card" style={{ marginBottom: 12 }}>
+        <h2>Báo giá chờ duyệt ({d.quotes.length})</h2>
+        {d.quotes.length === 0 ? <Empty>Không có báo giá chờ duyệt.</Empty> : <table className="table"><tbody>{d.quotes.map((q) => (
+          <tr key={q.id}><td>{q.quote_ref}<div className="muted">{q.display_name ?? ""} · {q.computed_by === "policy_engine" ? "tính theo chính sách" : "Sales định giá"} · cần {q.required_role} duyệt</div>
+            <div className="muted">{(q.items as { sku: string; qty: number; unit_price: number }[]).map((x) => `${x.sku} × ${x.qty} @ ${fmtVnd(x.unit_price)}`).join("; ")}</div></td>
+            <td>{fmtVnd(q.amount_vnd)}<div className="muted">hạn {String(q.valid_until ?? "").slice(0, 10)}</div></td>
+            <td><form action={approveSalesQuote}><Hidden name="id" value={q.id} /><Hidden name="c" value={sp.c ?? ""} /><button className="small">Duyệt báo giá</button></form></td></tr>))}</tbody></table>}
+      </section>
+
+      <section className="card" style={{ marginBottom: 12 }}>
+        <h2>Tổng quan Sales (30 ngày)</h2>
+        <div className="grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 8 }}>
+          {tile("Khách mới (7 ngày)", b.khach_moi_7n)}{tile("Đang tư vấn", b.dang_tu_van)}{tile("Đã rõ nhu cầu", b.nhu_cau_xac_dinh)}{tile("Sắp lấy hàng", b.sap_lay_hang)}
+          {tile("Cần chăm sóc", b.can_cham_soc)}{tile("Cần Sales tiếp quản", b.can_sales)}{tile("Heizka / cần xác minh giá", b.xu_ly_gia_rieng)}
+          {tile("Báo giá chờ duyệt", b.bao_gia_cho_duyet)}{tile("Báo giá đã gửi", b.bao_gia_da_gui_30n)}{tile("Tỷ lệ chuyển đổi", na(b.ty_le_chuyen_doi, (x) => `${x}%`))}
+          {tile("Doanh số", na(b.doanh_so_30n, fmtVnd))}{tile("Chi phí AI Sales", fmtVnd(b.chi_phi_ai_30n))}{tile("AI / hội thoại", na(b.chi_phi_moi_hoi_thoai, fmtVnd))}
+          {tile("AI / lead đủ ĐK", na(b.chi_phi_moi_lead_du_dk, fmtVnd))}{tile("AI / cơ hội", na(b.chi_phi_moi_co_hoi, fmtVnd))}{tile("Vi phạm bị chặn", b.vi_pham_30n)}
+          {tile("CEO phải sửa nháp", na(b.ty_le_sua_cua_ceo, (x) => `${x}%`))}
+        </div>
+        {b.ly_do_mat.length > 0 && <p className="muted">Lý do mất: {b.ly_do_mat.map((x) => `${x.ly_do} (${x.n})`).join(", ")}</p>}
+      </section>
+
+      <div className="grid two">
+        <section className="card">
+          <h2>Cần chăm sóc / xử lý ({d.fu.length})</h2>
+          {d.fu.length === 0 ? <Empty>Không có.</Empty> : <ul className="list">{d.fu.map((r) => (
+            <li key={r.conversation_id}><Link href={`/sales?c=${r.conversation_id}`} className="item-title">{r.display_name ?? "Khách"}</Link> <span className="chip warn">{LY_DO[r.ly_do] ?? r.ly_do}</span>
+              <div className="muted">{STAGE[r.stage] ?? r.stage} · {MODE[r.mode]}{r.trong_cua_so_24h ? "" : " · ngoài 24 giờ: gọi/Zalo"}{r.next_action ? ` · ${r.next_action}` : ""}</div></li>))}</ul>}
+        </section>
+        <section className="card">
+          <h2>Hội thoại gần đây</h2>
+          {d.recent.length === 0 ? <Empty>Chưa có hội thoại (đồng bộ Messenger chạy mỗi phút).</Empty> : <ul className="list">{d.recent.map((r) => (
+            <li key={r.id}><Link href={`/sales?c=${r.id}`} className="item-title">{r.display_name ?? "Khách"}</Link> <span className="muted">{STAGE[r.stage]} · {MODE[r.mode]}</span> <When d={r.last_inbound_at} /></li>))}</ul>}
+        </section>
+      </div>
+
+      {d.conv && (
+        <section className="card" style={{ marginTop: 12 }} id="hoi-thoai">
+          <h2>{d.conv.display_name ?? "Khách"} · {STAGE[d.conv.stage]} · {MODE[d.conv.mode]}</h2>
+          <p className="muted">Kênh {d.conv.channel} · Giá: {ROUTE[d.conv.pricing_route]}{d.conv.opted_out ? " · KHÁCH XIN NGỪNG LIÊN HỆ" : ""}{d.conv.handover_reason ? ` · Lý do chuyển: ${d.conv.handover_reason}` : ""}</p>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+            {(["supervised", "human", "paused"] as const).filter((m) => m !== d.conv.mode).map((m) => (
+              <form key={m} action={setSalesMode}><Hidden name="c" value={d.conv.id} /><Hidden name="mode" value={m} /><button className="small ghost">{m === "supervised" ? "Giao lại AI soạn" : m === "human" ? "Tôi tiếp quản" : "Tạm dừng"}</button></form>))}
+            {u.role === "ceo" && <form action={setPilotSend}><Hidden name="c" value={d.conv.id} /><Hidden name="on" value={d.conv.pilot_send ? "0" : "1"} />
+              <button className="small ghost">{d.conv.pilot_send ? "Tắt gửi thật hội thoại này" : "Cho gửi thật hội thoại này (thí điểm)"}</button></form>}
+          </div>
+          <table className="table"><tbody>{SLOTS.filter((s) => (d.conv.profile as Profile)[s]).map((s) => {
+            const v = (d.conv.profile as Profile)[s]!;
+            return <tr key={s}><td>{SLOT_VI[s]}</td><td>{v.v}</td><td><span className={`chip ${v.s === "confirmed" ? "ok" : "info"}`}>{v.s === "confirmed" ? "đã xác nhận" : "suy luận"}</span></td></tr>;
+          })}</tbody></table>
+          {d.conv.summary && <p className="muted">Tóm tắt: {d.conv.summary}</p>}
+          <ul className="list">{d.msgs.map((m) => (
+            <li key={m.id} style={{ marginLeft: m.direction === "out" ? 24 : 0 }}>
+              <b>{m.direction === "in" ? "Khách" : m.author_kind === "sales_ai" ? "Sales AI" : m.author_kind === "system" ? "Báo giá" : "Sales"}</b> <span className="muted">· {m.status}</span> <When d={m.platform_at} />
+              <div style={{ whiteSpace: "pre-line" }}>{m.body}</div>
+              {m.original_body && <div className="muted">Bản AI gốc: {m.original_body}</div>}
+              {m.block_reason && <div className="muted">{m.block_reason}</div>}
+            </li>))}</ul>
+          {!d.conv.opted_out && <form action={sendHumanReply}>
+            <Hidden name="c" value={d.conv.id} />
+            <textarea name="body" rows={3} style={{ width: "100%" }} placeholder="Tự soạn tin gửi khách (CEO soạn = CEO duyệt)" />
+            <button className="small">Gửi / trình duyệt</button>
+          </form>}
+        </section>
+      )}
+    </>
+  );
+}

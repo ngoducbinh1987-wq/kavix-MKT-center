@@ -27,6 +27,7 @@ export const NAV = [
   { href: "/", label: "Tổng quan", icon: I.home },
   { href: "/chat", label: "Trao đổi với CMO AI", short: "Trao đổi", icon: I.chat },
   { href: "/goals", label: "Mục tiêu", icon: I.target },
+  { href: "/sales", label: "Bán hàng (Sales AI)", short: "Bán hàng", icon: I.chat },
   { href: "/pipeline", label: "Phễu khách hàng", short: "Khách", icon: I.crm },
   { href: "/approvals", label: "Phê duyệt", short: "Duyệt", icon: I.approve },
   { href: "/content", label: "Nội dung", icon: I.content },
@@ -59,12 +60,12 @@ export function SideNav({ pending }: { pending: number }) {
 export function BottomNav({ pending }: { pending: number }) {
   const p = usePathname();
   const pick = (h: string) => NAV.find((n) => n.href === h)!;
-  const items = [pick("/"), pick("/chat"), pick("/pipeline"), pick("/approvals"), { href: "/more", label: "Thêm", short: "Thêm", icon: I.more }];
+  const items = [pick("/"), pick("/chat"), pick("/sales"), pick("/approvals"), { href: "/more", label: "Thêm", short: "Thêm", icon: I.more }];
   return (
     <nav className="bottomnav" aria-label="Điều hướng">
       {items.map((n) => {
         const isMore = n.href === "/more";
-        const on = isMore ? ["/goals", "/team", "/automation", "/quality", "/system", "/ceo-tasks", "/ads", "/dashboard", "/director", "/tasks", "/crm", "/content", "/analytics", "/knowledge", "/settings", "/more", "/notifications"].some((x) => active(p, x)) : active(p, n.href);
+        const on = isMore ? ["/pipeline", "/goals", "/team", "/automation", "/quality", "/system", "/ceo-tasks", "/ads", "/dashboard", "/director", "/tasks", "/crm", "/content", "/analytics", "/knowledge", "/settings", "/more", "/notifications"].some((x) => active(p, x)) : active(p, n.href);
         return (
           <Link key={n.href} href={n.href} className={on ? "active" : ""}>
             <Icon d={n.icon} />
