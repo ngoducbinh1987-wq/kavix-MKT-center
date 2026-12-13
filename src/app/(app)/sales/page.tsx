@@ -47,7 +47,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
 
   return (
     <>
-      <PageHead title="Bán hàng" sub={<>Sales AI (Skill 13 của A01) · Messenger: {sendOn ? "đã bật gửi" : "chưa bật gửi thật — chỉ hội thoại thí điểm CEO cho phép"} · mọi tin gửi khách cần CEO duyệt</>} />
+      <PageHead title="Bán hàng" sub={<>Sales AI (Skill 13 của A01) · Messenger: tin CEO duyệt hoặc CEO tự gõ được gửi thật{sendOn ? " · kênh đã bật gửi" : ""} · AI không tự gửi</>} />
       <Flash sp={sp} />
       {u.role === "ceo" && <section className="card" style={{ marginBottom: 12 }}>
         <form action={setSalesDrafting}><Hidden name="on" value={d.ai?.drafting === true ? "0" : "1"} />

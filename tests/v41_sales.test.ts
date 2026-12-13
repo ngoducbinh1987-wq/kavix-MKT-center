@@ -75,7 +75,7 @@ describe("Sales Inbox: nhận tin, chống trùng, hồ sơ", () => {
 });
 
 describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
-  it("bản nháp vào hàng duyệt, kênh chưa bật thì duyệt xong vẫn KHÔNG gửi", async () => {
+  it("bản nháp vào hàng duyệt; CEO duyệt = cho gửi thật (CEO 13/12), không soạn trùng", async () => {
     const t = await newConv();
     const r = await draftReply(orgId, t.convId, { mock: mockReply() });
     expect(r.status).toBe("pending_approval");
@@ -85,9 +85,8 @@ describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
     // Sales chưa được duyệt ở giai đoạn giám sát
     expect(await err(web(`user:${salesId}`, (c) => approveMessage(c, sales, m.id)))).toMatch(/chỉ CEO/);
     const q = await web(`user:${ceoId}`, (c) => approveMessage(c, ceo, m.id));
-    expect(q.queued).toBe(false);
-    expect(q.reason).toMatch(/SALES_CHANNEL_SEND_DISABLED/);
-    expect((await msg(m.id)).status).toBe("approved");
+    expect(q.queued).toBe(true);
+    expect((await msg(m.id)).status).toBe("queued");
     // không soạn trùng khi đã có bản trả lời
     expect((await draftReply(orgId, t.convId, { mock: mockReply() })).status).toBe("nothing_to_answer");
   });
@@ -138,8 +137,8 @@ describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
     expect(s2.queued).toBe(false);
     expect((await msg(s2.id)).status).toBe("pending_approval");
     const ai = await draftReply(orgId, (await newConv("Cần cáp")).convId, { mock: mockReply() });
-    const q = await web(`user:${ceoId}`, (c) => approveMessage(c, ceo, ai.messageId!));
-    expect(q.reason).toMatch(/SALES_CHANNEL_SEND_DISABLED/);
+    // Tin AI chưa có ai duyệt mà bị đẩy thẳng vào hàng gửi → DB chặn (công tắc kênh vẫn tắt)
+    expect(await err(as(A, (c) => c.query("update kmc.sales_messages set status = 'queued' where id = $1", [ai.messageId])))).toMatch(/SALES_CHANNEL_SEND_DISABLED|SALES_NOT_APPROVED/);
   });
 
   it("rule engine chặn bản nháp có giá / bịa tiêu chuẩn / nhận là người → chuyển Sales", async () => {
