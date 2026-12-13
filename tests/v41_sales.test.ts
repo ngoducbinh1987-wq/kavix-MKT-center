@@ -209,8 +209,14 @@ describe("Đối chiếu nội bộ (không lộ kết quả)", () => {
     });
     const a = await newConv("Em cần cáp, sđt 0987000111");
     expect(await as(A, (c) => checkPricingRoute(c, a.convId))).toBe("sales_decides");
+    // CEO 13/12: data Heizka chưa phát sinh giao dịch (chăm sóc/đang bám/báo giá) → báo giá bình thường
     const b = await newConv("Em cần cáp, sđt 0987000222");
-    expect(await as(A, (c) => checkPricingRoute(c, b.convId))).toBe("sales_decides");
+    expect(await as(A, (c) => checkPricingRoute(c, b.convId))).toBe("policy");
+    // Trạng thái CEO khai báo là "đã giao dịch" → Sales quyết giá
+    await asOwner(orgId, (c) => c.query(`insert into kmc.customer_master (org_id, ma_kh, phone, company, heizka_status) values ($1,'KHT2','0987000333','Cty Minh Long','Đã mua')`, [orgId]));
+    await as("system:seed", (c) => c.query(`insert into kmc.org_settings (org_id, key, value, updated_by) values ($1,'sales_ai','{"heizka_transacted_statuses":["Đã mua"]}','system:seed') on conflict (org_id, key) do nothing`, [orgId]));
+    const b2 = await newConv("Em cần cáp, sđt 0987000333");
+    expect(await as(A, (c) => checkPricingRoute(c, b2.convId))).toBe("sales_decides");
     const d = await newConv("Bên em là công ty điện Hưng Thịnh, sđt 0911222333");
     await as(A, (c) => c.query("update kmc.sales_conversations set profile = profile || '{\"ten_cong_ty\":{\"v\":\"CÔNG TY TNHH ĐIỆN HƯNG THỊNH\",\"s\":\"confirmed\"}}' where id = $1", [d.convId]));
     expect(await as(A, (c) => checkPricingRoute(c, d.convId))).toBe("verify_first");

@@ -14,7 +14,8 @@ Cập nhật: 13/12/2026 (giờ Việt Nam). Branch `claude/project-thread-49djm
 Xem báo cáo cuối thread / commit. Lệnh: `npx vitest run tests/v41_sales.test.ts`.
 
 ## Chưa làm / chờ
-1. CEO duyệt đưa lên production: áp 0044, gộp `dev`, đặt trần `ai:agent:A01S:day` = 10.000 đ (đã chọn 13/12).
+1. ✓ 13/12 16:17 CEO duyệt lên production chế độ an toàn: đã áp 0044 + 0045 (Supabase), trần `ai:agent:A01S:day` = 10.000 đ, gộp `dev`. Gửi tin và AI soạn vẫn tắt (chưa có `sales_channels`/`sales_ai.drafting`).
+   - 0045: Heizka chỉ khóa khách đã giao dịch (D41-04).
 2. CEO nhập bảng giá + ma trận thẩm quyền (hiện 0 chính sách → hệ thống từ chối báo giá, đúng thiết kế).
 3. CEO duyệt Playbook v1.0 (đang là dự thảo; dùng tạm ở chế độ giám sát vì mọi tin đều qua CEO).
 4. Tạo tài khoản Sales (hiện chỉ có CEO).
