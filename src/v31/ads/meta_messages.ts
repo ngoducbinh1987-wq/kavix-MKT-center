@@ -12,7 +12,7 @@ import { META_VERSION } from "./meta";
 type Fetch = typeof fetch;
 const GRAPH = () => `https://graph.facebook.com/${META_VERSION}`;
 
-async function graph<T>(token: string, method: "GET" | "POST", path: string, params: Record<string, string>, f: Fetch = fetch): Promise<T> {
+async function graph<T>(token: string, method: "GET" | "POST" | "DELETE", path: string, params: Record<string, string>, f: Fetch = fetch): Promise<T> {
   const url = new URL(`${GRAPH()}/${path}`);
   const init: RequestInit = { method, headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(60_000) };
   if (method === "GET") for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
@@ -113,6 +113,65 @@ export async function metaReplaceAudienceHashes(cfg: MetaAdsConfig, audienceId: 
     received += Number(r.num_received ?? 0);
   }
   return received;
+}
+
+/** Gỡ mã băm khỏi đối tượng (Meta DELETE /{id}/users), mỗi lần tối đa 10.000. Không làm Meta đối chiếu lại cả tệp. */
+export async function metaRemoveAudienceHashes(cfg: MetaAdsConfig, audienceId: string, hashes: string[], f: Fetch = fetch) {
+  if (!/^\d{5,}$/.test(audienceId)) throw new Error("Mã đối tượng không hợp lệ");
+  if (hashes.some((h) => !/^[0-9a-f]{64}$/.test(h))) throw new Error("Chỉ gửi mã băm SHA-256");
+  let removed = 0;
+  for (let i = 0; i < hashes.length; i += 10_000) {
+    const r = await graph<{ num_received?: number }>(cfg.token, "DELETE", `${audienceId}/users`, {
+      payload: JSON.stringify({ schema: "PHONE", data: hashes.slice(i, i + 10_000) }),
+    }, f);
+    removed += Number(r.num_received ?? 0);
+  }
+  return removed;
+}
+
+export interface AudienceSyncState { sig?: string; at?: string; full_at?: string; seed?: number; exclude?: number; error?: string; tried?: string;
+  last?: { mode: "delta" | "full"; added: number; removed: number } }
+export const FULL_SYNC_DAYS = 7;
+
+/** Đồng bộ tệp khách + loại trừ với data chung THEO PHẦN THAY ĐỔI (CEO 13/12/2026 22:57).
+ *  kmc.ad_audience_synced = danh sách đang có trên Meta. Thêm số mới, gỡ số bị loại; chỉ gửi lại toàn bộ khi bảng rỗng
+ *  hoặc lần gửi toàn bộ gần nhất đã quá 7 ngày. Không có gì đổi → không gọi Meta. Lỗi → giữ bảng như cũ, nhịp sau làm lại. */
+export async function syncAudiencesDelta(c: PoolClient, orgId: string, cfg: MetaAdsConfig, au: AudienceState, prev: AudienceSyncState, now = new Date(), f: Fetch = fetch): Promise<AudienceSyncState> {
+  const fullDue = !prev.full_at || now.getTime() - new Date(prev.full_at).getTime() > FULL_SYNC_DAYS * 86400_000;
+  const out: AudienceSyncState = { ...prev, error: undefined, tried: undefined };
+  let added = 0, removed = 0, full = false;
+  const counts: Record<AudienceKey, number> = { seed: 0, exclude: 0 };
+  for (const key of ["seed", "exclude"] as AudienceKey[]) {
+    const id = au[key];
+    if (!id) continue;
+    const want = (await c.query("select h from kmc.ad_audience_hashes($1) h", [key])).rows.map((r) => r.h as string);
+    const have = new Set((await c.query("select member_hash from kmc.ad_audience_synced where org_id = $1 and audience_key = $2", [orgId, key])).rows.map((r) => r.member_hash as string));
+    counts[key] = want.length;
+    if (!want.length) continue; // data chung rỗng bất thường → không xóa sạch tệp trên Meta
+    if (fullDue || !have.size) {
+      await metaReplaceAudienceHashes(cfg, id, want, f);
+      await c.query("delete from kmc.ad_audience_synced where org_id = $1 and audience_key = $2", [orgId, key]);
+      await c.query("insert into kmc.ad_audience_synced (org_id, audience_key, member_hash) select $1, $2, unnest($3::text[])", [orgId, key, want]);
+      full = true; added += want.length;
+      continue;
+    }
+    const wantSet = new Set(want);
+    const add = want.filter((h) => !have.has(h));
+    const rem = [...have].filter((h) => !wantSet.has(h));
+    if (add.length) {
+      await metaAddAudienceHashes(cfg, id, add, f);
+      await c.query("insert into kmc.ad_audience_synced (org_id, audience_key, member_hash) select $1, $2, unnest($3::text[]) on conflict do nothing", [orgId, key, add]);
+    }
+    if (rem.length) {
+      await metaRemoveAudienceHashes(cfg, id, rem, f);
+      await c.query("delete from kmc.ad_audience_synced where org_id = $1 and audience_key = $2 and member_hash = any($3::text[])", [orgId, key, rem]);
+    }
+    added += add.length; removed += rem.length;
+  }
+  out.seed = counts.seed; out.exclude = counts.exclude;
+  if (full) out.full_at = now.toISOString();
+  if (full || added || removed) { out.at = now.toISOString(); out.last = { mode: full ? "full" : "delta", added, removed }; }
+  return out;
 }
 
 export async function metaCreateLookalike(cfg: MetaAdsConfig, originId: string, f: Fetch = fetch) {
