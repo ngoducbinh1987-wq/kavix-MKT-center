@@ -73,6 +73,15 @@ describe("Meta tin nhắn — tạo chiến dịch (giả lập)", () => {
     expect(cr[1].link_data.call_to_action.value.app_destination).toBe("MESSENGER");
     expect(r.adsets.flatMap((s) => s.ads)).toHaveLength(6);
   });
+  it("CEO 13/12: nhóm tệp khách luôn chạy thêm tệp Đã nhắn Fanpage – 90 ngày; nhóm tương tự giữ nguyên", async () => {
+    const { f, calls } = fakeMeta();
+    const p = withAud(pcccMessagesPlan()); p.audiences!.messaged = "204";
+    await metaCreateMessagesCampaign(cfg, p, f, { fetchImage: async () => Buffer.from("jpg"), fetchVideo: async () => Buffer.from("mp4"), sleep: async () => {} });
+    const sets = calls.filter((c) => c.path.endsWith("/adsets")).map((s) => JSON.parse(s.body.targeting));
+    expect(sets[0].custom_audiences).toEqual([{ id: "201" }, { id: "204" }]);
+    expect(sets[1].custom_audiences).toEqual([{ id: "203" }]);
+    for (const t of sets) expect(t.excluded_custom_audiences).toEqual([{ id: "202" }]);
+  });
   it("lỗi media → chưa tạo chiến dịch", async () => {
     const { f, calls } = fakeMeta((p) => (p.endsWith("/advideos") ? "video lỗi" : null));
     await expect(metaCreateMessagesCampaign(cfg, withAud(pcccMessagesPlan()), f, { fetchImage: async () => Buffer.from("x"), fetchVideo: async () => Buffer.from("mp4"), sleep: async () => {} })).rejects.toThrow(/video/);
