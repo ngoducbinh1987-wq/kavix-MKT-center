@@ -22,7 +22,7 @@ export async function convsForLead(c: PoolClient, v: Viewer, leadId: string) {
 
 export async function convDetail(c: PoolClient, convId: string) {
   const msgs = (await c.query(
-    "select id, direction, author_kind, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 300", [convId])).rows;
+    "select id, direction, author_kind, author_ref, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 300", [convId])).rows;
   const files = (await c.query(
     `select f.id, f.message_id, f.kind, f.file_name, f.fetch_status, f.version_check, q.quote_ref from kmc.sales_message_files f
        join kmc.sales_messages m on m.id = f.message_id left join kmc.quotes q on q.id = f.quote_id where m.conversation_id = $1`, [convId])).rows;

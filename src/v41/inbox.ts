@@ -15,6 +15,26 @@ export interface Who { userId: string; role: Role; orgId: string }
 const bodyHash = (b: string) => sha256(b);
 const MODES_AI_ALLOWED = ["supervised", "auto"];
 
+/** Tin Meta tự tạo trong hội thoại phía Trang — KHÔNG phải nhân viên trả lời (phát hiện 13/12/2026):
+ *  - META_NOTICE_REF: ghi chú nội bộ khách không thấy ("Đã phát hiện và thu thập thông tin về khách hàng tiềm năng", "X đã trả lời một quảng cáo.").
+ *  - META_AUTO_REF: tin tự động khách có thấy (lời chào sẵn của quảng cáo tin nhắn "Chào X! Chúng tôi có thể giúp gì cho bạn?").
+ *  Cả hai: lưu author_kind 'system', không chuyển Sales tiếp quản, không tính là "đã trả lời khách". AI vẫn đọc tin META_AUTO_REF để không chào lại. */
+export const META_NOTICE_REF = "meta:notice";
+export const META_AUTO_REF = "meta:auto";
+const META_NOTICES = [
+  /^đã phát hiện và thu thập thông tin về khách hàng tiềm năng\.?$/iu,
+  /^lead (was )?detected( and (captured|collected))?\.?$/iu,
+  /^.{1,80} (đã trả lời một quảng cáo|replied to an ad)\.?$/iu,
+];
+const META_AUTOS = [
+  /^(chào|xin chào) [^!?.]{1,40}! chúng tôi có thể giúp gì cho bạn\??$/iu,
+  /^hi [^!?.]{1,40}! how can we help( you)?\??$/iu,
+];
+const norm = (t: string) => t.trim().normalize("NFC");
+export const isMetaNotice = (text: string) => META_NOTICES.some((re) => re.test(norm(text)));
+/** Mã tin tự động của Meta (META_NOTICE_REF / META_AUTO_REF) hoặc null nếu là tin người gửi. */
+export const metaAutoRef = (text: string): string | null => isMetaNotice(text) ? META_NOTICE_REF : META_AUTOS.some((re) => re.test(norm(text))) ? META_AUTO_REF : null;
+
 export async function upsertConversation(c: PoolClient, orgId: string, x: { channel: Channel; externalThreadId: string; customerExtId?: string | null; displayName?: string | null; leadId?: string | null }) {
   const r = await c.query(
     `insert into kmc.sales_conversations (org_id, channel, external_thread_id, customer_ext_id, display_name, lead_id)
@@ -63,6 +83,13 @@ export async function ingestPageOutbound(c: PoolClient, orgId: string, convId: s
        select id from kmc.sales_messages where conversation_id = $1 and direction = 'out' and external_msg_id is null and status in ('queued','sent','failed')
           and body = $3 order by created_at desc limit 1) returning id`, [convId, m.externalMsgId, m.body.trim()])).rowCount;
   if (mine) return { inserted: false };
+  const auto = metaAutoRef(m.body);
+  if (auto) {
+    const r = await c.query(
+      `insert into kmc.sales_messages (org_id, conversation_id, direction, author_kind, author_ref, body, external_msg_id, platform_at, status)
+       values ($1,$2,'out','system',$3,$4,$5,$6,'sent') on conflict do nothing`, [orgId, convId, auto, m.body.trim().slice(0, 4000), m.externalMsgId, m.platformAt]);
+    return { inserted: (r.rowCount ?? 0) > 0 };
+  }
   await c.query(
     `insert into kmc.sales_messages (org_id, conversation_id, direction, author_kind, author_ref, body, external_msg_id, platform_at, status)
      values ($1,$2,'out','human','page:inbox',$3,$4,$5,'sent') on conflict do nothing`, [orgId, convId, m.body.trim().slice(0, 4000) || "(tệp/ảnh)", m.externalMsgId, m.platformAt]);
