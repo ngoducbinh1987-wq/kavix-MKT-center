@@ -7,6 +7,7 @@ import {
   createKavixDraft, setKavixStatus, createDoc, updateDoc, addDocFile, upsertLine, confirmDoc, voidDoc, addIndex, voidIndex, addRule, runComparison, assertIntel,
   type DocInput, type LineInput, type Viewer,
 } from "@/pricing/store";
+import { refreshIndices } from "@/pricing/indices";
 import { parsePastedRows, normalizeCompetitor, weekStartOf, parseAmount, type Material } from "@/pricing/f120";
 
 type U = Awaited<ReturnType<typeof requireAction>>;
@@ -147,8 +148,10 @@ export async function confirmCompetitorDoc(f: FormData) {
   const u = await requireAction();
   const d = id(f);
   return runAction(`${F}/doc/${d}`, async () => {
-    const r = await db(u, async (c) => { await confirmDoc(c, who(u), d); return runComparison(c, u.orgId, { today: ictDate(), trigger: "data_change" }); });
-    return `Đã xác nhận chứng từ và tính ngay tuần ${r.week}: ${r.written} kết quả mới, ${r.unchanged} không đổi${r.errors.length ? `, ${r.errors.length} lỗi` : ""}`;
+    await db(u, (c) => confirmDoc(c, who(u), d));
+    const ix = await autoIndices(u);
+    const r = await db(u, (c) => runComparison(c, u.orgId, { today: ictDate(), trigger: "data_change" }));
+    return `Đã xác nhận chứng từ và tính ngay tuần ${r.week}: ${r.written} kết quả mới, ${r.unchanged} không đổi${r.errors.length ? `, ${r.errors.length} lỗi` : ""}${ix}`;
   }, u);
 }
 
@@ -197,10 +200,17 @@ export async function rerunComparison(f: FormData) {
   const u = await requireAction();
   const w = str(f, "week", 10);
   return runAction(`${F}${w ? `?week=${w}` : ""}`, async () => {
-    const r = await db(u, async (c) => {
-      await assertIntel(c, who(u));
-      return runComparison(c, u.orgId, { week: w ? weekStartOf(w) : undefined, today: ictDate(), trigger: "manual" });
-    });
-    return `Đã tính lại tuần ${r.week}: ${r.written} kết quả mới, ${r.unchanged} không đổi, ${r.retired} hạ khỏi hiện tại${r.errors.length ? `, ${r.errors.length} lỗi (kết quả hợp lệ cũ giữ nguyên)` : ""}`;
+    await db(u, (c) => assertIntel(c, who(u)));
+    const ix = await autoIndices(u);
+    const r = await db(u, (c) => runComparison(c, u.orgId, { week: w ? weekStartOf(w) : undefined, today: ictDate(), trigger: "manual" }));
+    return `Đã tính lại tuần ${r.week}: ${r.written} kết quả mới, ${r.unchanged} không đổi, ${r.retired} hạ khỏi hiện tại${r.errors.length ? `, ${r.errors.length} lỗi (kết quả hợp lệ cũ giữ nguyên)` : ""}${ix}`;
   }, u);
+}
+
+/** Bổ sung tỷ giá VCB + đồng LME còn thiếu trước khi tính. Lỗi nguồn ngoài không chặn việc tính (kết quả ghi thiếu số liệu). */
+async function autoIndices(u: Awaited<ReturnType<typeof requireAction>>): Promise<string> {
+  try {
+    const r = await db(u, (c) => refreshIndices(c, u.orgId, ictDate()));
+    return `${r.added ? `; tự cập nhật ${r.added} chỉ số` : ""}${r.errors.length ? `; nguồn chỉ số lỗi: ${r.errors.join("; ")}` : ""}`;
+  } catch (e) { return `; không cập nhật được chỉ số (${e instanceof Error ? e.message : String(e)})`.slice(0, 200); }
 }

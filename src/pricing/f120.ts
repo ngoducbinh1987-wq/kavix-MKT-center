@@ -113,11 +113,13 @@ export function parseSpec(text: string): { cores: number | null; section_mm2: nu
   return { cores, section_mm2, shielded };
 }
 
-/** Phân loại cấp chịu lửa: 'f120' có căn cứ / 'unknown' / 'other' (30PH, 180PH... không dùng làm tương đương). */
-export function fireClass(rating: string | null): "f120" | "unknown" | "other" {
+/** Phân loại cấp chịu lửa: 'f120' / 'above' (trên 120 phút, vd F180) / 'unknown' / 'other' (dưới 120 phút, vd 30PH — không dùng).
+ *  CEO 14/12/2026 22:23: Hotion đạt F180 → đủ nền F120 (đối thủ khác SPL). SPL vẫn chỉ dùng dòng 120PH. */
+export function fireClass(rating: string | null): "f120" | "above" | "unknown" | "other" {
   if (!rating || !rating.trim()) return "unknown";
   const nums = (rating.match(/\d+/g) ?? []).map(Number);
   if (nums.includes(120)) return "f120";
+  if (nums.some((n) => n > 120 && n <= 600)) return "above";
   if (nums.length) return "other";
   return "unknown";
 }
@@ -130,9 +132,9 @@ export function lineEligibility(line: Line, comp: Competitor, sku: SkuSpec): { o
   if (line.shielded !== null && line.shielded !== sku.shielded) return { ok: false, reason: "khác loại chống nhiễu" };
   if (line.cores === null || line.section_mm2 === null || line.shielded === null) return { ok: false, reason: "chưa xác nhận đủ quy cách (lõi, tiết diện, chống nhiễu)" };
   const fc = fireClass(line.fire_rating);
-  if (fc === "other") return { ok: false, reason: `cấp chịu lửa ${line.fire_rating} không tương đương F120` };
+  if (fc === "other") return { ok: false, reason: `cấp chịu lửa ${line.fire_rating} thấp hơn F120` };
   if (comp === "spl") return fc === "f120" ? { ok: true, f120: true } : { ok: false, reason: "SPL chỉ dùng dòng 120PH" };
-  return { ok: true, f120: fc === "f120" && line.fire_confirmed };
+  return { ok: true, f120: (fc === "f120" || fc === "above") && line.fire_confirmed };
 }
 
 export function ruleAt(rules: Rule[], comp: Competitor, d: string): Rule | null {

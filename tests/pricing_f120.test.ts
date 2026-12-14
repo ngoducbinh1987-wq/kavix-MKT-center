@@ -13,6 +13,7 @@ import {
   comparisonRows, kavixPriceAt, voidDoc, SYSTEM_ACTOR, toCsv, type LineInput,
 } from "@/pricing/store";
 import { loadPolicies, computeQuote } from "@/v41/pricing";
+import { parseVcb, parseWestmetallAverages, refreshIndices, indicesDue, VCB_URL } from "@/pricing/indices";
 
 // ---------------------------------------------------------------- phần tính thuần
 const SKU15U: SkuSpec = { sku: "F120-KV15U2LZ", cores: 2, section_mm2: 1.5, shielded: false, label: "2 × 1,5 mm², không chống nhiễu" };
@@ -87,6 +88,11 @@ describe("Phép tính nghiệm thu", () => {
     expect(pickLatest(SKU15U, "spl", [doc({ competitor: "spl" })], [line({ fire_rating: null })], "2026-12-14")).toBeNull();
     expect(pickLatest(SKU15U, "spl", [doc({ competitor: "spl" })], [line({ fire_rating: "120PH", fire_confirmed: false })], "2026-12-14")?.lines[0].f120).toBe(true);
     expect(fireClass("CXV/FR 120 phút")).toBe("f120");
+    // CEO 14/12 22:23: F180 (trên 120 phút) đủ nền F120 với đối thủ khác SPL khi đã xác nhận; SPL vẫn chỉ 120PH; dưới 120 vẫn loại
+    expect(fireClass("F180")).toBe("above");
+    expect(pickLatest(SKU15U, "hotion", [doc({ competitor: "hotion" })], [line({ fire_rating: "F180", fire_confirmed: true })], "2026-12-14")?.lines[0].f120).toBe(true);
+    expect(pickLatest(SKU15U, "hotion", [doc({ competitor: "hotion" })], [line({ fire_rating: "F180", fire_confirmed: false })], "2026-12-14")?.lines[0].f120).toBe(false);
+    expect(pickLatest(SKU15U, "hotion", [doc({ competitor: "hotion" })], [line({ fire_rating: "90 phút" })], "2026-12-14")).toBeNull();
   });
   it("Việt Hàn: đồng theo bình quân tháng trước (gốc T4 cho báo giá T5, hiện tại T11 cho tháng 12); không cộng dồn", () => {
     const idx = flatIdx.map((x) => (x.series === "copper_lme" && x.as_of === "2026-11-01" ? { ...x, value: 10000 } : x));
@@ -295,5 +301,48 @@ describe("Chạy tuần: idempotent, có lịch sử, lỗi không ghi đè", ()
     expect(first?.runId).toBeTruthy();
     expect(await sys((c) => scheduledRun(c, orgId, new Date("2026-12-14T02:05:00Z")))).toBeNull();
     expect(await err(web(binh, (c) => runComparison(c, orgId, { week: "2026-12-21", today: TODAY, trigger: "manual" })))).toMatch(/tương lai/);
+  });
+});
+
+describe("Tự cập nhật tỷ giá Vietcombank + đồng LME (CEO 14/12 22:23)", () => {
+  const WM = (rows: [string, string][]) => `<table><tr><th>Month</th><th>LME Copper Cash-Settlement</th><th>3-month</th><th>stock</th></tr>${rows.map(([m, v]) => `<tr><td>${m}</td><td>${v}</td><td>1</td><td>1</td></tr>`).join("")}</table>`;
+  it("đọc giá BÁN USD Vietcombank và bảng bình quân tháng; bỏ tháng chưa khép", () => {
+    expect(parseVcb({ Date: "2026-11-26T00:00:00", Data: [{ currencyCode: "EUR", sell: "30000" }, { currencyCode: "USD", cash: "25600.00", transfer: "25630.00", sell: "26010.00" }] }, "2026-11-26")).toEqual({ as_of: "2026-11-26", sell: 26010 });
+    expect(parseVcb({ Data: [] }, "2026-11-26")).toBeNull();
+    expect(parseVcb({ Date: "2026-12-12T00:00:00", Data: [{ currencyCode: "USD", sell: "26,240.00" }] }, "2026-12-13")).toEqual({ as_of: "2026-12-12", sell: 26240 });
+    const r = parseWestmetallAverages(WM([["December", "12,179.39"], ["November", "13,165.88"], ["April", "12,891.38"]]), 2026, "2026-12-14");
+    expect(r).toEqual([{ month: "2026-11-01", value: 13165.88 }, { month: "2026-04-01", value: 12891.38 }]);
+  });
+  it("bổ sung số thiếu (idempotent, không ghi đè số nhập tay); nguồn lỗi → ghi lỗi, không ghi 0", async () => {
+    await sys((c) => c.query("update kmc.market_indices set status='void' where series in ('fx_usd_vnd','copper_lme') and status='active'"));
+    const calls: string[] = [];
+    const ok = (async (url: string) => {
+      calls.push(url);
+      if (url.includes("westmetall")) return new Response(WM([["December", "12,179.39"], ["November", "13,165.88"], ["October", "14,532.48"], ["April", "12,891.38"]]));
+      const d = new URL(url).searchParams.get("date")!;
+      return new Response(JSON.stringify({ Date: `${d}T00:00:00`, Data: [{ currencyCode: "USD", sell: "26000.00" }] }));
+    }) as typeof fetch;
+    const r1 = await sys((c) => refreshIndices(c, orgId, TODAY, ok));
+    expect(r1.errors).toEqual([]); expect(r1.added).toBeGreaterThan(0);
+    const n1 = await sys(async (c) => (await c.query("select count(*)::int n from kmc.market_indices where status='active' and source like '%tự động%'")).rows[0].n);
+    const r2 = await sys((c) => refreshIndices(c, orgId, TODAY, ok));
+    expect(r2.added).toBe(0);
+    expect(await sys(async (c) => (await c.query("select count(*)::int n from kmc.market_indices where status='active' and source like '%tự động%'")).rows[0].n)).toBe(n1);
+    expect(await sys(async (c) => (await c.query("select count(*)::int n from kmc.market_indices where series='copper_lme' and as_of='2026-12-01'")).rows[0].n)).toBe(0);
+    expect(await sys(async (c) => Number((await c.query("select value from kmc.market_indices where series='fx_usd_vnd' and as_of=$1 and status='active'", [TODAY])).rows[0].value))).toBe(26000);
+    expect(calls.some((u) => u === VCB_URL(TODAY))).toBe(true);
+    const bad = (async () => { throw new Error("mạng lỗi"); }) as typeof fetch;
+    await sys((c) => c.query("update kmc.market_indices set status='void' where series='fx_usd_vnd' and as_of=$1", [TODAY]));
+    const r3 = await sys((c) => refreshIndices(c, orgId, TODAY, bad));
+    expect(r3.added).toBe(0); expect(r3.errors.join()).toMatch(/VCB .*mạng lỗi/);
+    expect(await sys(async (c) => (await c.query("select count(*)::int n from kmc.market_indices where series='fx_usd_vnd' and as_of=$1 and status='active'", [TODAY])).rows[0].n)).toBe(0);
+    // 0061: đóng quy tắc cũ (bảng không có updated_at) không còn lỗi
+    expect(await err(web(binh, (c) => c.query("update kmc.competitor_rules set note = note where competitor='spl'")))).toBe("");
+    // Sales không có quyền đọc chỉ số đối thủ
+    expect(await web(sales, async (c) => (await c.query("select count(*)::int n from kmc.market_indices")).rows[0].n)).toBe(0);
+  });
+  it("lịch: chỉ phút 07 mỗi giờ, dừng khi đã cập nhật thành công trong ngày", async () => {
+    expect(await sys((c) => indicesDue(c, new Date("2026-12-14T01:06:00Z")))).toBeNull();
+    expect(await sys((c) => indicesDue(c, new Date("2026-12-14T01:07:00Z")))).toBeNull(); // r1/r2 thành công vừa ghi
   });
 });

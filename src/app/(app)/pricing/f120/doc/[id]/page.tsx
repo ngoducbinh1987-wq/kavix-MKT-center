@@ -119,8 +119,8 @@ export default async function DocPage({ params, searchParams }: { params: Promis
         <h2>Dòng hàng ({d.lines.length})</h2>
         {d.lines.map((l) => {
           const fc = fireClass(l.fire_rating);
-          const flags = [!l.kavix_sku && "chưa ghép SKU", (l.cores === null || l.section_mm2 === null || l.shielded === null) && "thiếu quy cách", fc === "other" && "không phải F120 (không dùng)",
-            fc !== "f120" && comp !== "spl" && !l.fire_confirmed && "chờ xác nhận F120", comp === "spl" && fc !== "f120" && "SPL cần dòng 120PH",
+          const flags = [!l.kavix_sku && "chưa ghép SKU", (l.cores === null || l.section_mm2 === null || l.shielded === null) && "thiếu quy cách", fc === "other" && "dưới F120 (không dùng)",
+            fc !== "other" && comp !== "spl" && !l.fire_confirmed && "chờ xác nhận F120", comp === "spl" && fc !== "f120" && "SPL cần dòng 120PH",
             !(l.materials as unknown[]).length && "chưa có định mức"].filter(Boolean);
           return (
             <details key={l.id} className="card tight">
