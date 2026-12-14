@@ -88,7 +88,7 @@ export function computeModel(p: ModelParams, m: Market): ModelResult {
   else {
     const base = m.lme_month_avg * m.fx / 1000;
     c024 = base + p.kavix.copper_fee_024; c020 = base + p.kavix.copper_fee_020;
-    how = `LME bình quân tháng ${m.lme_month.slice(5)}/${m.lme_month.slice(0, 4)} ${m.lme_month_avg.toLocaleString("vi-VN")} USD/t × ${m.fx.toLocaleString("vi-VN")} + phí gia công`;
+    how = `LME bình quân tháng ${(m.lme_month ?? "").slice(5)}/${(m.lme_month ?? "").slice(0, 4)} ${m.lme_month_avg.toLocaleString("vi-VN")} USD/t × ${m.fx.toLocaleString("vi-VN")} + phí gia công`;
   }
   const k = p.kavix;
   const overhead = k.overhead_month / (k.volume_km_month * 1000), depreciation = k.depreciation_year / (k.volume_km_month * 12 * 1000);
