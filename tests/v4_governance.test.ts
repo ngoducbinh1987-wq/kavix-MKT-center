@@ -262,3 +262,13 @@ describe("V4 nghiệm thu SOP: rút gọn dữ liệu cho A12", () => {
     expect(JSON.stringify(out).length).toBeLessThan(12_000);
   });
 });
+
+describe("V4 nhật ký công cụ A01 có mã bằng chứng", () => {
+  it("công cụ đọc số liệu lưu kết quả rút gọn; A02 thấy trong doc_so_lieu", async () => {
+    const { compactSopEvidence } = await import("@/v4/a02");
+    const out = compactSopEvidence({ items: [{ id: "w0" }], log: [], findings: [], outputs: [],
+      tools: [{ tool: "xem_quang_cao", ma: "run123#2", result: "ok", ket_qua: JSON.stringify({ chi: 24502 }) }, { tool: "xem_quang_cao", ma: "run123#3", result: "ok", ket_qua: JSON.stringify({ chi: 25000 }) }] });
+    expect(out.ket_qua_cong_cu.doc_so_lieu).toHaveLength(1);
+    expect(JSON.stringify(out.ket_qua_cong_cu.doc_so_lieu[0])).toContain("run123#3");
+  });
+});

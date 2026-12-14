@@ -93,6 +93,9 @@ export function toolCatalog(orgId: string) {
   return toolsFor(orgId, { id: "00000000-0000-0000-0000-000000000000", owner_user_id: null }, []).map(({ name, description, input_schema }) => ({ name, description, input_schema }));
 }
 
+/** Công cụ đọc số liệu tổng hợp (không chứa tên/điện thoại khách): lưu kết quả rút gọn vào nhật ký để A02 đối chiếu. */
+const SNAPSHOT_TOOLS = new Set(["xem_quang_cao", "cham_diem_sop"]);
+
 export const ToolCall = z.object({ run_id: z.string().min(1).max(80), issue_id: z.string().max(80).nullish(), input: z.record(z.string(), z.unknown()).default({}) });
 
 export async function runTool(orgId: string, name: string, call: z.infer<typeof ToolCall>): Promise<{ ok: boolean; result?: unknown; error?: string; evidence: Evidence[] }> {
@@ -102,7 +105,7 @@ export async function runTool(orgId: string, name: string, call: z.infer<typeof 
     if (ks.active) return { stop: `Dừng khẩn cấp đang bật: ${ks.reason ?? ""}` };
     const n = Number((await c.query("select count(*) n from kmc.audit_logs where action = 'v4.a01.tool' and target_id = $1", [call.run_id])).rows[0].n);
     if (n >= MAX_TOOL_CALLS_PER_RUN) return { stop: `Quá ${MAX_TOOL_CALLS_PER_RUN} lượt công cụ trong một lượt chạy` };
-    return { session: await ensureSession(c, orgId, call.run_id, call.issue_id ?? null) };
+    return { session: await ensureSession(c, orgId, call.run_id, call.issue_id ?? null), seq: n + 1 };
   });
   if ("stop" in pre) return { ok: false, error: pre.stop, evidence };
   const tool = toolsFor(orgId, pre.session!, evidence).find((t) => t.name === name);
@@ -110,9 +113,13 @@ export async function runTool(orgId: string, name: string, call: z.infer<typeof 
   let out: { ok: boolean; result?: unknown; error?: string; evidence: Evidence[] };
   try { out = { ok: true, result: await tool.run(call.input), evidence }; }
   catch (e) { out = { ok: false, error: (e as Error).message.slice(0, 500), evidence }; }
+  // Mã bằng chứng: A01 dẫn mã này trong bang_chung; A02 đối chiếu với nhật ký hệ thống (14/12/2026: A02 không đối chiếu được số A01 nêu
+  // vì công cụ đọc không lưu kết quả). Công cụ đọc số liệu không chứa data khách: lưu kết quả rút gọn.
+  const ma = `${call.run_id.slice(0, 12)}#${pre.seq}`;
+  const snap = out.ok && SNAPSHOT_TOOLS.has(name) ? JSON.stringify(out.result ?? null).slice(0, 1500) : undefined;
   await audit({ orgId, actor: ACTOR }, "v4.a01.tool", "paperclip_run", call.run_id, out.ok ? "ok" : "error",
-    { tool: name, session_task: pre.session!.id, issue_id: call.issue_id ?? null, evidence, error: out.error ?? null });
-  return out;
+    { tool: name, ma, session_task: pre.session!.id, issue_id: call.issue_id ?? null, evidence, error: out.error ?? null, ...(snap ? { ket_qua_rut_gon: snap } : {}) });
+  return { ...out, ma_bang_chung: ma } as typeof out;
 }
 
 export const RunFinish = z.object({
