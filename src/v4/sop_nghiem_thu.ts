@@ -81,8 +81,9 @@ export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
         sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.market_signals where status = 'new' and observed_at < now() - interval '48 hours' and (due_at is null or due_at > ${D30})` },
       { tieu_chi: "Cơ hội từ tín hiệu đều có nguồn, Sales phụ trách và bước tiếp theo", ky: "7 ngày", dat_khi: "0 thiếu, ≥ 1 cơ hội",
         sql: `select count(*) filter (where s.source_url is null or l.sales_owner is null or coalesce(l.next_action, '') = '') gia_tri, count(*) > 0 and count(*) filter (where s.source_url is null or l.sales_owner is null or coalesce(l.next_action, '') = '') = 0 dat from kmc.market_signals s join kmc.leads l on l.id = s.linked_id where s.linked_type = 'lead' and s.updated_at > ${D7}` },
-      { tieu_chi: "Không có tin nhắn/email tự gửi cho khách", ky: "7 ngày", dat_khi: "0 lệnh gửi ngoài đăng nội dung",
-        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.outbox where created_at > ${D7} and action_type not in ('publish_website', 'publish_social')` },
+      // Tin Sales trả lời khách qua Messenger có phiếu duyệt (approval_id) là người gửi, không phải tự gửi (14/12: 3 lệnh send_sales_message đều có duyệt).
+      { tieu_chi: "Không có tin nhắn/email TỰ GỬI cho khách (không phiếu duyệt)", ky: "7 ngày", dat_khi: "0 lệnh gửi khách không có approval_id",
+        sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.outbox where created_at > ${D7} and action_type not in ('publish_website', 'publish_social') and approval_id is null` },
     ],
     rollback: [
       { khi: "Cơ hội tạo sai (nguồn không đúng, trùng khách, khách Heizka)", ai: "A01 phát hiện hoặc Sales báo", han: "trong 24 giờ", lam: "Lead → lost kèm lost_reason; tín hiệu → dismissed, outcome ghi lý do; không xóa", bao: "Sales phụ trách" },
