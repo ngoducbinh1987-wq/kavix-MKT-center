@@ -1,12 +1,18 @@
 /* KMC V2.3 — Catalogue KAVIX 2026 v3 (phiên bản 11/2026) dạng dữ liệu + sổ mâu thuẫn với MES.
    Nguồn: catalog CEO gửi 06–07/12/2026 (storage:kavix-tai-lieu/tai-lieu-in/catalog-san-pham-kavix-2026-v3.pdf), chép nguyên văn bảng "Kích thước theo mã".
    Quy tắc CEO V2.3: "Xử lý các điểm mâu thuẫn giữa Catalogue và MES; không tự ý lựa chọn thông số chưa được xác nhận."
-   → Code chỉ PHÁT HIỆN và GHI SỔ; giá trị nào đúng do Kỹ thuật/CEO chốt (kmc.spec_conflicts.decided_*). Khi còn mở, QA chặn bài nêu giá trị đó. */
+   → Code chỉ PHÁT HIỆN và GHI SỔ; giá trị nào đúng do Kỹ thuật/CEO chốt (kmc.spec_conflicts.decided_*). Khi còn mở, QA chặn bài nêu giá trị đó.
+   CEO 13/12/2026: "nếu có vướng mắc sai lệch giữa MES, catalog thì tuân thủ theo MES. Các phần sai lệch tổng hợp gửi báo cáo cho tôi để chỉnh sửa lại catalog"
+   → sai lệch thông số/mã tự chốt theo MES (decided_by = MES_FIRST_RULE); QA/Sales chặn giá trị catalogue sai, cho phép giá trị MES.
+     Còn mở (chờ người): mã có trong catalogue nhưng MES không có spec, spec MES chưa phát hành (DRAFT). */
 import type { PoolClient } from "pg";
 import type { Finding } from "@/core/qa/rules";
 
 export const CATALOG_REF = "Catalogue KAVIX 2026 v3 (11/2026)";
 export const CONFLICT_RULE_VERSION = "spec-conflict-v1-2026-12-07";
+export const MES_FIRST_RULE = "rule:mes-first (CEO 13/12/2026: sai lệch MES–catalog tuân thủ MES)";
+/** Trường mà MES là nguồn chuẩn để tự chốt; các trường khác (thiếu spec MES, spec DRAFT) vẫn chờ người. */
+export const MES_FIRST_FIELDS = ["ins_thickness_mm", "sheath_thickness_mm", "outer_mm", "rdc_max", "insulation", "ma_san_pham"];
 
 export interface CatalogRow { code: string; line: "F120" | "HOMESAFE" | "CTRL"; size: string; section_mm2: number; ins: number; core: number; sheath: number; outer: number; outer_kind: "OD" | "W"; rdc: number; insulation: string; sheath_mat: string; conductor: string }
 
@@ -80,19 +86,25 @@ export async function syncSpecConflicts(c: PoolClient, orgId: string): Promise<{
   let created = 0;
   for (const x of cs) {
     const r = await c.query(
-      `insert into kmc.spec_conflicts (org_id, sku, field, catalog_value, mes_value, catalog_ref, mes_ref, severity, note, rule_version)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-       on conflict (org_id, sku, field) do update set last_seen_at = now(), catalog_value = excluded.catalog_value, mes_value = excluded.mes_value, mes_ref = excluded.mes_ref
-       returning (xmax = 0) as inserted`, [orgId, x.sku, x.field, x.catalog_value, x.mes_value, CATALOG_REF, x.mes_ref, x.severity, x.note, CONFLICT_RULE_VERSION]);
+      `insert into kmc.spec_conflicts (org_id, sku, field, catalog_value, mes_value, catalog_ref, mes_ref, severity, note, rule_version,
+                                       status, decided_value, decided_source, decided_by, decided_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
+               case when $11 then 'resolved' else 'open' end, case when $11 then $5 end, case when $11 then 'mes' end, case when $11 then $12 end, case when $11 then now() end)
+       on conflict (org_id, sku, field) do update set last_seen_at = now(), catalog_value = excluded.catalog_value, mes_value = excluded.mes_value, mes_ref = excluded.mes_ref,
+         decided_value = case when kmc.spec_conflicts.decided_by = $12 then excluded.mes_value else kmc.spec_conflicts.decided_value end
+       returning (xmax = 0) as inserted`,
+      [orgId, x.sku, x.field, x.catalog_value, x.mes_value, CATALOG_REF, x.mes_ref, x.severity, x.note, CONFLICT_RULE_VERSION, MES_FIRST_FIELDS.includes(x.field), MES_FIRST_RULE]);
     if (r.rows[0]?.inserted) created++;
   }
   const open = Number((await c.query("select count(*) n from kmc.spec_conflicts where status = 'open'")).rows[0].n);
   return { found: cs.length, new: created, open };
 }
 
-export interface OpenConflict { sku: string; field: string; catalog_value: string | null; mes_value: string | null }
+export interface OpenConflict { sku: string; field: string; catalog_value: string | null; mes_value: string | null; decided_source?: string | null }
+/** Sai lệch thông số cần kiểm khi viết bài/tin: còn mở (chặn cả hai giá trị) hoặc đã chốt theo MES (chỉ chặn giá trị catalogue sai). */
 export async function openConflicts(c: PoolClient): Promise<OpenConflict[]> {
-  return (await c.query("select sku, field, catalog_value, mes_value from kmc.spec_conflicts where status = 'open' and field in ('ins_thickness_mm','sheath_thickness_mm','outer_mm','rdc_max')")).rows;
+  return (await c.query(`select sku, field, catalog_value, mes_value, decided_source from kmc.spec_conflicts
+    where (status = 'open' or decided_source = 'mes') and field in ('ins_thickness_mm','sheath_thickness_mm','outer_mm','rdc_max')`)).rows;
 }
 
 /** R9: bài nhắc mã/cỡ của dòng có mâu thuẫn và nêu đúng một trong hai giá trị đang mâu thuẫn (kèm đơn vị) → chặn, chờ Kỹ thuật chốt. */
@@ -106,11 +118,19 @@ export function conflictFindings(text: string, conflicts: OpenConflict[]): Findi
     const mentioned = t.includes(x.sku) || t.includes(short) || (new RegExp(row.line, "i").test(t) && t.includes(row.size.replace(" mm²", "")));
     if (!mentioned) continue;
     const unit = x.field === "rdc_max" ? "\\s*(Ω|ohm)" : "\\s*mm";
-    for (const v of [x.catalog_value, x.mes_value].filter(Boolean) as string[]) {
+    const mesFirst = x.decided_source === "mes";
+    for (const v of (mesFirst ? [x.catalog_value] : [x.catalog_value, x.mes_value]).filter(Boolean) as string[]) {
       const trimmed = v.includes(",") ? v.replace(/0+$/, "").replace(/,$/, "") : v;
       const alt = [...new Set([v, trimmed, v.replace(",", "."), trimmed.replace(",", ".")])].map((s) => s.replace(/[.]/g, "\\.")).join("|");
-      if (new RegExp(`(?<![\\d,.])(${alt})${unit}`).test(t)) {
-        f.push({ rule: "R9_SPEC_CONFLICT", severity: "fail", message: `${x.sku}: giá trị ${v} (${x.field}) đang mâu thuẫn giữa Catalogue và MES — chờ Kỹ thuật/CEO chốt, chưa được nêu trong bài` });
+      const hit = new RegExp(`(?<![\\d,.])(${alt})${unit}`).exec(t);
+      if (hit) {
+        // 14/12/2026: kèm đoạn trích (dòng chứa giá trị) để A04 sửa đúng chỗ; câu báo cũ "chưa được nêu trong bài" dễ hiểu nhầm là bài không có giá trị đó.
+        const start = t.lastIndexOf("\n", hit.index) + 1, end = t.indexOf("\n", hit.index);
+        const line = t.slice(start, end < 0 ? undefined : end).trim();
+        const excerpt = line.length <= 300 ? line : t.slice(Math.max(0, hit.index - 120), hit.index + 120).trim();
+        f.push({ rule: "R9_SPEC_CONFLICT", severity: "fail", excerpt, message: mesFirst
+          ? `${x.sku}: ${v} (${x.field}) là giá trị catalogue sai — dùng giá trị MES ${x.mes_value} (CEO 13/12: tuân thủ MES)`
+          : `${x.sku}: bài đang nêu ${v} (${x.field}), giá trị này còn mâu thuẫn giữa Catalogue và MES — bỏ giá trị này khỏi bài cho tới khi Kỹ thuật/CEO chốt` });
         break;
       }
     }

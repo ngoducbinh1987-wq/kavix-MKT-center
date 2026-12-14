@@ -1,0 +1,24 @@
+# KMC 4.1 — Tiến độ (đọc đầu tiên khi tiếp tục)
+
+Cập nhật: 13/12/2026 (giờ Việt Nam). Branch `claude/project-thread-49djmr`. Thiết kế + audit: `README.md`. Quyết định: `DECISIONS.md`.
+
+## Đã xong (code + kiểm thử trên DB thử, CHƯA lên production)
+- P0 audit (README §1).
+- P1: Skill 13 `sales-execution` (src/v4/skills.ts), Sales Playbook v1.0 dự thảo (src/v41/playbook.ts), hồ sơ khách 16 trường có trạng thái (src/v41/profile.ts).
+- P2: Sales Inbox (src/v41/inbox.ts, messenger.ts, send.ts), đồng bộ Messenger mỗi phút, duyệt/sửa/từ chối, bàn giao, phát hiện nhân viên trả lời thẳng trên trang, chống trùng/sai thứ tự, ngừng liên hệ, 24 giờ.
+- P3: Commercial Policy Engine (src/v41/pricing.ts), đối chiếu Heizka bằng hàm DB, quy trình báo giá + cổng DB (src/v41/quotes.ts, migration 0044).
+- P4: Sales AI 1 lượt gọi (src/v41/sales_ai.ts), vòng `salesTick` (src/v41/cycle.ts), chăm sóc chủ động bằng view `v41_sales_followups`, trang `/sales` + 17 chỉ số (src/v41/dashboard.ts), dữ liệu học (bản AI gốc khi CEO sửa, lý do từ chối).
+- P5 (phần không cần AI): 20 kiểm thử tự động 4.1; bộ 100 tình huống + công cụ chạy/chấm (chưa chạy AI thật).
+
+## Kết quả kiểm thử
+Xem báo cáo cuối thread / commit. Lệnh: `npx vitest run tests/v41_sales.test.ts`.
+
+## Chưa làm / chờ
+1. ✓ 13/12 16:17 CEO duyệt lên production chế độ an toàn: đã áp 0044 + 0045 (Supabase), trần `ai:agent:A01S:day` = 10.000 đ, gộp `dev`. Gửi tin và AI soạn vẫn tắt (chưa có `sales_channels`/`sales_ai.drafting`).
+   - 0045: Heizka chỉ khóa khách đã giao dịch (D41-04).
+2. CEO nhập bảng giá + ma trận thẩm quyền (hiện 0 chính sách → hệ thống từ chối báo giá, đúng thiết kế).
+3. CEO duyệt Playbook v1.0 (đang là dự thảo; dùng tạm ở chế độ giám sát vì mọi tin đều qua CEO).
+4. Tạo tài khoản Sales (hiện chỉ có CEO).
+5. P5 chạy 100 tình huống bằng AI thật trên DB thử (~30.000 đ, cần CEO duyệt) → A02 + nhân sự chấm.
+6. P6 shadow mode, P7 bật từng kênh: chỉ khi CEO cho phép.
+7. Sau nghiệm thu 12 SOP (14/12): cập nhật văn bản SOP-06/08/11/12 cho Sales (chưa sửa để không ảnh hưởng nghiệm thu).

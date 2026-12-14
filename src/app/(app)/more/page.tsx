@@ -6,6 +6,7 @@ import { PageHead } from "@/components/ui";
 export default async function MorePage() {
   const u = await requirePage();
   const items = [
+    { href: "/pipeline", label: "Phễu khách hàng", sub: "Lead theo giai đoạn", show: can(u.role, "crm.read") },
     { href: "/goals", label: "Mục tiêu", sub: "KPI tuần, tháng và nhịp thực tế", show: true },
     { href: "/team", label: "Nhân sự AI", sub: "7 vị trí: việc, kỹ năng, ngân sách, kết quả", show: true },
     { href: "/automation", label: "Workflow", sub: "n8n, nhịp điều phối, trang theo dõi, kiểm tra website", show: true },

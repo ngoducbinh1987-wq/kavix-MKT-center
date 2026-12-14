@@ -99,15 +99,37 @@ describe("Sheet và CRM đọc điểm", () => {
     expect(rows[0]).toHaveProperty("quality_score");
     expect(rows[0]).toHaveProperty("quality_tier");
   });
-  it("0038: nhóm do AI đoán không vào tệp quảng cáo Meta tới khi Sales xác nhận", async () => {
+  it("0049 (CEO 13/12 21:49): tệp Meta gồm Vàng/Bạc/Đồng/Lạnh, AI đoán, từ chối, không nghe máy lần 3, học viên, mức D; loại đã mua Heizka và số sai", async () => {
+    const seed = async () => asOwner(orgId, async (c) => (await c.query("select h from kmc.ad_audience_hashes('seed') h")).rows.map((x) => x.h as string));
+    const h = (p: string) => createHash("sha256").update("84" + p.slice(1)).digest("hex");
     await add("0900000026", { customer_group: "Nhà thầu ELV / IT" });
     await asOwner(orgId, (c) => c.query("update kmc.customer_master set industry_note = 'AI đoán (chờ sale xác nhận): FPT' where phone = '0900000026'"));
-    const seed = async () => asOwner(orgId, async (c) => (await c.query("select h from kmc.ad_audience_hashes('seed') h")).rows.map((x) => x.h as string));
-    const h = createHash("sha256").update("84900000026").digest("hex");
-    expect(await seed()).not.toContain(h);
-    await push([{ phone: "0900000026", industry_note: "FPT – tích hợp hệ thống (sale đã xác nhận)" }]);
-    expect(await seed()).toContain(h);
-    expect((await q("0900000026")).quality_tier).toBe("Đồng"); // nhóm ELV 25 điểm
+    await add("0900000031", { kavix_status: "Từ chối liên hệ" });
+    await add("0900000032", { kavix_status: "Không nghe máy lần 3" });
+    await add("0900000033", { potential: "D - Loại" });
+    await add("0900000034", { kavix_status: "Sai số" });
+    await add("0900000035", { customer_group: "Chủ đầu tư" });
+    await add("0900000036", {}); // Lạnh
+    await add("0900000037", { customer_group: "Nhà thầu / thương mại PCCC", heizka_status: "Bỏ" });
+    expect((await q("0900000036")).quality_tier).toBe("Lạnh");
+    expect((await q("0900000031")).quality_tier).toBe("Loại");
+    expect((await q("0900000033")).quality_reason).toBe("Mức tiềm năng D");
+    const s = await seed();
+    for (const p of ["0900000023", "0900000026", "0900000031", "0900000032", "0900000033", "0900000035", "0900000036"]) expect(s.includes(h(p)) ? p : JSON.stringify(await q(p))).toBe(p);
+    expect(s).not.toContain(h("0900000021")); // đã mua Heizka (test trước)
+    expect(s).not.toContain(h("0900000022")); // đã mua Kavix (test trước)
+    expect(s).toContain(h("0900000025")); // data học viên PCCC
+    expect(s).not.toContain(h("0900000034")); // số sai
+    expect(s).not.toContain(h("0900000037")); // Heizka ghi Bỏ: CEO chưa nhắc → chưa chạy
+    // số khách đã mua Heizka: không vào tệp nguồn, nằm ở tệp loại trừ
+    await asOwner(orgId, (c) => c.query("insert into kmc.customer_exclusions (phone, reason) values ('0900000035', 'test') on conflict do nothing"));
+    expect(await seed()).not.toContain(h("0900000035"));
+    // khách từ chối liên hệ qua Messenger (fb_use = Không, lý do từ chối) vẫn chạy; số Sales đánh "Không" vì lý do khác thì không
+    await asOwner(orgId, (c) => c.query("update kmc.customer_master set fb_use = 'Không', fb_exclude_reason = 'Khách từ chối liên hệ' where phone = '0900000031'"));
+    await asOwner(orgId, (c) => c.query("update kmc.customer_master set fb_use = 'Không', fb_exclude_reason = 'Sales loại' where phone = '0900000032'"));
+    const s2 = await seed();
+    expect(s2).toContain(h("0900000031"));
+    expect(s2).not.toContain(h("0900000032"));
   });
   it("CRM đọc được hạng khách", async () => {
     const s = await withOrg(ctxOf(orgId), (c) => findSharedCustomer(c, { phone: "0900000024" }));

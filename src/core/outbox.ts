@@ -4,6 +4,7 @@ import { killSwitchActive, wpLiveAllowed } from "./control";
 import { renderMarkdownToHtml } from "./content";
 import { fbConfigFromEnv, publishPost } from "./adapters/facebook";
 import { upsertPost, wpCategoryFor, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
+import { dispatchSalesMessage } from "@/v41/send";
 
 /** Bài Facebook không đăng được: báo rõ, không để lịch hiện "sắp đăng" mãi. */
 async function blockSocial(c: PoolClient, orgId: string, o: { id: string; target_id: string; idempotency_key: string }, why: string) {
@@ -28,6 +29,8 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
   );
   for (const o of rows) {
     try {
+      // KMC 4.1: tin Sales có cổng kiểm riêng trong DB (kmc.sales_assert_sendable) — xem src/v41/send.ts.
+      if (o.action_type === "send_sales_message") { await dispatchSalesMessage(orgId, o); continue; }
       const prep = await withOrg(ctx, async (c) => {
         const ks = await killSwitchActive(c, `channel:${o.scope?.channel ?? "wordpress"}`);
         if (ks.active) return { blocked: `kill switch ${ks.scope}` };

@@ -11,6 +11,7 @@ import { appUrl } from "@/core/mailer";
 import { applyReferences, calcErrors, EXPERT_PASS_SCORE, EXPERT_REVIEW, EXPERT_STANDARD, EXPERT_WRITING, stripReferences, type DepthProfile, type ResearchPack } from "@/core/expert";
 import { loadSeoSignals, proposeSeoKeywords } from "./research_director";
 import { activeLessons } from "@/core/engine/learning";
+import { conflictFindings, openConflicts } from "@/core/catalog/v3";
 
 interface InventoryPage { url: string; title: string }
 async function inventory(c: PoolClient): Promise<{ urls: string[]; pages: InventoryPage[] }> {
@@ -387,9 +388,12 @@ export const a04Revise: Handler = async (h) => {
   const cta = prep.brief?.body.cta ?? { text: "Nhận báo giá KAVIX", url: null };
   // Cheapest path first: deterministic auto-fix; call the model only if hard rules still fail afterwards.
   const fixed = autoFix(v.body, findings, cta);
-  const { claims, urls } = await h.db(async (c) => ({ claims: await loadClaims(c), urls: (await inventory(c)).urls }));
-  const ruleFails = runQaRules({ title: v.title, body: fixed, meta: { ...(v.meta ?? {}) }, claim_ids: v.claim_ids, claims, knownUrls: urls, allowedHosts: ["kavix.vn"], otherBodies: [] })
-    .findings.filter((f) => f.severity === "fail" && f.rule !== "R5_URL_UNVERIFIED");
+  const { claims, urls, conflicts } = await h.db(async (c) => ({ claims: await loadClaims(c), urls: (await inventory(c)).urls, conflicts: await openConflicts(c) }));
+  // 14/12/2026: R9 (Catalogue ↔ MES) chỉ có trong runContentQa, trước đây A04 không thấy → "auto-fix đủ", tạo bản giống hệt, QA trượt lại đúng lỗi đó.
+  const ruleFails = [
+    ...runQaRules({ title: v.title, body: fixed, meta: { ...(v.meta ?? {}) }, claim_ids: v.claim_ids, claims, knownUrls: urls, allowedHosts: ["kavix.vn"], otherBodies: [] }).findings,
+    ...conflictFindings(`${v.title}\n${fixed}`, conflicts),
+  ].filter((f) => f.severity === "fail" && f.rule !== "R5_URL_UNVERIFIED");
   // Findings the rule engine cannot see (AI reviewer, the approver's note) need the model: auto-fix would return the same text,
   // and the same text gets the same verdict until the article is blocked.
   const remaining = [...ruleFails, ...findings.filter((f) => f.severity === "fail" && (f.rule === "AI_REVIEW" || f.rule === "CEO_NOTE"))];
@@ -408,8 +412,8 @@ export const a04Revise: Handler = async (h) => {
     });
     if (ed.mode !== "unavailable") {
       const r = applyEdits(fixed, ed.output.edits);
-      if (r.ok) {
-        const body2 = autoFix(r.text, findings.filter((f) => f.rule !== "R6_CTA_MISSING"), cta);
+      const body2 = r.ok ? autoFix(r.text, findings.filter((f) => f.rule !== "R6_CTA_MISSING"), cta) : v.body;
+      if (r.ok && body2 !== v.body) {
         const nv = await h.db((c) => addVersion(c, h.orgId, prep.item!.id, { title: v.title, body: body2, meta: { ...v.meta, revised_round: h.task.qa_rounds, revision_mode: "edits" }, claim_ids: v.claim_ids }, h.actor));
         return out({ status: "succeeded", summary: `Đã sửa ${ed.output.edits.length} đoạn thành v${nv.version} (vòng ${h.task.qa_rounds}, sửa theo đoạn)`, artifacts: [{ kind: "content_version", title: v.title, ref: nv.id }] });
       }
@@ -435,6 +439,20 @@ export const a04Revise: Handler = async (h) => {
   const refd = isExpert && gen.mode !== "unavailable" ? applyReferences(rewritten, sources) : null;
   const body = refd ? refd.body : rewritten;
   const title = gen.mode !== "unavailable" && gen.output.title && gen.output.title.trim().length >= 10 ? cutAt(gen.output.title.trim(), 120) : v.title;
+  // 14/12/2026: bản "đã sửa" giống hệt bản cũ → QA chắc chắn trượt lại y như cũ. Không tạo phiên bản, không tính vòng: dừng và nói rõ cần người.
+  if (body === v.body && title === v.title) {
+    // Vòng "chỉnh theo góp ý" của bài ĐÃ ĐẠT QA: không chỉnh được thì giữ nguyên bản đã đạt, chuỗi việc đi tiếp.
+    if ((h.task.input_json as { polish?: boolean }).polish) return out({ status: "succeeded", summary: `Góp ý không cần đổi nội dung — giữ nguyên v${v.version} (đã đạt QA)` });
+    const left = [...remaining, ...findings.filter((f) => f.severity === "fail" && !remaining.some((x) => x.rule === f.rule && x.message === f.message))];
+    await h.db((c) => c.query("update kmc.content_items set status = 'blocked' where id = $1 and status in ('draft','qa_pass','qa_fail')", [prep.item!.id]));
+    return out({ status: "blocked", summary: `A04 không sửa được bài (bản sửa giống hệt v${v.version}${gen.mode === "unavailable" ? `; ${gen.reason}` : ""}) — cần người sửa tay rồi chạy QA lại.`,
+      warnings: left.map((f) => f.message).slice(0, 8),
+      // Có việc cụ thể cho người → A01 giao người (không xếp chạy lại cùng một bản như trước).
+      proposed_actions: [
+        ...left.slice(0, 5).map((f) => ({ type: "update_brief", owner_role: "marketing", due_in_hours: 24, description: `Sửa: ${f.message}${f.excerpt ? ` (đoạn: "${String(f.excerpt).slice(0, 80)}")` : ""}` })),
+        { type: "flag_for_review", owner_role: "marketing", due_in_hours: 24, description: `Mở bài để sửa: ${appUrl()}/content/${prep.item.id}` },
+      ] });
+  }
   const nv = await h.db((c) => addVersion(c, h.orgId, prep.item.id, { title, body, meta: { ...v.meta, ...(title !== v.title ? { meta_title: cutAt(title, 65) } : {}), ...(refd ? { references: refd.references, calc_errors: calcErrors(gen.mode !== "unavailable" ? gen.output.calcs : undefined) } : {}), revised_round: h.task.qa_rounds, revision_mode: "full" }, claim_ids: [...new Set([...v.claim_ids, ...(gen.mode === "unavailable" ? [] : claimsMentioned(body, usableNow))])] }, h.actor));
   return out({ status: "succeeded", summary: `Đã sửa thành v${nv.version} (vòng ${h.task.qa_rounds}) — ${findings.filter((f) => f.severity === "fail").length} lỗi cần xử lý`, artifacts: [{ kind: "content_version", title: v.title, ref: nv.id }] });
 };
@@ -571,7 +589,7 @@ Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, ex
       const rev = await c.query(
         `insert into kmc.tasks (org_id, root_id, parent_id, workflow_id, step_key, agent_id, title, objective, input_json, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds, campaign_id)
          values ($1,$2,$3,$4,'revise','A04',$5,'Sửa bài theo lỗi QA',$6,$7, now() + interval '6 hours', 30000, $8, $9, $10) returning id`,
-        [h.orgId, h.task.root_id, h.task.id, h.task.workflow_id, `Sửa bài theo QA (vòng ${round})`, JSON.stringify({ qa_findings: polish ? advice.map((f) => ({ ...f, severity: "fail" })) : qa.findings }), h.actor, `${h.task.idempotency_key}:rev${round}`, round, h.task.campaign_id],
+        [h.orgId, h.task.root_id, h.task.id, h.task.workflow_id, `Sửa bài theo QA (vòng ${round})`, JSON.stringify({ qa_findings: polish ? advice.map((f) => ({ ...f, severity: "fail" })) : qa.findings, ...(polish ? { polish: true } : {}) }), h.actor, `${h.task.idempotency_key}:rev${round}`, round, h.task.campaign_id],
       );
       const nq = await c.query(
         `insert into kmc.tasks (org_id, root_id, parent_id, workflow_id, step_key, agent_id, title, objective, input_json, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds, campaign_id)

@@ -7,7 +7,7 @@ import { runEngine } from "@/core/engine/engine";
 import { marketMap, diagnoseGoal, buildDayItems } from "@/core/engine/director";
 import { decide, applyDecisions, pickCandidates } from "@/agents/verify";
 import { confidenceOf, routeOf, saveSignals } from "@/agents/market_scan";
-import { detectConflicts, conflictFindings, syncSpecConflicts, CATALOG_V3, type MesRow } from "@/core/catalog/v3";
+import { detectConflicts, conflictFindings, syncSpecConflicts, CATALOG_V3, MES_FIRST_FIELDS, type MesRow } from "@/core/catalog/v3";
 import { PRACTICAL_CASES, ruleScore, casesFor } from "@/core/evals/practical";
 import { numbersNotInFacts } from "@/agents/technical";
 import { pilotStatus } from "@/core/engine/pilot";
@@ -169,12 +169,21 @@ describe("Sổ mâu thuẫn Catalogue 2026 v3 ↔ MES + QA R9", () => {
     expect(n.new).toBe(n.found);
     const again = await db((c) => syncSpecConflicts(c, orgId));
     expect(again.new).toBe(0);
-    expect(again.open).toBe(n.found);
+    // CEO 13/12: sai lệch thông số/mã tự chốt theo MES; chỉ còn mở các mục cần người (thiếu spec MES, spec DRAFT)
+    expect(again.open).toBe(detectConflicts(mes).filter((x) => !MES_FIRST_FIELDS.includes(x.field)).length);
+    const mesFirst = [{ sku: "HOME-KV075X2LZ", field: "sheath_thickness_mm", catalog_value: "0,80", mes_value: "0,65", decided_source: "mes" }];
+    expect(conflictFindings("HOME-KV075X2LZ: chiều dày vỏ 0,8 mm", mesFirst)[0].message).toMatch(/catalogue sai — dùng giá trị MES 0,65/);
+    expect(conflictFindings("HOME-KV075X2LZ: chiều dày vỏ 0,65 mm", mesFirst)).toHaveLength(0);
     const open = [{ sku: "HOME-KV075X2LZ", field: "sheath_thickness_mm", catalog_value: "0,80", mes_value: "0,65" }];
     expect(conflictFindings("Dây HOMESAFE 2 × 0,75 có vỏ dày 0,65 mm.", open)[0].rule).toBe("R9_SPEC_CONFLICT");
     expect(conflictFindings("HOME-KV075X2LZ: chiều dày vỏ 0,8 mm", open)).toHaveLength(1);
     expect(conflictFindings("Dây HOMESAFE dùng cách điện silicone.", open)).toHaveLength(0);
     expect(conflictFindings("Cáp F120 2 × 0,75 vỏ 0,65 mm", open)).toHaveLength(0);
+    // 14/12: kèm đúng dòng chứa giá trị để A04 sửa tại chỗ; câu báo nói rõ bài ĐANG nêu giá trị đó
+    const row = "| HOME-KV075X2LZ | 2 | Đồng trần (BC) | 0,5 mm | 0,65 mm | Không nêu |";
+    const hit = conflictFindings(`## Bảng\n\n| Mã | Số lõi |\n|---|---|\n${row}\n\nĐoạn sau.`, open)[0];
+    expect(hit.excerpt).toBe(row);
+    expect(hit.message).toMatch(/bài đang nêu 0,65/);
   });
 });
 

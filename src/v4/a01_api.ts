@@ -13,6 +13,7 @@ import { createWorkItem, transition, NewWorkItem, STATES, TRANSITIONS, needsInde
 import { auditWorkItem } from "./a02";
 import { skillsForSop } from "./skills";
 import { execTools } from "./a01_exec_tools";
+import { salesTools } from "@/v41/a01_sales_tools";
 
 const ACTOR = "agent:A01";
 export const MAX_TOOL_CALLS_PER_RUN = 60;
@@ -83,7 +84,7 @@ function v4Tools(orgId: string, db: <T>(fn: (c: PoolClient) => Promise<T>) => Pr
 export function toolsFor(orgId: string, session: { id: string; owner_user_id: string | null }, evidence: Evidence[]): AgentTool[] {
   const db = <T,>(fn: (c: PoolClient) => Promise<T>) => withOrg(ctxOf(orgId), fn);
   const base = [...a01Tools({ orgId, taskId: session.id, ownerUserId: session.owner_user_id, actor: ACTOR, db, evidence }), ...v4Tools(orgId, db, evidence)];
-  const all: AgentTool[] = [...base, ...execTools(orgId, db, evidence, () => all.map((t) => t.name))];
+  const all: AgentTool[] = [...base, ...execTools(orgId, db, evidence, () => all.map((t) => t.name)), ...salesTools(orgId, db, evidence)];
   return all;
 }
 

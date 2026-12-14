@@ -17,6 +17,7 @@ import { runPeriodicAdsReports } from "@/v31/ads/report";
 import { scheduleOps } from "@/v32/ops";
 import { remindOverdueLeads } from "@/v31/leads/sla";
 import { withOrg } from "@/lib/db";
+import { salesTick } from "@/v41/cycle";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
@@ -47,12 +48,15 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   // V3.1: nhắc Sales lead quá hạn (0 đ AI) và vòng quảng cáo (đồng bộ 6 giờ/lần, trần cứng, luật lãng phí, thực hiện lệnh đã duyệt).
   await step("lead_sla", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:sla", role: "kmc_worker" }, (c) => remindOverdueLeads(c, id)); return n; }, 0);
   await step("ads", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await adsCycle(id)).executed; return n; }, 0);
+  // KMC 4.1: Sales Inbox (đọc Messenger, soạn nháp khi CEO bật, nhắc chăm sóc). Không gửi gì ở đây: gửi chỉ qua outbox sau khi duyệt.
+  await step("sales", async () => { let n = 0; for (const id of await defaultOrgIds()) { await salesTick(id); n++; } return n; }, 0);
   await step("a01_ops", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:a01-ops", role: "kmc_worker" }, (c) => scheduleOps(c, id)); return n; }, 0);
   await step("ads_reports", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:ads-report", role: "kmc_worker" }, (c) => runPeriodicAdsReports(c, id)); return n; }, 0);
   if (process.env.PAPERCLIP_AGENT_IDS) await step("paperclip_links", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await ensureAgentLinks(id); return n; }, 0);
   // V3: khi Paperclip giữ nhịp, KMC không lập lịch/kế hoạch nữa — chỉ thực thi hàng đợi (không có hai bộ điều phối cùng lúc).
   const kmcPlans = await step("planner", async () => { for (const id of await defaultOrgIds()) if ((await currentPlanner(id)) === "paperclip") return false; return true; }, true);
-  const schedules = kmcPlans ? await step("schedules", () => fireSchedules(), 0) : 0;
+  // Paperclip giữ nhịp: KMC chỉ bắn các lịch tự giữ (_kmc_owned) mà Paperclip không có routine.
+  const schedules = await step("schedules", () => fireSchedules(new Date(), { onlyKmcOwned: !kmcPlans }), 0);
   const outbox = await step("outbox", dispatchAllOutboxes, 0);
   const b = await step("batch", batchWork, { submitted: 0, completed: 0 });
   const synced = await step("google_sync", async () => {

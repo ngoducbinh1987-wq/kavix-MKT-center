@@ -8,6 +8,7 @@ import { Flash, PageHead, BackLink, Hidden, When } from "@/components/ui";
 import { fmtVnd } from "@/lib/util";
 import { findSharedCustomer } from "@/core/customers";
 import { SharedCustomerBox } from "@/components/SharedCustomer";
+import { SalesChat, type ChatConv, type ChatMsg } from "@/components/SalesChat";
 
 type P = Promise<{ id: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -27,7 +28,11 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
     const ev = (await c.query("select * from kmc.lead_events where lead_id = $1 order by created_at desc", [id])).rows;
     const orders = (await c.query("select * from kmc.orders where lead_id = $1 order by created_at desc", [id])).rows;
     const shared = await findSharedCustomer(c, { phone: l.contact_phone });
-    return { l, ev, orders, shared };
+    // Hội thoại Sales (Messenger…) gắn lead này — khung chat trực tiếp với khách
+    const conv = (await c.query("select id, channel, mode, opted_out, last_inbound_at, display_name from kmc.sales_conversations where lead_id = $1 order by coalesce(last_inbound_at, created_at) desc limit 1", [id])).rows[0] as ChatConv | undefined;
+    const msgs = conv ? (await c.query(
+      "select id, direction, author_kind, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 300", [conv.id])).rows as ChatMsg[] : [];
+    return { l, ev, orders, shared, conv, msgs };
   });
   if (!d) notFound();
   const { l } = d;
@@ -94,6 +99,11 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
           {d.orders.length > 0 && <ul className="list" style={{ marginTop: 8 }}>{d.orders.map((o) => <li key={o.id}>Đơn {o.order_ref}: {fmtVnd(o.actual_revenue)} {o.is_first_order && <span className="chip ok">Đơn đầu</span>}</li>)}</ul>}
         </section>
       </div>
+      {d.conv && (
+        <section className="card">
+          <h2>Chat với khách · {d.conv.channel === "messenger" ? "Messenger" : d.conv.channel}</h2>
+          <SalesChat conv={d.conv} msgs={d.msgs} back={`/crm/leads/${id}`} canSend={u.role === "ceo" || (u.role === "sales" && mineOrBoss)} />
+        </section>)}
       <section className="card">
         <h2>Lịch sử</h2>
         <ul className="list">{d.ev.map((e) => (

@@ -3,7 +3,7 @@ import { withOrg } from "@/lib/db";
 import { syncAds } from "./sync";
 import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste, proposeMessagingWaste } from "./waste";
-import { adProblems, ensureMetaAudiences, fetchAdMedia, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, metaPagePostVideo, metaReplaceAudienceHashes, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
+import { adProblems, ensureMetaAudiences, fetchAdMedia, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, metaFindRegions, metaPagePostVideo, metaSetAdsetRegions, syncAudiencesDelta, type AudienceSyncState, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
 import { messagesSummary } from "./meta_messages_library";
 import type { PoolClient } from "pg";
 import { researchAndPrepare } from "./research";
@@ -113,7 +113,7 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
     const au = await ensureMetaAudiences(c, orgId, m, st.audiences ?? {});
     st.audiences = au;
     if (!(au.seed && au.exclude && au.lookalike)) { await save(st); return { stage: st.stage, audiences: au }; }
-    const plan: MetaMessagesPlan = { ...st.plan, audiences: { seed: au.seed, exclude: au.exclude, lookalike: au.lookalike } };
+    const plan: MetaMessagesPlan = { ...st.plan, audiences: { seed: au.seed, exclude: au.exclude, lookalike: au.lookalike, ...(au.messaged ? { messaged: au.messaged } : {}) } };
     const p = await proposeAdAction(c, orgId, { platform: "meta", kind: "create_campaign", payload: plan as unknown as Record<string, unknown>, reason: messagesSummary(plan), by: "agent:P3" });
     if (p.approvalId && st.ceo_order) await c.query(
       `update kmc.approvals set status = 'approved', decided_at = now(), decision_note = $2,
@@ -183,24 +183,38 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
       await c.query(`insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:ads','meta.delete_paused_ads','campaign',$2,$3)`,
         [orgId, st.campaign_id, JSON.stringify({ by: del.by, ids: del.ids, done: del.done ?? [], error: del.error ?? null })]);
     }
-    // Đồng bộ tệp với data chung (CEO 11/12 16:16: Vàng + Bạc + Đồng, bỏ Loại): tệp đổi, hoặc mỗi 24 giờ → thay toàn bộ trên Meta.
+    // Đồng bộ tệp với data chung THEO PHẦN THAY ĐỔI (CEO 13/12 22:57): chỉ thêm số mới / gỡ số bị loại, không gửi lại cả tệp mỗi lần
+    // (gửi lại cả tệp làm Meta đối chiếu lại từ đầu). Gửi toàn bộ chỉ khi chưa có danh sách đã gửi hoặc mỗi 7 ngày.
     const au = st.audiences ?? {};
     if (au.seed && au.exclude) {
-      const cur = (await c.query(`select (select count(*) from kmc.ad_audience_hashes('seed'))::int seed, (select count(*) from kmc.ad_audience_hashes('exclude'))::int exclude,
-                                         md5(coalesce((select string_agg(h, ',') from kmc.ad_audience_hashes('seed') h), '') || '|' || coalesce((select string_agg(h, ',') from kmc.ad_audience_hashes('exclude') h), '')) sig`)).rows[0];
-      const sync = (au as AudienceState & { sync?: { sig?: string; at?: string; error?: string } }).sync ?? {};
-      const stale = !sync.at || now.getTime() - new Date(sync.at).getTime() > 24 * 3600_000;
-      if (sync.sig !== cur.sig || stale) {
-        try {
-          for (const key of ["seed", "exclude"] as const) {
-            const hashes = (await c.query("select h from kmc.ad_audience_hashes($1) h", [key])).rows.map((r) => r.h as string);
-            if (hashes.length) await metaReplaceAudienceHashes(m, au[key]!, hashes);
-          }
-          (au as AudienceState & { sync?: object }).sync = { sig: cur.sig, at: now.toISOString(), seed: cur.seed, exclude: cur.exclude };
-          au.uploaded = { seed: cur.seed, exclude: cur.exclude };
-        } catch (e) { (au as AudienceState & { sync?: object }).sync = { ...sync, error: (e as Error).message.slice(0, 300), tried: now.toISOString() }; }
+      const prev = ((au as AudienceState & { sync?: AudienceSyncState }).sync ?? {}) as AudienceSyncState;
+      let next: AudienceSyncState;
+      try { next = await syncAudiencesDelta(c, orgId, m, au, prev, now); }
+      catch (e) { next = { ...prev, error: (e as Error).message.slice(0, 300), tried: now.toISOString() }; }
+      if (JSON.stringify(next) !== JSON.stringify(prev)) {
+        (au as AudienceState & { sync?: AudienceSyncState }).sync = next;
+        if (next.seed !== undefined) au.uploaded = { seed: next.seed, exclude: next.exclude };
         st.audiences = au; await save(st);
       }
+    }
+    // Đổi khu vực chạy theo lệnh CEO (13/12 19:58): chỉ đổi vị trí địa lý của các nhóm, giữ nguyên đối tượng khách. Không tăng chi.
+    const geo = (st as St & { set_geo?: { names: string[]; extra?: string[]; by: string; done?: unknown[]; regions?: unknown[]; missing?: string[]; error?: string; at?: string } }).set_geo;
+    if (geo && !geo.done && !geo.error && st.create_action_id) {
+      try {
+        const res = (await c.query("select result from kmc.ad_actions where id = $1", [st.create_action_id])).rows[0]?.result as { adsets?: { id: string }[] } | undefined;
+        const adsetIds = (res?.adsets ?? []).map((x) => x.id);
+        if (!adsetIds.length) throw new Error("Không tìm thấy nhóm quảng cáo của chiến dịch");
+        const core = await metaFindRegions(m, geo.names);
+        if (core.missing.length) throw new Error(`Meta không có vùng: ${core.missing.join(", ")}`);
+        const extra = geo.extra?.length ? await metaFindRegions(m, geo.extra) : { found: [], missing: [] };
+        const regions = [...core.found, ...extra.found];
+        const done = [];
+        for (const id of adsetIds) done.push(await metaSetAdsetRegions(m, id, regions.map((r) => r.key)));
+        geo.regions = regions; geo.missing = extra.missing; geo.done = done; geo.at = now.toISOString();
+      } catch (e) { geo.error = (e as Error).message.slice(0, 300); geo.at = now.toISOString(); }
+      await save(st);
+      await c.query(`insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:ads','meta.set_adset_regions','campaign',$2,$3)`,
+        [orgId, st.campaign_id ?? "", JSON.stringify(geo)]);
     }
     // Đăng bài quảng cáo (video + nội dung) lên trang như bài thường — một lần, theo lệnh CEO, tôn trọng nút dừng khẩn cấp mạng xã hội.
     const pp = (st as St & { page_post?: { title: string; text: string; video_url: string; by: string; url?: string; error?: string } }).page_post;

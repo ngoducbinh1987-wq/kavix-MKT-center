@@ -1,7 +1,8 @@
-/* KMC V4 — 12 Marketing Skills cho A01 (đặc tả §VII). Mỗi Skill đủ 8 mục; phần "cách làm" tái dùng kỹ năng V3 (src/v3/skills.ts,
+/* KMC V4 — 12 Marketing Skills + Skill 13 Sales Execution (4.1) cho A01 (đặc tả §VII). Mỗi Skill đủ 8 mục; phần "cách làm" tái dùng kỹ năng V3 (src/v3/skills.ts,
    chắt lọc từ marketingskills MIT — xem NOTICE). Chỉ nạp skill liên quan đến nhiệm vụ: skillsForSop(sop_id), tối đa 3.
    Xuất ra thư mục Claude Code skills trên VPS bằng scripts/v4-export-skills.ts (mỗi skill một SKILL.md). */
 import { SKILLS as V3 } from "@/v3/skills";
+import { PLAYBOOK_V1, renderSections } from "@/v41/playbook";
 
 export interface Skill4 {
   id: string; version: string; name: string; reuse: string[];
@@ -88,11 +89,24 @@ export const SKILLS4: Skill4[] = [
     tieu_chuan_dau_ra: ["Việc giao người có hạn và kết quả cần có"], kpi: ["% đúng SLA", "Lead→báo giá→đơn"],
     gioi_han: ["Không hứa giá/chiết khấu/ngày giao", "Không gửi tin cho khách"],
   }),
+  // KMC 4.1 (CEO 13/12/2026): Skill 13 — Sales AI là năng lực của A01, không phải agent mới. Mã nguồn src/v41/*.
+  K("sales-execution", "Sales Execution", ["ho-tro-ban-hang"], {
+    pham_vi: "Tư vấn, khai thác nhu cầu, xử lý phản đối, hỗ trợ đàm phán và chăm sóc khách B2B ngành cáp qua Sales Inbox (Messenger trước).",
+    dieu_kien_dung: "Khách nhắn tin mới; hội thoại đến hạn chăm sóc; khách yêu cầu báo giá.",
+    nguon_tin_cay: ["Sales Playbook đã duyệt (kmc.sales_playbooks)", "Claim/sản phẩm đã duyệt, MES (chỉ đọc)", "Hồ sơ khách trong hội thoại", "Báo giá đã duyệt (kmc.quotes)"],
+    cong_cu: ["sales_hop_thu", "sales_gui_du_thao", "sales_chuyen_nguoi", "sales_lap_bao_gia"], sop: ["SOP-06", "SOP-11"],
+    tieu_chuan_dau_ra: ["Trả lời đúng câu hỏi trước, hỏi tối đa 1–2 ý", "Hồ sơ phân biệt đã xác nhận / suy luận / chưa xác định", "Mỗi hội thoại có bước tiếp theo",
+      "Qua rule engine (src/v41/guard.ts) và cổng DB kmc.sales_assert_sendable"],
+    kpi: ["Lead đủ điều kiện", "Hội thoại → báo giá → đơn", "Thời gian phản hồi", "Chi phí AI/hội thoại"],
+    gioi_han: [KHONG_BIA, "Không nêu giá/chiết khấu/cam kết khi chưa có báo giá đã duyệt", "Không nhắc thương hiệu bị cấm nhắc; không hỏi khách về nhà cung cấp khác",
+      "Không nhận là người", "Không gửi tin: mọi tin qua người duyệt (giai đoạn 1)", "Sales đã tiếp quản thì dừng"],
+  }),
 ];
 
 /** Nội dung cách làm của skill (từ V3) để xuất SKILL.md. */
 export function skillBody(s: Skill4): string {
-  const how = s.reuse.map((id) => V3.find((x) => x.id === id)?.body).filter(Boolean).join("\n\n");
+  const how = s.reuse.map((id) => V3.find((x) => x.id === id)?.body).filter(Boolean).join("\n\n")
+    + (s.id === "sales-execution" ? `\n\n# Sales Playbook Kavix v${PLAYBOOK_V1.version} (bản trong mã; bản có hiệu lực là bản CEO duyệt trong kmc.sales_playbooks)\n\n${renderSections(PLAYBOOK_V1.sections)}` : "");
   const L = (t: string, xs: string[]) => `## ${t}\n${xs.map((x) => `- ${x}`).join("\n")}`;
   return [`# ${s.name} (v${s.version})`, `## Phạm vi\n${s.spec.pham_vi}`, `## Khi dùng\n${s.spec.dieu_kien_dung}`,
     L("Nguồn tin cậy", s.spec.nguon_tin_cay), L("Công cụ được phép", s.spec.cong_cu), L("SOP liên quan", s.spec.sop),

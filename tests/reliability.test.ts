@@ -216,6 +216,35 @@ describe("Ý kiến người duyệt tới được Agent", () => {
     expect(JSON.stringify(seen[0].messages)).toContain("Suy rộng sang HOMESAFE");
     expect((await withOrg(ctxOf(org), (c) => latestVersion(c, a.item.id))).body).toContain("Đã sửa.");
   });
+  it("14/12: AI trả lại y nguyên bài → A04 không tạo bản giống hệt, dừng và báo cần người (không chạy QA lại vô ích)", async () => {
+    const a = await article("sua-y-nguyen");
+    const before = await withOrg(ctxOf(org), (c) => latestVersion(c, a.item.id));
+    await withOrg(ctxOf(org), async (c) => {
+      await c.query("insert into kmc.tasks (org_id, root_id, workflow_id, step_key, agent_id, title, objective, input_json, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds) values ($1,$2,'W03','revise','A04','Sửa','Sửa',$3,'agent:A10', now() + interval '1 hour', 30000, 'same:rev', 1)",
+        [org, a.run.rootId, JSON.stringify({ qa_findings: [{ rule: "AI_REVIEW", severity: "fail", message: "Câu này sai kỹ thuật" }] })]);
+    });
+    replies = [() => msg({ title: before.title, body_markdown: before.body })];
+    await drain();
+    const after = await withOrg(ctxOf(org), (c) => latestVersion(c, a.item.id));
+    expect(after.version).toBe(before.version);
+    const t = await q<{ status: string; summary: string }>(org, "select status, output_json->>'summary' summary from kmc.tasks where idempotency_key = 'same:rev'");
+    expect(t[0].status).toBe("blocked");
+    expect(t[0].summary).toMatch(/không sửa được bài/);
+    expect((await q<{ status: string }>(org, "select status from kmc.content_items where id = $1", [a.item.id]))[0].status).toBe("blocked");
+  });
+  it("14/12: vòng chỉnh theo góp ý của bài đã đạt mà không đổi gì → giữ bản đã đạt, việc không bị chặn", async () => {
+    const a = await article("gop-y-y-nguyen");
+    const before = await withOrg(ctxOf(org), (c) => latestVersion(c, a.item.id));
+    await withOrg(ctxOf(org), async (c) => {
+      await c.query("insert into kmc.tasks (org_id, root_id, workflow_id, step_key, agent_id, title, objective, input_json, created_by, due_at, max_cost_vnd, idempotency_key, qa_rounds) values ($1,$2,'W03','revise','A04','Sửa','Sửa',$3,'agent:A10', now() + interval '1 hour', 30000, 'polish:rev', 1)",
+        [org, a.run.rootId, JSON.stringify({ polish: true, qa_findings: [{ rule: "AI_REVIEW", severity: "fail", message: "Có thể thêm ví dụ" }] })]);
+    });
+    replies = [() => msg({ title: before.title, body_markdown: before.body })];
+    await drain();
+    expect((await withOrg(ctxOf(org), (c) => latestVersion(c, a.item.id))).version).toBe(before.version);
+    expect((await q<{ status: string }>(org, "select status from kmc.tasks where idempotency_key = 'polish:rev'"))[0].status).toBe("succeeded");
+    expect((await q<{ status: string }>(org, "select status from kmc.content_items where id = $1", [a.item.id]))[0].status).not.toBe("blocked");
+  });
   it("duyệt kèm 'viết bổ sung' → vẫn tạo bản nháp, đồng thời A04 nhận việc viết thêm; duyệt thường thì không", async () => {
     const a = await article("duyet-bo-sung");
     await decide(a.ap.id, "approved", "Bài viết hời hợt chưa chuyên sâu kĩ thuật, viết bổ sung.\r\nDuyệt nội dung chính", a.v.hash);

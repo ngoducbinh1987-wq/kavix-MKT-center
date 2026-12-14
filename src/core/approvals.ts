@@ -12,7 +12,7 @@ export type ActionType = "publish_website" | "publish_social" | "outreach" | "cl
 export interface ApprovalRequest {
   orgId: string;
   actionType: ActionType;
-  targetType: "content_item" | "claim" | "company" | "lead" | "campaign" | "task";
+  targetType: "content_item" | "claim" | "company" | "lead" | "campaign" | "task" | "sales_message" | "quote";
   targetId: string;
   hash: string;
   scope: Record<string, unknown>;
