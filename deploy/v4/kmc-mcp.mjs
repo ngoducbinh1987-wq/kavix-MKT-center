@@ -41,7 +41,9 @@ async function updateIssue(args) {
     headers: { authorization: `Bearer ${PC_KEY}`, "content-type": "application/json", "x-paperclip-run-id": process.env.PAPERCLIP_RUN_ID ?? "" },
     // Paperclip từ chối in_review khi issue không gắn người duyệt/phiếu của Paperclip (422, thấy ở lượt SOP-01 13/12/2026):
     // phiếu CEO nằm trong KMC, nên "chờ duyệt" ghi là blocked kèm lý do.
-    body: JSON.stringify({ status: want, comment: (args.trang_thai === "in_review" ? "Chờ duyệt (phiếu trong KMC): " : "") + String(args.ghi_chu ?? "").slice(0, 3900) }) });
+    // Paperclip bắt buộc unblockDescriptor khi chuyển blocked (422 ở lượt SOP-06 14/12/2026): người gỡ = "board" (CEO), việc cần làm = ghi chú.
+    body: JSON.stringify({ status: want, comment: (args.trang_thai === "in_review" ? "Chờ duyệt (phiếu trong KMC): " : "") + String(args.ghi_chu ?? "").slice(0, 3900),
+      ...(want === "blocked" ? { unblockDescriptor: { owner: "board", action: String(args.ghi_chu || "Chờ CEO xem và quyết").slice(0, 2000) } } : {}) }) });
   const t = await r.text();
   let j = null; try { j = JSON.parse(t); } catch { /* rỗng = thất bại */ }
   if (!r.ok || !j || j.status !== want) return { ok: false, error: `Paperclip HTTP ${r.status}: ${t.slice(0, 200) || "không có phản hồi"}` };
