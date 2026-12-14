@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# KMC AI Video Studio — cài Video Worker trên VPS (Docker cô lập). Chạy lại nhiều lần an toàn.
+#   curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/claude/project-thread-pvvdhe/deploy/video/install-video-worker.sh | sudo bash
+# Làm gì: cài Docker (gói Ubuntu) nếu chưa có, tải mã nguồn branch, build ảnh kmc-video-worker, tạo mã VIDEO_WORKER_TOKEN
+#   (in MỘT lần để dán vào Vercel), chạy container giới hạn tài nguyên. KHÔNG đụng Paperclip, n8n, Caddy, PostgreSQL.
+set -Eeuo pipefail
+BRANCH=${KMC_VIDEO_BRANCH:-claude/project-thread-pvvdhe}
+REPO=ngoducbinh1987-wq/kavix-MKT-center
+ETC=/etc/kmc-video
+DATA=/var/lib/kmc-video
+die() { echo "!! $*"; exit 1; }
+say() { echo; echo "== $*"; }
+[ "$(id -u)" = 0 ] || die "Cần chạy bằng sudo"
+
+say "1/5 Kiểm tra máy"
+free -g | awk '/Mem:/ { if ($7 < 3) { print "!! RAM trống " $7 " GB < 3 GB — worker sẽ bị giới hạn 2 GB"; } else print "RAM trống " $7 " GB" }'
+df -BG / | awk 'NR==2 { gsub("G","",$4); if ($4 < 20) { print "!! Đĩa trống " $4 " GB < 20 GB"; exit 1 } else print "Đĩa trống " $4 " GB" }'
+
+say "2/5 Docker"
+if ! command -v docker >/dev/null; then apt-get update -qq && apt-get install -y -qq docker.io >/dev/null; systemctl enable --now docker; fi
+docker --version
+
+say "3/5 Tải mã nguồn branch $BRANCH và build ảnh (5–10 phút lần đầu)"
+WORK=$(mktemp -d)
+curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/$BRANCH" | tar -xz -C "$WORK" --strip-components=1
+docker build -q -f "$WORK/deploy/video/Dockerfile" -t kmc-video-worker:latest "$WORK" >/dev/null
+rm -rf "$WORK"
+
+say "4/5 Cấu hình (giữ nguyên nếu đã có)"
+mkdir -p "$ETC" "$DATA/inbox" && chown -R 10101:10101 "$DATA"
+if [ ! -f "$ETC/worker.env" ]; then
+  TOKEN=$(openssl rand -hex 32)
+  umask 077
+  cat > "$ETC/worker.env" <<X
+KMC_URL=https://kavix-mkt-center.vercel.app
+VIDEO_WORKER_TOKEN=$TOKEN
+WORKER_ID=ovh-1
+# Giọng đọc tiếng Việt FPT.AI (để trống = video không lời). Gói free 100.000 ký tự/tháng.
+FPT_TTS_API_KEY=
+FPT_TTS_VND_PER_1000_CHARS=0
+X
+  echo; echo "************ DÁN VÀO VERCEL (Environment Variables → Production): ************"
+  echo "VIDEO_WORKER_TOKEN=$TOKEN"
+  echo "*******************************************************************************"
+fi
+
+say "5/5 Chạy worker (giới hạn 3 GB RAM, 3 CPU, không đặc quyền, hệ thống tệp chỉ đọc)"
+docker rm -f kmc-video-worker >/dev/null 2>&1 || true
+MEM=3g; [ "$(free -g | awk '/Mem:/{print $7}')" -lt 3 ] && MEM=2g
+docker run -d --name kmc-video-worker --restart unless-stopped --env-file "$ETC/worker.env" \
+  -v "$DATA:/data" -p 127.0.0.1:8787:8787 \
+  --memory "$MEM" --memory-swap "$MEM" --cpus 3 --pids-limit 512 --shm-size 1g \
+  --read-only --tmpfs /tmp:size=2g --security-opt no-new-privileges --cap-drop ALL \
+  kmc-video-worker:latest >/dev/null
+sleep 5
+curl -fsS http://127.0.0.1:8787/health >/dev/null && echo "Worker chạy: OK" || { docker logs --tail 30 kmc-video-worker; die "Worker không khởi động"; }
+echo
+echo "Nhập tư liệu: chép tệp vào $DATA/inbox rồi chạy:"
+echo "  sudo docker exec kmc-video-worker npx tsx src/video/worker/import.ts --owned --tags nha-may,day-chuyen"
+echo "Xem nhật ký: sudo docker logs -f kmc-video-worker"
