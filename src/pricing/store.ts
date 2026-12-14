@@ -369,6 +369,25 @@ export async function scheduledRun(c: PoolClient, orgId: string, now = new Date(
   return runComparison(c, orgId, { week: s.week, today: s.today, trigger: "schedule" });
 }
 
+/** Dữ liệu đổi (chứng từ xác nhận/hủy, dòng hàng, chỉ số, quy tắc, giá Kavix ban hành) sau lần tính gần nhất của tuần hiện tại → tự tính lại.
+ *  Chỉ khi tuần này đã có lần chạy; lỗi gần (< 30 phút) thì chờ. Idempotent: số không đổi thì không sinh bản mới. */
+export async function dataChangedRun(c: PoolClient, orgId: string, now = new Date()): Promise<RunOut | null> {
+  const today = new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+  const week = weekStartOf(today);
+  const st = (await c.query(
+    `select max(started_at) filter (where status in ('ok','partial')) last_ok, max(started_at) filter (where status = 'failed') last_fail
+       from kmc.price_comparison_runs where week_start = $1`, [week])).rows[0];
+  if (!st.last_ok) return null;
+  if (st.last_fail && st.last_fail > st.last_ok && now.getTime() - new Date(st.last_fail).getTime() < 30 * 60_000) return null;
+  const ch = (await c.query(
+    `select greatest(
+       (select max(updated_at) from kmc.competitor_docs), (select max(greatest(created_at, updated_at)) from kmc.competitor_quote_lines),
+       (select max(created_at) from kmc.market_indices), (select max(created_at) from kmc.competitor_rules),
+       (select max(greatest(approved_at, created_at)) from kmc.price_policies where kind = 'list_price')) t`)).rows[0].t;
+  if (!ch || new Date(ch) <= new Date(st.last_ok)) return null;
+  return runComparison(c, orgId, { week, today, trigger: "data_change" });
+}
+
 export async function noteFailedRun(c: PoolClient, orgId: string, week: string, err: string) {
   await c.query("insert into kmc.price_comparison_runs (org_id, week_start, calc_date, trigger, status, formula_version, errors, finished_at) values ($1,$2,$2,'schedule','failed',$3,$4,now())",
     [orgId, week, FORMULA_VERSION, JSON.stringify([{ error: err.slice(0, 300) }])]);

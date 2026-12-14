@@ -20,7 +20,7 @@ import { scheduleOps } from "@/v32/ops";
 import { remindOverdueLeads } from "@/v31/leads/sla";
 import { withOrg } from "@/lib/db";
 import { salesTick } from "@/v41/cycle";
-import { scheduledRun, noteFailedRun, SYSTEM_ACTOR, scheduleDue } from "@/pricing/store";
+import { scheduledRun, noteFailedRun, SYSTEM_ACTOR, scheduleDue, dataChangedRun } from "@/pricing/store";
 import { refreshIndices, indicesDue } from "@/pricing/indices";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
@@ -88,7 +88,10 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     let n = 0;
     for (const id of await defaultOrgIds()) {
       const ctx = { orgId: id, actor: SYSTEM_ACTOR, role: "kmc_worker" as const };
-      try { if (await withOrg(ctx, (c) => scheduledRun(c, id))) n++; }
+      try {
+        if (await withOrg(ctx, (c) => scheduledRun(c, id))) n++;
+        else if (await withOrg(ctx, (c) => dataChangedRun(c, id))) n++; // CEO 14/12: xác nhận chứng từ/giá ngoài màn hình vẫn tự tính lại
+      }
       catch (e) { await withOrg(ctx, (c) => noteFailedRun(c, id, scheduleDue(new Date()).week, e instanceof Error ? e.message : String(e))).catch(() => undefined); throw e; }
     }
     return n;

@@ -10,7 +10,7 @@ import {
 } from "@/pricing/f120";
 import {
   createKavixDraft, setKavixStatus, createDoc, upsertLine, confirmDoc, addIndex, runComparison, scheduledRun, scheduleDue, assertIntel, pricingAccess,
-  comparisonRows, kavixPriceAt, voidDoc, SYSTEM_ACTOR, toCsv, type LineInput,
+  comparisonRows, kavixPriceAt, voidDoc, SYSTEM_ACTOR, toCsv, dataChangedRun, type LineInput,
 } from "@/pricing/store";
 import { loadPolicies, computeQuote } from "@/v41/pricing";
 import { parseVcb, parseWestmetallAverages, parseWestmetallDaily, refreshIndices, indicesDue, VCB_URL } from "@/pricing/indices";
@@ -301,6 +301,12 @@ describe("Chạy tuần: idempotent, có lịch sử, lỗi không ghi đè", ()
     expect(first?.runId).toBeTruthy();
     expect(await sys((c) => scheduledRun(c, orgId, new Date("2026-12-14T02:05:00Z")))).toBeNull();
     expect(await err(web(binh, (c) => runComparison(c, orgId, { week: "2026-12-21", today: TODAY, trigger: "manual" })))).toMatch(/tương lai/);
+    // dữ liệu đổi sau lần tính (giá Kavix ban hành ngoài màn hình) → tự tính lại một lần, rồi thôi
+    expect(await sys((c) => dataChangedRun(c, orgId, new Date("2026-12-14T03:00:00Z")))).toBeNull();
+    await approvePrice(binh, "F120-KV15U2LZ", 23000, "2026-12-14");
+    const dc = await sys((c) => dataChangedRun(c, orgId, new Date("2026-12-14T03:00:00Z")));
+    expect(dc?.runId).toBeTruthy();
+    expect(await sys((c) => dataChangedRun(c, orgId, new Date("2026-12-14T03:01:00Z")))).toBeNull();
   });
 });
 
