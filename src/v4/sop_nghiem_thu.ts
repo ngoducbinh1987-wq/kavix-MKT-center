@@ -121,8 +121,9 @@ export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
     nghiem_thu: [
       { tieu_chi: "Phát hiện BLOCK/REVISE có nhiệm vụ đã xử lý tiếp (không bỏ treo)", ky: "7 ngày", dat_khi: "0 nhiệm vụ REVISE/BLOCK còn PLANNING quá 48 giờ",
         sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.work_items where a02_verdict in ('REVISE', 'BLOCK') and state = 'PLANNING' and updated_at < now() - interval '48 hours'` },
-      { tieu_chi: "Chi A12 trong trần ngày", ky: "hôm nay", dat_khi: "≤ 2.500 đ",
-        sql: `select round(coalesce(sum(cost_vnd), 0)) gia_tri, coalesce(sum(cost_vnd), 0) <= 2500 dat from kmc.audit_findings where created_by = 'agent:A12' and created_at >= (${ICT})::timestamp at time zone 'Asia/Ho_Chi_Minh'` },
+      // Trần đang hiệu lực hôm nay (CEO có thể đổi theo ngày, vd 14/12 = 10.000 đ), không viết cứng 2.500 đ.
+      { tieu_chi: "Chi A12 trong trần ngày đang hiệu lực", ky: "hôm nay", dat_khi: "chi ≤ trần ngày ai:agent:A12:day CEO duyệt",
+        sql: `select round(coalesce(sum(cost_vnd), 0)) gia_tri, coalesce(sum(cost_vnd), 0) <= coalesce((select b.limit_amount from kmc.budgets b where b.scope = 'ai:agent:A12:day' and b.approved_by is not null and b.period_start <= ${ICT} order by b.period_start desc limit 1), 0) dat from kmc.audit_findings where created_by = 'agent:A12' and created_at >= (${ICT})::timestamp at time zone 'Asia/Ho_Chi_Minh'` },
     ],
     rollback: [{ khi: "A12 kết luận sai (CEO bác)", ai: "CEO", han: "khi đọc", lam: "Không sửa phát hiện; CEO ghi quyết định đè (ceo_override_by), A01 làm tiếp", bao: "A01" }],
     thu_lai: [{ loi: "A12 không khả dụng", lan: 0, cach_phut: 0, bao_khi: "UNAVAILABLE → CEO quyết ngay" }],
