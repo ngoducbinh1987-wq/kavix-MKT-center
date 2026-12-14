@@ -1,0 +1,534 @@
+{
+ "params": {
+  "section": [
+   0.7238229473870883,
+   0.9223716030939632,
+   1.3571680263507906,
+   2.261946710584651
+  ],
+  "norms": {
+   "S": {
+    "cu024": [
+     13.181145,
+     15.651524,
+     24.723003,
+     41.22081
+    ],
+    "cu020": [
+     0,
+     1.144117,
+     0,
+     0
+    ],
+    "silicone": [
+     8.187507,
+     10.11624,
+     13.146902,
+     19.530876
+    ],
+    "tcca": [
+     0.961022,
+     1.20166,
+     1.803433,
+     3.007403
+    ],
+    "alpet": [
+     1.0416,
+     1.0416,
+     1.185829,
+     1.465805
+    ],
+    "lszh": [
+     16.461333,
+     21.403555,
+     24.720536,
+     36.550606
+    ]
+   },
+   "U": {
+    "cu024": [
+     13.181145,
+     15.651524,
+     24.723003,
+     41.22081
+    ],
+    "cu020": [
+     0,
+     1.144117,
+     0,
+     0
+    ],
+    "silicone": [
+     8.187507,
+     10.11624,
+     13.146902,
+     19.530876
+    ],
+    "tcca": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "alpet": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "lszh": [
+     16.211576,
+     21.120812,
+     24.473136,
+     36.303206
+    ]
+   }
+  },
+  "loss": 0.035,
+  "kavix": {
+   "copper_fee_024": 46471,
+   "copper_fee_020": 47248,
+   "silicone": 125000,
+   "lszh": 49996.6,
+   "alpet": 110500,
+   "tcca": 195000,
+   "volume_km_month": 350,
+   "overhead_month": 594702650,
+   "depreciation_year": 3970521339.57143,
+   "margin": 0.1,
+   "retail_markup": 0.11
+  },
+  "materials": {
+   "lszh_usd_kg": 1.9,
+   "silicone": 125000,
+   "alpet": 110500,
+   "tcca": 195000,
+   "share": {
+    "lszh": {
+     "lldpe": 0.4,
+     "brent": 0.1,
+     "cu": 0
+    },
+    "silicone": {
+     "lldpe": 0,
+     "brent": 0.15,
+     "cu": 0
+    },
+    "alpet": {
+     "lldpe": 0,
+     "brent": 0.2,
+     "cu": 0
+    },
+    "tcca": {
+     "lldpe": 0,
+     "brent": 0,
+     "cu": 0.15
+    }
+   }
+  },
+  "anchors": {
+   "vh": {
+    "label": "Việt Hàn 03/06/2026",
+    "date": "2026-06-03",
+    "lme": 13900,
+    "lldpe": 8283,
+    "brent": 97.81,
+    "fx": 26402
+   },
+   "spl": {
+    "label": "SPL 15/11/2026",
+    "date": "2026-11-15",
+    "lme": 13400,
+    "lldpe": 9533,
+    "brent": 95.82,
+    "fx": 25870
+   },
+   "hot": {
+    "label": "Hotion 26/11/2026",
+    "date": "2026-11-26",
+    "lme": 11882,
+    "lldpe": 9088,
+    "brent": 91.4,
+    "fx": null
+   },
+   "hota": {
+    "label": "Hotion 06/08/2026",
+    "date": "2026-08-06",
+    "lme": 14148.5,
+    "lldpe": 8158,
+    "brent": 79.45,
+    "fx": null
+   }
+  },
+  "current_manual": {
+   "lldpe": 9766,
+   "brent": 89.7,
+   "date": "2026-12-09",
+   "note": "LLDPE 7042 07/12; Brent chốt 09/12 (nhập tay)"
+  },
+  "hotion": {
+   "markup": 0.08,
+   "roll_m": 500,
+   "S": {
+    "points": [
+     {
+      "sec": 0.7238229473870883,
+      "usd": 185.21
+     },
+     {
+      "sec": 0.7363107781851077,
+      "usd": 186.36
+     },
+     {
+      "sec": 1.227184630308513,
+      "usd": 265.64
+     },
+     {
+      "sec": 1.3571680263507906,
+      "usd": 294.31
+     },
+     {
+      "sec": 1.9634954084936207,
+      "usd": 407.35
+     }
+    ],
+    "cells": [
+     {
+      "kind": "quote",
+      "usd": 185.21,
+      "anchor": "hot",
+      "code": "HER10S2LZ"
+     },
+     {
+      "kind": "reg",
+      "anchor": "hot"
+     },
+     {
+      "kind": "quote",
+      "usd": 294.31,
+      "anchor": "hot",
+      "code": "HER15S2LZ"
+     },
+     {
+      "kind": "reg",
+      "anchor": "hot"
+     }
+    ]
+   },
+   "U": {
+    "points": [
+     {
+      "sec": 0.7238229473870883,
+      "usd": 184.47
+     },
+     {
+      "sec": 0.7363107781851077,
+      "usd": 193.67
+     },
+     {
+      "sec": 1.227184630308513,
+      "usd": 280.51
+     },
+     {
+      "sec": 1.3571680263507906,
+      "usd": 301.46
+     },
+     {
+      "sec": 2.216707776372958,
+      "usd": 467.3
+     }
+    ],
+    "cells": [
+     {
+      "kind": "quote",
+      "usd": 184.47,
+      "anchor": "hota",
+      "code": "HER10U2LZ"
+     },
+     {
+      "kind": "reg",
+      "anchor": "hota"
+     },
+     {
+      "kind": "quote",
+      "usd": 276.86,
+      "anchor": "hot",
+      "code": "HER15U2LZ"
+     },
+     {
+      "kind": "quote_reg",
+      "usd": 467.3,
+      "sec": 2.216707776372958,
+      "anchor": "hota",
+      "code": "HER25U2LZ"
+     }
+    ]
+   }
+  },
+  "spl": {
+   "S120": [
+    null,
+    17025,
+    23025,
+    36140
+   ],
+   "S30": [
+    12376,
+    15840,
+    21240,
+    34150
+   ],
+   "U180": [
+    11856,
+    15390,
+    20870,
+    33660
+   ]
+  },
+  "vh": {
+   "vat": 0.08,
+   "markup": 0.05,
+   "S15_full_vat": 19403,
+   "U15_full_vat": 18031
+  },
+  "sources": [
+   {
+    "label": "LME đồng 02/06/2026 (đóng phiên)",
+    "value": "13.983,5 USD/t",
+    "url": "https://news.metal.com/vn/newscontent/103934692-Los-precios-del-cobre-cerraron-al-alza-durante-la-sesi%C3%B3n-nocturna-por-reducci%C3%B3n-de-posiciones-bajistas-descuentos-en-el-"
+   },
+   {
+    "label": "LME đồng 03/06/2026 (thấp gần đóng cửa)",
+    "value": "13.785 USD/t",
+    "url": "https://news.metal.com/en/newscontent/103936916-copper-prices-fell-overnight-as-bulls-reduced-positions-high-copper-prices-suppressed-demand-with-spot-discounts-continu"
+   },
+   {
+    "label": "LME đồng 3M 16/11/2026 giảm 1,4% xuống",
+    "value": "13.210 USD/t",
+    "url": "https://news.metal.com/newscontent/HPSJFB5W7OIYMM4YPU4ZEOJU7MTVWGRUBNTCQ2A-lme-copper-hits-four-month-low-as-ai-selloff-and-china-weakness-weigh"
+   },
+   {
+    "label": "LME đồng đóng phiên 25/11/2026",
+    "value": "11.882 USD/t",
+    "url": "https://news.metal.com/newscontent/5VYHAIIT7XQLYLXMUMDCZEIVPYRS65W472IGZ3I-rate-hike-impact-gradually-digested-copper-prices-move-sideways-with-an-upward-bias-smm-copper-morning-meeting-summary"
+   },
+   {
+    "label": "LME đồng cash chính thức 09/12/2026",
+    "value": "12.195 USD/t",
+    "url": "https://meltvalue.com/lme-prices.md"
+   },
+   {
+    "label": "LLDPE 7042 05/06/2026",
+    "value": "8.283 CNY/t",
+    "url": "https://www.sunsirs.com/commodity-news/petail-33662.html"
+   },
+   {
+    "label": "LLDPE 7042 11/11/2026",
+    "value": "9.533 CNY/t",
+    "url": "https://news.chemnet.com/news-11741.html"
+   },
+   {
+    "label": "LLDPE 7042 27/11/2026",
+    "value": "9.088 CNY/t",
+    "url": "https://news.chemnet.com/news-12304.html"
+   },
+   {
+    "label": "LLDPE 7042 07/12/2026",
+    "value": "9.766 CNY/t",
+    "url": "https://www.sunsirs.com/commodity-news/petail-38267.html"
+   },
+   {
+    "label": "Brent chốt 03/06/2026",
+    "value": "97,81 USD/thùng",
+    "url": "https://www.wam.ae/en/article/1797aa9-oil-prices-settle-higher-market-close-wednesday"
+   },
+   {
+    "label": "Brent chốt 12/11/2026",
+    "value": "95,82 USD/thùng",
+    "url": "https://www.nationthailand.com/news/40073442"
+   },
+   {
+    "label": "Brent chốt 24/11/2026",
+    "value": "91,40 USD/thùng",
+    "url": "https://primexbt.com/market-research/brent-oil-price-prediction-forecast/"
+   },
+   {
+    "label": "Brent chốt 09/12/2026",
+    "value": "89,70 USD/thùng",
+    "url": "https://www.nationthailand.com/news/world/40074465"
+   },
+   {
+    "label": "Vietcombank bán USD 03/06/2026",
+    "value": "26.402",
+    "url": "https://tygiausd.org/ChiTiet/28209-ty-gia-usd-vnd-ngay-3-6-tiep-da-tang-gia-ban-usd-tai-cac-nh-vuot-moc-26-400"
+   },
+   {
+    "label": "Vietcombank bán USD 13/11/2026",
+    "value": "25.870",
+    "url": "https://nguoiquansat.vn/ty-gia-hom-nay-13-11-usd-tai-vietcombank-bidv-dong-loat-tang-gia-327884.html"
+   },
+   {
+    "label": "Vietcombank bán USD 12/12/2026",
+    "value": "26.250",
+    "url": "https://thoibaotaichinhvietnam.vn/ty-gia-usd-hom-nay-12-12-usd-trong-nuoc-giam-trai-chieu-the-gioi-nhieu-thanh-vien-fed-du-bao-tang-lai-suat-3-lan-208429.html"
+   },
+   {
+    "label": "LME đồng đóng phiên 05/08/2026",
+    "value": "14.148,5 USD/t",
+    "url": "https://news.metal.com/newscontent/104044473-new-york-copper-prices-hit-a-new-record-high-high-copper-prices-suppress-downstream-purchasing-premiums-under-pressure-s"
+   },
+   {
+    "label": "Brent chốt 05/08/2026",
+    "value": "79,45 USD/thùng",
+    "url": "https://wealthinsights.metrobank.com.ph/news/update-9-oil-prices-mixed-as-investors-ponder-strait-of-hormuz-reopening-hopes"
+   },
+   {
+    "label": "LLDPE 7042 đầu tháng 8/2026",
+    "value": "8.158 CNY/t",
+    "url": "https://www.sunsirs.com/commodity-news/list-828-1.html"
+   },
+   {
+    "label": "LME đồng phiên 05/11/2026 mở cửa",
+    "value": "14.049,5 USD/t",
+    "url": "https://news.metal.com/newscontent/104207748-market-risk-sentiment-cools-domestic-and-overseas-copper-prices-collectively-pull-back-smm-copper-morning-comment"
+   },
+   {
+    "label": "LLDPE 7042 04/11/2026",
+    "value": "10.408 CNY/t",
+    "url": "https://news.chemnet.com/news-11741.html"
+   },
+   {
+    "label": "Brent chốt 03/11/2026",
+    "value": "103,60 USD/thùng",
+    "url": "https://www.nationthailand.com/news/world/40073076"
+   },
+   {
+    "label": "Báo giá Hottion 04/11/2026",
+    "value": "HC26M27",
+    "url": "File anh Bình gửi: Hotion_quotation_20261104.pdf"
+   },
+   {
+    "label": "Sản lượng nhà máy BMT dùng tính giá thành KAVIX",
+    "value": "300 km/tháng",
+    "url": "Anh Bình chốt 14/12/2026"
+   },
+   {
+    "label": "Định mức cáp không chống nhiễu",
+    "value": "MES F120-KVxxU2LZ (DRAFT)",
+    "url": "Supabase BMT MES, master.spec_results"
+   },
+   {
+    "label": "Báo giá Hottion",
+    "value": "26/11/2026, HC261119-2; 06/08/2026, HC26M21",
+    "url": "File anh Bình gửi: Hotion_quotation_20261126.pdf, Hotion_quotation_20260806.pdf"
+   },
+   {
+    "label": "Báo giá Việt Hàn",
+    "value": "23/05/2026 (nhận 03/06/2026)",
+    "url": "File anh Bình gửi: Báo_giá_day_tín_hiệu_BÁO_CHÁY.pdf"
+   },
+   {
+    "label": "Báo giá SPL",
+    "value": "15/11/2026, số 1075-SPL",
+    "url": "Ảnh báo giá anh Bình gửi 14/12/2026"
+   },
+   {
+    "label": "Định mức vật tư",
+    "value": "MES BMT, spec v1",
+    "url": "Supabase BMT MES, bảng master.spec_results, mã F120-KVxxS2LZ"
+   }
+  ]
+ },
+ "market": {
+  "lme": 12195,
+  "lme_date": "2026-12-09",
+  "fx": 26250,
+  "fx_date": "2026-12-12",
+  "lldpe": 9766,
+  "brent": 89.7,
+  "lme_month_avg": null,
+  "lme_month": null,
+  "copper_override": {
+   "c024": 391154,
+   "c020": 391931
+  }
+ },
+ "expected": {
+  "S": [
+   [
+    12590,
+    10643.276654581183,
+    11064.203625258433,
+    13721.556582743382,
+    12000.909591413001,
+    10204.983485899635
+   ],
+   [
+    15070,
+    12533.869709608842,
+    13207.490522168202,
+    16548.046685511305,
+    15363.046685511306,
+    12223.051200393673
+   ],
+   [
+    19900,
+    16945.832025103744,
+    17700.286538081506,
+    22324.724825828725,
+    20539.724825828725,
+    16133.161076848397
+   ],
+   [
+    30250,
+    26357.11136892159,
+    27389.633764592716,
+    34975.731319518374,
+    32985.731319518374,
+    24525.3082172648
+   ]
+  ],
+  "S_oem": [
+   11340,
+   13580,
+   17930,
+   27250
+  ],
+  "U": [
+   [
+    12190,
+    9793.366326665042,
+    9910.205798381305,
+    11485.374818279422,
+    9878.975986894518
+   ],
+   [
+    14610,
+    11844.437861742355,
+    12228.342033266596,
+    14918.22711939997,
+    11846.770027616289
+   ],
+   [
+    19270,
+    15955.101932160387,
+    16376.29424863189,
+    20176.935438186138,
+    15620.760834066497
+   ],
+   [
+    29280,
+    24815.629957447516,
+    25580.181298573953,
+    32506.980393178168,
+    23737.8965740529
+   ]
+  ],
+  "U_oem": [
+   10980,
+   13160,
+   17360,
+   26380
+  ]
+ }
+}

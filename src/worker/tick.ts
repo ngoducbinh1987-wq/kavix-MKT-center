@@ -22,6 +22,7 @@ import { withOrg } from "@/lib/db";
 import { salesTick } from "@/v41/cycle";
 import { scheduledRun, noteFailedRun, SYSTEM_ACTOR, scheduleDue, dataChangedRun } from "@/pricing/store";
 import { refreshIndices, indicesDue } from "@/pricing/indices";
+import { modelWeeklyRun } from "@/pricing/modelStore";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
@@ -94,6 +95,12 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
       }
       catch (e) { await withOrg(ctx, (c) => noteFailedRun(c, id, scheduleDue(new Date()).week, e instanceof Error ? e.message : String(e))).catch(() => undefined); throw e; }
     }
+    return n;
+  }, 0);
+  // 15/12/2026 CEO: bảng giá theo Excel đã duyệt tự tính lại mỗi tuần (thứ Hai 08:00 giờ VN), LME + tỷ giá tự cập nhật (0 đ AI).
+  await step("pricing_model", async () => {
+    let n = 0;
+    for (const id of await defaultOrgIds()) if (await withOrg({ orgId: id, actor: SYSTEM_ACTOR, role: "kmc_worker" }, (c) => modelWeeklyRun(c, id))) n++;
     return n;
   }, 0);
   await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);
