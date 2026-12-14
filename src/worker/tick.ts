@@ -20,7 +20,7 @@ import { scheduleOps } from "@/v32/ops";
 import { remindOverdueLeads } from "@/v31/leads/sla";
 import { withOrg } from "@/lib/db";
 import { salesTick } from "@/v41/cycle";
-import { scheduledRun, noteFailedRun, SYSTEM_ACTOR, scheduleDue, dataChangedRun } from "@/pricing/store";
+import { SYSTEM_ACTOR } from "@/pricing/store";
 import { refreshIndices, indicesDue } from "@/pricing/indices";
 import { modelWeeklyRun } from "@/pricing/modelStore";
 
@@ -85,18 +85,7 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     }
     return n;
   }, 0);
-  await step("pricing_f120", async () => {
-    let n = 0;
-    for (const id of await defaultOrgIds()) {
-      const ctx = { orgId: id, actor: SYSTEM_ACTOR, role: "kmc_worker" as const };
-      try {
-        if (await withOrg(ctx, (c) => scheduledRun(c, id))) n++;
-        else if (await withOrg(ctx, (c) => dataChangedRun(c, id))) n++; // CEO 14/12: xác nhận chứng từ/giá ngoài màn hình vẫn tự tính lại
-      }
-      catch (e) { await withOrg(ctx, (c) => noteFailedRun(c, id, scheduleDue(new Date()).week, e instanceof Error ? e.message : String(e))).catch(() => undefined); throw e; }
-    }
-    return n;
-  }, 0);
+  // 15/12/2026 00:29 CEO bỏ mục So sánh F120 → không chạy so sánh tuần cũ nữa (dữ liệu cũ giữ nguyên). Bảng so sánh giá chạy ở bước pricing_model.
   // 15/12/2026 CEO: bảng giá theo Excel đã duyệt tự tính lại mỗi tuần (thứ Hai 08:00 giờ VN), LME + tỷ giá tự cập nhật (0 đ AI).
   await step("pricing_model", async () => {
     let n = 0;

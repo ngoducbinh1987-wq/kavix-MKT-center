@@ -343,6 +343,8 @@ describe("Tự cập nhật tỷ giá Vietcombank + đồng LME (CEO 14/12 22:23
     const calls: string[] = [];
     const ok = (async (url: string) => {
       calls.push(url);
+      if (url.includes("fredgraph")) return new Response("observation_date,DCOILBRENTEU\n2026-11-25,91.40\n2026-12-08,101.36\n2026-12-09,.\n");
+      if (url.includes("sina.com.cn")) return new Response('var _L0=([{"d":"2026-11-26","o":"7000.000","c":"7050.000","s":"7040.00"},{"d":"2026-12-11","o":"7100.000","c":"7120.000","s":"7105.00"}]);');
       if (url.includes("action=table")) return new Response("<table><tr><td>11. December 2026</td><td>12,007.00</td></tr><tr><td>26. November 2026</td><td>11,500.00</td></tr></table>");
       if (url.includes("westmetall")) return new Response(WM([["December", "12,179.39"], ["November", "13,165.88"], ["October", "14,532.48"], ["April", "12,891.38"]]));
       const d = new URL(url).searchParams.get("date")!;
@@ -360,6 +362,10 @@ describe("Tự cập nhật tỷ giá Vietcombank + đồng LME (CEO 14/12 22:23
     // LME giao ngay: phiên gần nhất ≤ hôm nay (11/12), kèm tỷ giá cùng ngày
     expect(await sys(async (c) => Number((await c.query("select value from kmc.market_indices where series='copper_lme' and period_kind='day' and as_of='2026-12-11' and status='active'")).rows[0]?.value))).toBe(12007);
     expect(calls.some((u) => u === VCB_URL("2026-12-11"))).toBe(true);
+    // Brent (FRED) + LLDPE (DCE/Sina) theo ngày, CEO 15/12/2026
+    const day = async (s: string, d: string) => sys(async (c) => Number((await c.query("select value from kmc.market_indices where series=$1 and as_of=$2 and status='active'", [s, d])).rows[0]?.value));
+    expect(await day("brent", "2026-12-08")).toBe(101.36);
+    expect(await day("lldpe_dce", "2026-12-11")).toBe(7105);
     const bad = (async () => { throw new Error("mạng lỗi"); }) as typeof fetch;
     await sys((c) => c.query("update kmc.market_indices set status='void' where series='fx_usd_vnd' and as_of=$1", [TODAY]));
     const r3 = await sys((c) => refreshIndices(c, orgId, TODAY, bad));

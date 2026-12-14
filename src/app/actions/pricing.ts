@@ -4,11 +4,11 @@ import { requireAction, db } from "@/lib/session";
 import { AppError, ictDate } from "@/lib/util";
 import { runAction, str, num, dec } from "./run";
 import {
-  createKavixDraft, setKavixStatus, createDoc, updateDoc, addDocFile, upsertLine, confirmDoc, voidDoc, addIndex, voidIndex, addRule, runComparison, assertIntel, pricingAccess,
+  createKavixDraft, setKavixStatus, createDoc, updateDoc, addDocFile, upsertLine, confirmDoc, voidDoc, addIndex, voidIndex, addRule, runComparison, assertIntel,
   type DocInput, type LineInput, type Viewer,
 } from "@/pricing/store";
 import { refreshIndices } from "@/pricing/indices";
-import { runModel, latestParams, saveParams } from "@/pricing/modelStore";
+import { runModel, submitFromModel, decideFromModel } from "@/pricing/modelStore";
 import { parsePastedRows, normalizeCompetitor, weekStartOf, parseAmount, type Material } from "@/pricing/f120";
 
 type U = Awaited<ReturnType<typeof requireAction>>;
@@ -228,25 +228,24 @@ export async function modelRerun() {
   }, u);
 }
 
-/** Sửa các đầu vào CEO hay chỉnh: tạo phiên bản tham số mới (không sửa bản cũ), rồi tính lại. Chỉ BoD/CEO có quyền intel. */
-export async function modelParamsSave(f: FormData) {
-  const u = await requireAction();
+/** Trình duyệt giá bán lẻ từ Bảng so sánh (đồng bộ mục Giá Kavix). */
+export async function modelSubmitPrices() {
+  const u = await requireAction("pricing.edit");
   return runAction(M, async () => {
-    const r = await db(u, async (c) => {
-      await assertIntel(c, who(u));
-      if (!(await pricingAccess(c, who(u))).bod) throw new AppError("FORBIDDEN", "Chỉ BoD/CEO sửa tham số bảng giá", 403);
-      const cur = await latestParams(c);
-      if (!cur) throw new AppError("NO_MODEL", "Chưa có tham số mô hình", 409);
-      const p = structuredClone(cur.params);
-      const need = (k: string) => { const v = amt(f, k); if (v === null || !(v >= 0)) throw new AppError("BAD_NUMBER", `Thiếu hoặc sai: ${k}`, 422); return v; };
-      p.kavix.copper_fee_024 = need("fee024"); p.kavix.copper_fee_020 = need("fee020");
-      p.kavix.volume_km_month = need("volume"); if (!p.kavix.volume_km_month) throw new AppError("BAD_NUMBER", "Sản lượng phải > 0", 422);
-      p.kavix.margin = need("margin_pct") / 100; p.kavix.retail_markup = need("markup_pct") / 100; p.loss = need("loss_pct") / 100;
-      if (p.kavix.margin >= 1) throw new AppError("BAD_NUMBER", "Tỷ lệ lãi gộp phải < 100%", 422);
-      p.current_manual = { ...p.current_manual, lldpe: need("lldpe"), brent: need("brent"), date: str(f, "manual_date", 10) || p.current_manual.date };
-      await saveParams(c, u.orgId, p, str(f, "note", 300));
-      return runModel(c, u.orgId, "params", ictDate());
-    });
-    return `Đã lưu tham số mới và tính lại (${r.status === "ok" ? "đủ dữ liệu" : `${r.errors.length} lưu ý`})`;
+    const n = await db(u, async (c) => { await assertIntel(c, who(u)); return submitFromModel(c, who(u), ictDate()); });
+    return n ? `Đã trình duyệt ${n} giá bán lẻ theo Bảng so sánh` : "Giá Kavix đã khớp Bảng so sánh, không có gì để trình";
+  }, u);
+}
+
+/** Giám đốc (CEO hoặc ID có quyền BoD) duyệt/từ chối ngay trên Bảng so sánh. */
+export async function modelDecidePrices(f: FormData) {
+  const to = str(f, "to", 10) as "approved" | "rejected";
+  if (to !== "approved" && to !== "rejected") throw new AppError("BAD", "Thao tác không hợp lệ", 400);
+  const ids = f.getAll("pid").map(String).filter((x) => /^[0-9a-f-]{36}$/.test(x));
+  const u = await requireAction("pricing.read");
+  return runAction(M, async () => {
+    if (!ids.length) throw new AppError("EMPTY", "Chưa chọn giá nào", 422);
+    const n = await db(u, async (c) => { await assertIntel(c, who(u)); return decideFromModel(c, who(u), ids, to, str(f, "note", 300)); });
+    return to === "approved" ? `Đã duyệt ban hành ${n} giá Kavix (đồng bộ mục Giá Kavix)` : `Đã từ chối ${n} giá`;
   }, u);
 }
