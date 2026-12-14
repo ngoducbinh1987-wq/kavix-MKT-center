@@ -63,3 +63,41 @@ export async function testPage(cfg: FbConfig): Promise<{ ok: boolean; detail: st
   const has = (p: string) => (r.data ?? []).some((x) => x.permission === p && x.status === "granted");
   return has("pages_manage_posts") ? { ok: true, detail: `Đăng được lên trang ${pg.name}` } : { ok: false, detail: `Thấy trang ${pg.name} nhưng mã thiếu quyền pages_manage_posts` };
 }
+
+/* ---------- Số liệu từng bài trên trang (CEO 14/12/2026: học từ số liệu từng bài). Chỉ đọc. ---------- */
+export interface PagePostStats { id: string; message: string; created_time: string; permalink: string; media: string; metrics: Record<string, number> }
+
+/** Chỉ số bài đăng còn dùng được sau đợt Meta bỏ "impressions" (15/11/2025, 06/2026): lượt xem và người xem nội dung, lượt bấm. */
+export const FB_POST_METRICS = ["post_media_view", "post_total_media_view_unique", "post_clicks"] as const;
+
+/** Bài đã đăng trên trang trong `days` ngày + số cộng dồn đến hiện tại. Chỉ số nào Meta không trả thì bỏ qua (không ghi 0). */
+export async function pagePostsWithStats(cfg: FbConfig, days: number): Promise<PagePostStats[]> {
+  const pg = await page(cfg);
+  const since = Math.floor(Date.now() / 1000) - days * 86_400;
+  type Raw = { id: string; message?: string; created_time: string; permalink_url?: string; attachments?: { data?: { media_type?: string; type?: string }[] };
+    shares?: { count?: number }; comments?: { summary?: { total_count?: number } }; reactions?: { summary?: { total_count?: number } } };
+  const posts: Raw[] = [];
+  let after: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    const r = await graph<{ data?: Raw[]; paging?: { cursors?: { after?: string }; next?: string } }>(pg.token, `${cfg.pageId}/published_posts`, {
+      fields: "id,message,created_time,permalink_url,attachments{media_type,type},shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)",
+      since: String(since), limit: "50", ...(after ? { after } : {}) });
+    posts.push(...(r.data ?? []));
+    after = r.paging?.next ? r.paging?.cursors?.after : undefined;
+    if (!after) break;
+  }
+  const out: PagePostStats[] = [];
+  for (const p of posts) {
+    const metrics: Record<string, number> = {
+      fb_reactions: p.reactions?.summary?.total_count ?? 0, fb_comments: p.comments?.summary?.total_count ?? 0, fb_shares: p.shares?.count ?? 0 };
+    const read = async (names: readonly string[]) => {
+      const r = await graph<{ data?: { name: string; values?: { value: unknown }[] }[] }>(pg.token, `${p.id}/insights`, { metric: names.join(","), period: "lifetime" });
+      for (const d of r.data ?? []) { const v = d.values?.[0]?.value; if (typeof v === "number") metrics[`fb_${d.name}`] = v; }
+    };
+    // Gọi cả nhóm; Meta từ chối cả lượt nếu có một chỉ số đã bỏ → thử từng chỉ số.
+    try { await read(FB_POST_METRICS); } catch { for (const m of FB_POST_METRICS) await read([m]).catch(() => undefined); }
+    const a = p.attachments?.data?.[0];
+    out.push({ id: p.id, message: p.message ?? "", created_time: p.created_time, permalink: p.permalink_url ?? `https://www.facebook.com/${p.id}`, media: String(a?.media_type ?? a?.type ?? "status").toLowerCase(), metrics });
+  }
+  return out;
+}

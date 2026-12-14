@@ -14,6 +14,7 @@ import { scoreLead, productFit, nextActionFor, companyNextAction, LEAD_RULE_VERS
 import { ensureGoals, goalStatus, ictDate, METRICS, type GoalStatus } from "./goals";
 import { runAllEvals, failingAgents, SUITE_VERSION } from "@/core/evals/suites";
 import { collectLessons, promoteLessons, measureLessonEffects } from "./learning";
+import { analyzePerformance } from "@/core/performance";
 import { checkHealth } from "./health";
 import { ensureQuarterPlan, ensureMonthPlan, ensureDayPlan, diagnoseGoal } from "./director";
 import { pickCandidates as pickVerifyCandidates } from "@/agents/verify";
@@ -355,6 +356,10 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     res.actions_code += await rescoreLeads(c);
     res.actions_code += await enrichCompanies(c);
     res.actions_code += await collectLessons(c, orgId);
+    // 14/12/2026: bài học từ số liệu từng bài đăng (web + Facebook); áp dụng qua promoteLessons như bài học khác.
+    const perf = await analyzePerformance(c, orgId);
+    res.actions_code += perf.candidates;
+    if (perf.retired) res.notes.push(`Thu hồi ${perf.retired} bài học từ số liệu bài đăng`);
     const promoted = await promoteLessons(c, orgId);
     if (promoted) res.notes.push(`Áp dụng ${promoted} bài học mới`);
     res.actions_code += promoted;
