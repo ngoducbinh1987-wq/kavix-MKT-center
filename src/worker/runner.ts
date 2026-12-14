@@ -202,10 +202,17 @@ export async function runTask(task: TaskRow) {
 }
 
 /** Fire due schedules once per fire time (Asia/Ho_Chi_Minh). Missed fires older than 2h are skipped, not back-filled. */
-export async function fireSchedules(now = new Date()) {
-  const schedules = await withSystem("kmc_worker", async (c) => (await c.query("select * from kmc.list_enabled_schedules()")).rows);
+/** Lịch KMC tự giữ cả khi Paperclip điều phối: params._kmc_owned = true (CEO 14/12/2026: lịch viết + đăng bài web thứ Ba/Sáu).
+ *  Paperclip không có routine cho việc này nên không chạy trùng. Khóa _kmc_owned không được chuyển vào tham số quy trình. */
+export const KMC_OWNED = "_kmc_owned";
+
+export async function fireSchedules(now = new Date(), opts: { onlyKmcOwned?: boolean } = {}) {
+  const all = await withSystem("kmc_worker", async (c) => (await c.query("select * from kmc.list_enabled_schedules()")).rows);
+  const schedules = opts.onlyKmcOwned ? all.filter((s) => s.params?.[KMC_OWNED] === true) : all;
   let fired = 0;
   for (const s of schedules) {
+    const owned = s.params?.[KMC_OWNED] === true;
+    const params = Object.fromEntries(Object.entries(s.params ?? {}).filter(([k]) => k !== KMC_OWNED));
     let prev: Date;
     try {
       prev = parser.parseExpression(s.cron, { tz: s.timezone, currentDate: now }).prev().toDate();
@@ -214,12 +221,12 @@ export async function fireSchedules(now = new Date()) {
     if (s.last_fired_for && new Date(s.last_fired_for) >= prev) continue;
     if (new Date(s.created_at) > prev) continue;
     // Paperclip còn chạy sau giờ này → lịch đó do Paperclip lo, KMC không bắn lại (không chạy hai lần một việc khi đổi bộ điều phối).
-    const beat = await lastPaperclipBeat(s.org_id);
+    const beat = owned ? null : await lastPaperclipBeat(s.org_id);
     if (beat && beat >= prev) continue;
     const won = await withSystem("kmc_worker", async (c) => (await c.query("select kmc.mark_schedule_fired($1,$2) ok", [s.id, prev])).rows[0].ok);
     if (!won) continue;
     await withOrg({ orgId: s.org_id, actor: `system:schedule:${s.name}`, role: "kmc_worker" }, (c) =>
-      createWorkflowRun(c, { orgId: s.org_id, workflowId: s.workflow_id, params: s.params, createdBy: `system:schedule:${s.name}`, runKey: `schedule:${s.id}:${prev.toISOString()}`, title: s.name }),
+      createWorkflowRun(c, { orgId: s.org_id, workflowId: s.workflow_id, params, createdBy: `system:schedule:${s.name}`, runKey: `schedule:${s.id}:${prev.toISOString()}`, title: s.name }),
     );
     fired++;
   }
