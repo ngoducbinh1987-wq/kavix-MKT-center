@@ -226,9 +226,11 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
         const label = { sales: "Sales", ceo: "anh", marketing: "Marketing", ky_thuat: "Kỹ thuật BMT", thiet_ke: "người thiết kế", quan_tri_web: "quản trị web" }[String(i.vai_tro)] ?? String(i.vai_tro);
         return dryOr("giao_nguoi", `Giao ${label}: ${what}${i.han ? ` (hạn ${i.han})` : ""}`, async () => {
           const roles = i.vai_tro === "ceo" ? ["ceo"] : i.vai_tro === "sales" ? ["sales", "ceo"] : i.vai_tro === "ky_thuat" ? ["technical", "ceo"] : ["marketing", "ceo"];
-          await notifyRoles(c, t.orgId, roles, "a01_assign", `A01 giao việc: ${clip(what, 90)}`, `${what}${i.han ? ` — hạn ${i.han}` : ""}${i.ket_qua_can_co ? ` — cần có: ${i.ket_qua_can_co}` : ""}`, `/tasks/${t.taskId}`, `a01:${t.taskId}:${sha256(what).slice(0, 10)}`);
+          const khoa = `a01:${t.taskId}:${sha256(what).slice(0, 10)}`;
+          await notifyRoles(c, t.orgId, roles, "a01_assign", `A01 giao việc: ${clip(what, 90)}`, `${what}${i.han ? ` — hạn ${i.han}` : ""}${i.ket_qua_can_co ? ` — cần có: ${i.ket_qua_can_co}` : ""}`, `/tasks/${t.taskId}`, khoa);
           ev({ tool: "giao_nguoi", status: "human", detail: `Giao ${label}: ${what}${i.han ? ` (hạn ${i.han})` : ""}` });
-          return { da_giao: true };
+          // Khóa thông báo (notifications.dedupe_key bắt đầu bằng khóa này) để A02 đối chiếu việc giao với nhiệm vụ.
+          return { da_giao: true, khoa_thong_bao: khoa };
         });
       }) },
     { name: "xin_ceo_quyet", description: "Đưa một quyết định vượt thẩm quyền A01 (ngân sách, giá/chiết khấu/chính sách, liên hệ khách ngoài phạm vi, rủi ro pháp lý/thương hiệu) vào mục Phê duyệt, kèm phương án và khuyến nghị.",

@@ -271,4 +271,16 @@ describe("V4 nhật ký công cụ A01 có mã bằng chứng", () => {
     expect(out.ket_qua_cong_cu.doc_so_lieu).toHaveLength(1);
     expect(JSON.stringify(out.ket_qua_cong_cu.doc_so_lieu[0])).toContain("run123#3");
   });
+  it("kết quả công cụ gắn theo nhiệm vụ, tối đa 3 mỗi nhiệm vụ, vừa ngữ cảnh", async () => {
+    const { compactSopEvidence } = await import("@/v4/a02");
+    const names = ["xem_quang_cao", "xem_crm", "xem_website", "xem_tin_hieu", "giao_nguoi", "xem_nhiem_vu"];
+    const tools = [1, 2, 3, 4].flatMap((nv) => names.map((tool, j) => ({ tool, nhiem_vu: nv, ma: `r${nv}#${j}`, result: "ok", ket_qua: "k".repeat(1500), bang_chung: "b".repeat(600) })));
+    const items = Array.from({ length: 4 }, (_, i) => ({ id: `w${i}`, evidence: "x".repeat(5000), plan: "p".repeat(3000), acceptance_criteria: ["z"] }));
+    const out = compactSopEvidence({ items, log: [], findings: [], tools, outputs: [] });
+    const dsl = out.ket_qua_cong_cu.doc_so_lieu;
+    expect(dsl).toHaveLength(12);
+    for (const nv of [1, 2, 3, 4]) expect(dsl.filter((d) => d.nhiem_vu === nv)).toHaveLength(3);
+    expect(out.ket_qua_cong_cu.ghi.every((g) => (g as { nhiem_vu: unknown }).nhiem_vu != null)).toBe(true);
+    expect(JSON.stringify(out).length).toBeLessThan(16_000);
+  });
 });

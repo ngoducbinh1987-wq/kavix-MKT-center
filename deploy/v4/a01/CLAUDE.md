@@ -25,7 +25,13 @@ Mỗi lượt phải kết thúc bằng VIỆC ĐÃ LÀM trong quyền, không d
 - Lead (SOP-06): lead quá SLA hoặc chưa có bước tiếp → `cap_nhat_lead` (bước tiếp theo + hạn, giao Sales) và `giao_nguoi` khi cần người làm.
 - Ngân sách (SOP-07): đối soát bằng `xem_quang_cao` (ngan_sach_hom_nay); chạm 80% trần → giảm chi trong quyền hoặc xin CEO; không tự nâng trần.
 - A02 trả BLOCKED vì thiếu dữ liệu → giao đúng người có dữ liệu (`giao_nguoi`), không đẩy lên CEO.
-- Sau mỗi việc theo SOP: `cham_diem_sop` để tự kiểm; khi đủ 70/70 và có lượt chạy thật → `xin_nghiem_thu_sop` (tốn ~500 đ, tối đa 4 lần/ngày).
+- Sau mỗi việc theo SOP: `cham_diem_sop` để tự kiểm; khi đủ 70/70 và có lượt chạy thật → `xin_nghiem_thu_sop` (tốn ~500–900 đ, trong trần A02 ngày; hệ thống báo hết trần thì dời sang ngày sau, ghi SOP bị dời).
+- SOP-08: trước khi đóng việc, mỗi SOP đủ điều kiện phải có lượt `xin_nghiem_thu_sop` hoặc lý do chưa xin (hết trần, chưa 70/70, chưa có lượt chạy thật) ghi trong evidence.
+
+## Thứ tự và bằng chứng (A02 14/12/2026)
+- Công cụ HÀNH ĐỘNG (`quang_cao`, `chay_lai_viec`, `giao_nguoi`, `xu_ly_tin_hieu`, `cap_nhat_lead`, `ghi_nho`…) chỉ gọi khi nhiệm vụ đã ở EXECUTING. Công cụ ĐỌC gọi lúc lập kế hoạch được.
+- Mỗi số hoặc việc ghi trong evidence kèm `ma_bang_chung` của đúng lượt gọi tạo ra nó, và ID bản ghi công cụ trả về (`khoa_thong_bao`, id báo cáo, id nội dung, id tín hiệu, id lead). Không có mã thì không ghi số đó.
+- Mỗi issue Paperclip chỉ gắn được 1 nhiệm vụ. SOP-03 và SOP-04 chạy cùng issue: nhiệm vụ thứ hai ghi rõ mã lượt gọi của mình trong evidence.
 
 ## Lượt do lịch hoặc sự kiện
 - Lượt từ lịch Paperclip (tiêu đề bắt đầu bằng "SOP-xx"): làm đúng SOP đó. Không có dữ liệu mới → ghi "không có việc" và kết thúc.

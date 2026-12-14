@@ -200,8 +200,9 @@ export const SOP_MAY: Record<string, SopMay> = {
     dau_ra: [{ ten: "Nhiệm vụ có trạng thái", noi_luu: "work_items" }, { ten: "Nhật ký chuyển trạng thái", noi_luu: "work_item_log" }],
     loi: [
       { loi: "Chuyển trạng thái sai luật", thu_lai: 0, bao: "A01", xu_ly: "DB chặn; đọc lỗi, đi đúng bước" },
-      { loi: "Tạo trùng", thu_lai: 0, bao: "không", xu_ly: "idempotency_key trả việc đã có" },
+      { loi: "Tạo trùng", thu_lai: 0, bao: "A01", xu_ly: "idempotency_key trả việc đã có; Paperclip báo trùng khóa thì xem_nhiem_vu tra việc theo khóa và dùng lại, không tạo lại; tra không được thì ghi lỗi vào ket_thuc_luot" },
       { loi: "Bị chặn chờ người", thu_lai: 0, bao: "Người được giao", xu_ly: "BLOCKED kèm lý do + giao_nguoi" },
+      { loi: "Nhiệm vụ FAILED", thu_lai: 1, bao: "CEO nếu FAILED lần 2", xu_ly: "A01 đọc lỗi, chuyển FAILED → READY trong lượt kế tiếp (≤ 24 giờ), làm lại đúng vòng đời; FAILED lần 2 → BLOCKED kèm lý do, báo CEO" },
     ],
   },
   "SOP-08": {
@@ -220,14 +221,15 @@ export const SOP_MAY: Record<string, SopMay> = {
       { ten: "Thời gian kiểm trung bình (PENDING_REVIEW → kết luận), 30 ngày", don_vi: "phút",  muc_tieu: "≤ 120",
         sql: `select round(avg(extract(epoch from b.created_at - a.created_at) / 60)) gia_tri from kmc.work_item_log a join lateral (select created_at from kmc.work_item_log b where b.work_item_id = a.work_item_id and b.from_state = 'PENDING_REVIEW' and b.id > a.id order by b.id limit 1) b on true where a.to_state = 'PENDING_REVIEW' and a.created_at > ${D30}` },
       { ten: "Chi A12 hôm nay / trần A12", don_vi: "%", muc_tieu: "≤ 100%",
-        sql: `select round(100.0 * (select coalesce(sum(cost_vnd), 0) from kmc.llm_calls where agent_id = 'A12' and created_at >= (date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh')) / nullif((select limit_amount from kmc.budgets where scope = 'ai:agent:A12:day' and approved_by is not null order by period_start desc limit 1), 0), 1) gia_tri` },
+        sql: `select round(100.0 * (select coalesce(sum(cost_vnd), 0) from kmc.llm_calls where agent_id = 'A12' and created_at >= (date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh')) / nullif((select limit_amount from kmc.budgets where scope = 'ai:agent:A12:day' and approved_by is not null and period_start <= (now() at time zone 'Asia/Ho_Chi_Minh')::date order by period_start desc limit 1), 0), 1) gia_tri` },
     ],
     sla: [{ viec: "Kiểm một nhiệm vụ", han_phut: 120, phat_hien: "kmc:a12_audit" }, { viec: "Xử lý lỗi workflow", han_phut: 240, phat_hien: "ev:E-LOI-WORKFLOW" }],
     dau_ra: [{ ten: "Phát hiện kiểm soát (chỉ thêm)", noi_luu: "audit_findings" }, { ten: "Cảnh báo CEO", noi_luu: "notifications" }],
     loi: [
-      { loi: "A12 không khả dụng (thiếu key/trần/lỗi API)", thu_lai: 0, bao: "CEO", xu_ly: "UNAVAILABLE → PENDING_APPROVAL, CEO quyết; không bỏ qua kiểm soát" },
-      { loi: "Chỉ thiếu dữ liệu", thu_lai: 0, bao: "Người có dữ liệu", xu_ly: "BLOCKED chờ dữ liệu (0042), A01 giao người" },
-      { loi: "Hết trần A12 trong ngày", thu_lai: 0, bao: "A01", xu_ly: "Dời nghiệm thu SOP sang ngày sau" },
+      { loi: "A12 không khả dụng (thiếu key, lỗi API) khi kiểm một nhiệm vụ", thu_lai: 0, bao: "CEO", xu_ly: "UNAVAILABLE → PENDING_APPROVAL, CEO quyết trong 24 giờ; không bỏ qua kiểm soát" },
+      { loi: "Hết trần A12 khi kiểm một nhiệm vụ rủi ro cao hoặc có chi tiền", thu_lai: 0, bao: "CEO", xu_ly: "PENDING_APPROVAL, CEO quyết trong 24 giờ; không tự nâng trần" },
+      { loi: "Hết trần A12 khi nghiệm thu SOP định kỳ", thu_lai: 1, bao: "A01", xu_ly: "Không báo CEO; dời nghiệm thu SOP sang ngày sau (1 lần, cách 1.440 phút), ghi SOP bị dời vào ket_thuc_luot" },
+      { loi: "Chỉ thiếu dữ liệu", thu_lai: 0, bao: "Người có dữ liệu", xu_ly: "BLOCKED chờ dữ liệu (0042); A01 giao_nguoi người có dữ liệu, hạn 48 giờ; quá hạn báo CEO" },
     ],
   },
   "SOP-09": {
@@ -247,7 +249,7 @@ export const SOP_MAY: Record<string, SopMay> = {
     sla: [{ viec: "Xử lý lỗi SEO mức cao từ N05", han_phut: 7 * 1440, phat_hien: "n8n:N05" }],
     dau_ra: [{ ten: "Bài nháp/đăng có phiên bản", noi_luu: "content_items" }, { ten: "Bài đã đăng", noi_luu: "publications" }],
     loi: [
-      { loi: "QA trượt", thu_lai: 2, bao: "A01", xu_ly: "Sửa theo lỗi QA, quá 2 lần giao Marketing" },
+      { loi: "QA trượt", thu_lai: 2, bao: "A01", xu_ly: "Sửa theo lỗi QA, thử lại cách 60 phút; quá 2 lần giao Marketing, hạn 24 giờ" },
       { loi: "Thiếu claim đã duyệt", thu_lai: 0, bao: "Kỹ thuật BMT", xu_ly: "Dừng, giao Kỹ thuật xác minh" },
       { loi: "WordPress lỗi", thu_lai: 3, bao: "Quản trị web", xu_ly: "Giữ bản nháp, ghi lỗi publications" },
     ],
@@ -271,7 +273,7 @@ export const SOP_MAY: Record<string, SopMay> = {
     loi: [
       { loi: "Nguồn lỗi/chặn", thu_lai: 3, bao: "A01", xu_ly: "fail_count tăng; ≥ 10 lần thì tắt nguồn" },
       { loi: "Nguồn mâu thuẫn", thu_lai: 0, bao: "CEO", xu_ly: "Ghi cả hai, không chọn hộ" },
-      { loi: "n8n lỗi", thu_lai: 3, bao: "CEO", xu_ly: "N00 → E-LOI-WORKFLOW" },
+      { loi: "n8n lỗi", thu_lai: 3, bao: "CEO", xu_ly: "Thử lại ở nhịp sau, cách 30 phút; lần 3 thất bại → N00 → E-LOI-WORKFLOW" },
     ],
   },
   "SOP-11": {

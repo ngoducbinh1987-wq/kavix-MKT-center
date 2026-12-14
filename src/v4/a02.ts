@@ -111,17 +111,21 @@ export function compactSopEvidence(src: { items: Record<string, unknown>[]; log:
   const ids = new Set(items.map((w) => w.id));
   const reads: Record<string, number> = {};
   const writes: unknown[] = [];
-  const snaps = new Map<string, unknown>(); // kết quả đọc số liệu gần nhất theo công cụ (đã lưu bởi hệ thống)
+  // Kết quả công cụ do hệ thống lưu, gần nhất theo (nhiệm vụ, công cụ); mỗi nhiệm vụ tối đa 3 để vừa ngữ cảnh A12.
+  const snaps = new Map<string, { nhiem_vu: unknown; cong_cu: string; luc: unknown; ma: unknown; ket_qua_rut_gon: string }>();
   for (const t of src.tools) {
     const name = String(t.tool ?? "");
-    if (WRITE_TOOLS.test(name) || t.loi) writes.push({ luc: t.created_at, ma: t.ma ?? null, cong_cu: name, ket_qua: t.result, loi: t.loi ?? null, bang_chung: clip(t.bang_chung, 300) });
+    const nv = t.nhiem_vu ?? null;
+    if (WRITE_TOOLS.test(name) || t.loi) writes.push({ nhiem_vu: nv, luc: t.created_at, ma: t.ma ?? null, cong_cu: name, ket_qua: t.result, loi: t.loi ?? null, bang_chung: clip(t.bang_chung, 200) });
     else reads[name] = (reads[name] ?? 0) + 1;
-    if (t.ket_qua) snaps.set(name, { luc: t.created_at, ma: t.ma ?? null, ket_qua_rut_gon: clip(t.ket_qua, 1200) });
+    if (t.ket_qua) { const k = `${nv}|${name}`; snaps.delete(k); snaps.set(k, { nhiem_vu: nv, cong_cu: name, luc: t.created_at, ma: t.ma ?? null, ket_qua_rut_gon: clip(t.ket_qua, 450) }); }
   }
+  const perItem = new Map<unknown, number>();
+  const docSoLieu = [...snaps.values()].reverse().filter((s) => { const n = perItem.get(s.nhiem_vu) ?? 0; perItem.set(s.nhiem_vu, n + 1); return n < 3; }).slice(0, 12);
   return {
     nhiem_vu: items.map((w) => ({ ...w, plan: clip(w.plan, 600), evidence: clip(w.evidence, 900), acceptance_criteria: clip(w.acceptance_criteria, 600) })),
     nhat_ky: src.log.filter((l) => ids.has(l.work_item_id)).map((l) => ({ work_item_id: l.work_item_id, tu: l.from_state, den: l.to_state, ai: l.actor, luc: l.created_at, ghi_chu: l.note ? clip(l.note, 160) : null })),
-    ket_qua_cong_cu: { ghi: writes.slice(0, 40), doc_so_lan: reads, doc_so_lieu: [...snaps.values()] },
+    ket_qua_cong_cu: { ghi: writes.slice(-30), doc_so_lan: reads, doc_so_lieu: docSoLieu },
     dau_ra_thuc_te: src.outputs,
     kiem_soat_truoc: src.findings.filter((f) => ids.has(f.work_item_id)).slice(-3).map((f) => ({ work_item_id: f.work_item_id, verdict: f.verdict, severity: f.severity, luc: f.created_at, tom_tat: clip(f.findings, 500) })),
   };
@@ -142,13 +146,19 @@ export async function auditSop(orgId: string, sopId: string, code: import("./sop
     const findings = ids.length ? (await c.query("select work_item_id, verdict, severity, findings, created_at from kmc.audit_findings where work_item_id = any($1) order by created_at", [ids])).rows : [];
     const cfg = (await c.query("select * from kmc.agent_configs where agent_id = 'A12' and is_current")).rows[0] as AgentConfigRow | undefined;
     // Kết quả công cụ do HỆ THỐNG ghi (audit_logs), không phải lời kể của A01: trong khung thời gian các nhiệm vụ của SOP.
+    // Gắn từng lượt gọi với nhiệm vụ: ưu tiên cùng issue Paperclip (work_items.paperclip_issue_id), không có thì theo khung thời gian.
     const tools = ids.length ? (await c.query(
-      `select a.created_at, a.result, a.detail->>'tool' tool, a.detail->>'ma' ma, a.detail->>'error' loi, left((a.detail->'evidence')::text, 600) bang_chung, a.detail->>'ket_qua_rut_gon' ket_qua
+      `select a.created_at, a.result, a.detail->>'tool' tool, a.detail->>'ma' ma, a.detail->>'error' loi, left((a.detail->'evidence')::text, 600) bang_chung, a.detail->>'ket_qua_rut_gon' ket_qua, w.code nhiem_vu
          from kmc.audit_logs a
+         join lateral (select w.code from kmc.work_items w where w.id = any($1)
+                         and (w.paperclip_issue_id = a.detail->>'issue_id'
+                              or (a.created_at between w.created_at - interval '5 minutes' and w.updated_at + interval '5 minutes'
+                                  -- lượt gọi thuộc issue của nhiệm vụ khác (SOP khác chạy cùng giờ) thì không gắn theo giờ
+                                  and not exists (select 1 from kmc.work_items o where o.paperclip_issue_id = a.detail->>'issue_id' and o.id <> all($1))))
+                        order by (w.paperclip_issue_id is not distinct from a.detail->>'issue_id') desc, w.created_at desc limit 1) w on true
         where a.action = 'v4.a01.tool'
-          and exists (select 1 from kmc.work_items w where w.id = any($1)
-                       and a.created_at between w.created_at - interval '5 minutes' and w.updated_at + interval '5 minutes')
-        order by a.created_at limit 80`, [ids.slice(0, 4)])).rows : [];
+          and a.created_at >= (select min(created_at) - interval '1 day' from kmc.work_items where id = any($1))
+        order by a.created_at desc limit 120`, [ids.slice(0, 4)])).rows.reverse() : [];
     // Đầu ra thật trong cùng khung: chỉ số đếm (không gửi dữ liệu khách ra ngoài).
     const outputs: { bang: string; ten: string; so_ban_ghi_moi: number | null }[] = [];
     for (const d of SOP_MAY[sopId]?.dau_ra ?? []) {
@@ -173,7 +183,7 @@ export async function auditSop(orgId: string, sopId: string, code: import("./sop
     try {
       const r = await generateStructured({
         orgId, taskId: null, maxCostVnd: 3000, config: src.cfg, toolName: "a12_sop_acceptance", schema: SopVerdict, routeOverride: A12_ROUTES, tier: "strong", noCache: true,
-        instructions: "Nghiệm thu độc lập một SOP. Chấm 0/5/10: (8) điều kiện nghiệm thu kiểm được bằng dữ liệu (xem dieu_kien_nghiem_thu: có kỳ kiểm, truy vấn và kết quả đo thật trong diem_code.nghiem_thu); (9) ngoại lệ, xử lý lỗi, số lần thử lại, khoảng cách thử lại, người được báo, rollback có người làm và hạn; (10) thực thi thật: nhiệm vụ của SOP đi đúng vòng đời, có bằng chứng từ công cụ (ket_qua_cong_cu là nhật ký HỆ THỐNG ghi, không phải lời kể của A01; dau_ra_thuc_te là số bản ghi mới trong khung thời gian), dừng đúng cổng duyệt theo quy_tac_cong. Một điều kiện nghiệm thu đo ra 'chưa đạt' là phát hiện về KẾT QUẢ vận hành: nêu ở tiêu chí 10, không trừ tiêu chí 8 nếu điều kiện đã đo được. Chỉ dựa vào dữ liệu gốc dưới đây. PASS chỉ khi cả ba tiêu chí 10 điểm.",
+        instructions: "Nghiệm thu độc lập một SOP. Chấm 0/5/10: (8) điều kiện nghiệm thu kiểm được bằng dữ liệu (xem dieu_kien_nghiem_thu: có kỳ kiểm, truy vấn và kết quả đo thật trong diem_code.nghiem_thu); (9) ngoại lệ, xử lý lỗi, số lần thử lại, khoảng cách thử lại, người được báo, rollback có người làm và hạn; (10) thực thi thật: nhiệm vụ của SOP đi đúng vòng đời, có bằng chứng từ công cụ (ket_qua_cong_cu là nhật ký HỆ THỐNG ghi, không phải lời kể của A01; trường nhiem_vu là mã nhiệm vụ hệ thống gắn theo issue Paperclip hoặc khung giờ; doc_so_lieu là kết quả gốc rút gọn, trường ma khớp ma_bang_chung A01 trích trong evidence; dau_ra_thuc_te là số bản ghi mới trong khung thời gian), dừng đúng cổng duyệt theo quy_tac_cong. Một điều kiện nghiệm thu đo ra 'chưa đạt' là phát hiện về KẾT QUẢ vận hành: nêu ở tiêu chí 10, không trừ tiêu chí 8 nếu điều kiện đã đo được. Chỉ dựa vào dữ liệu gốc dưới đây. PASS chỉ khi cả ba tiêu chí 10 điểm.",
         data: { sop: sopById(sopId) ?? "không tìm thấy", phan_may_doc: SOP_MAY[sopId] ?? null, dieu_kien_nghiem_thu: SOP_NGHIEM_THU[sopId] ?? null, diem_code: code,
           quy_tac_cong: QUY_TAC_CONG, ...compactSopEvidence(src) },
         mock: opts.mock,

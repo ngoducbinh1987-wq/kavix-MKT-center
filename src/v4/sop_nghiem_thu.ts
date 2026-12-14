@@ -45,8 +45,11 @@ export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
       { tieu_chi: "Nhiệm vụ BLOCKED đều có lý do", ky: "hiện tại", dat_khi: "0 vi phạm",
         sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.work_items where state = 'BLOCKED' and coalesce(blocked_reason, '') = ''` },
     ],
-    rollback: [ROLLBACK_WI],
-    thu_lai: [{ loi: "Chuyển trạng thái bị DB chặn", lan: 0, cach_phut: 0, bao_khi: "Không thử lại cùng bước; đọc lỗi, đi đúng bước" }],
+    rollback: [ROLLBACK_WI,
+      { khi: "Nhiệm vụ FAILED", ai: "A01", han: "trong lượt kế tiếp (≤ 24 giờ)", lam: "Đọc lỗi, chuyển FAILED → READY, làm lại đúng vòng đời; FAILED lần 2 → BLOCKED kèm lý do", bao: "CEO khi FAILED lần 2" },
+      { khi: "Paperclip báo trùng khóa khi tạo việc", ai: "A01", han: "trong cùng lượt", lam: "xem_nhiem_vu tra việc theo khóa và dùng lại; không tạo lại; tra không được thì ghi lỗi vào ket_thuc_luot", bao: "không (ghi nhật ký)" }],
+    thu_lai: [{ loi: "Chuyển trạng thái bị DB chặn", lan: 0, cach_phut: 0, bao_khi: "Không thử lại cùng bước; đọc lỗi, đi đúng bước" },
+      { loi: "Nhiệm vụ FAILED", lan: 1, cach_phut: 1440, bao_khi: "FAILED lần 2 → BLOCKED, báo CEO" }],
   },
   "SOP-03": {
     nghiem_thu: [
@@ -119,24 +122,30 @@ export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
   },
   "SOP-08": {
     nghiem_thu: [
-      { tieu_chi: "Phát hiện BLOCK/REVISE có nhiệm vụ đã xử lý tiếp (không bỏ treo)", ky: "7 ngày", dat_khi: "0 nhiệm vụ REVISE/BLOCK còn PLANNING quá 48 giờ",
+      { tieu_chi: "Phát hiện BLOCK/REVISE có nhiệm vụ đã xử lý tiếp (không bỏ treo)", ky: "hiện tại, rà mỗi tuần (R-SOP08-TUAN)", dat_khi: "0 nhiệm vụ REVISE/BLOCK còn PLANNING quá 48 giờ",
         sql: `select count(*) gia_tri, count(*) = 0 dat from kmc.work_items where a02_verdict in ('REVISE', 'BLOCK') and state = 'PLANNING' and updated_at < now() - interval '48 hours'` },
       // Trần đang hiệu lực hôm nay (CEO có thể đổi theo ngày, vd 14/12 = 10.000 đ), không viết cứng 2.500 đ.
       { tieu_chi: "Chi A12 trong trần ngày đang hiệu lực", ky: "hôm nay", dat_khi: "chi ≤ trần ngày ai:agent:A12:day CEO duyệt",
-        sql: `select round(coalesce(sum(cost_vnd), 0)) gia_tri, coalesce(sum(cost_vnd), 0) <= coalesce((select b.limit_amount from kmc.budgets b where b.scope = 'ai:agent:A12:day' and b.approved_by is not null and b.period_start <= ${ICT} order by b.period_start desc limit 1), 0) dat from kmc.audit_findings where created_by = 'agent:A12' and created_at >= (${ICT})::timestamp at time zone 'Asia/Ho_Chi_Minh'` },
+        // Cùng nguồn với KPI (sổ chi AI llm_calls) và cùng trần đang hiệu lực (A02 14/12: hai phép đo lệch nguồn).
+        sql: `select round(coalesce(sum(cost_vnd), 0)) gia_tri, coalesce(sum(cost_vnd), 0) <= coalesce((select b.limit_amount from kmc.budgets b where b.scope = 'ai:agent:A12:day' and b.approved_by is not null and b.period_start <= ${ICT} order by b.period_start desc limit 1), 0) dat from kmc.llm_calls where agent_id = 'A12' and created_at >= (${ICT})::timestamp at time zone 'Asia/Ho_Chi_Minh'` },
     ],
-    rollback: [{ khi: "A12 kết luận sai (CEO bác)", ai: "CEO", han: "khi đọc", lam: "Không sửa phát hiện; CEO ghi quyết định đè (ceo_override_by), A01 làm tiếp", bao: "A01" }],
-    thu_lai: [{ loi: "A12 không khả dụng", lan: 0, cach_phut: 0, bao_khi: "UNAVAILABLE → CEO quyết ngay" }],
+    rollback: [{ khi: "A12 kết luận sai (CEO bác)", ai: "CEO quyết, A01 làm tiếp", han: "CEO trong 24 giờ từ lúc nhận cảnh báo; A01 làm tiếp trong lượt kế tiếp (≤ 24 giờ) sau quyết định", lam: "Không sửa phát hiện; CEO ghi quyết định đè (ceo_override_by), A01 làm tiếp", bao: "A01" }],
+    thu_lai: [{ loi: "A12 không khả dụng (thiếu key, lỗi API)", lan: 0, cach_phut: 0, bao_khi: "UNAVAILABLE → PENDING_APPROVAL, CEO quyết trong 24 giờ" },
+      { loi: "Hết trần A12, việc rủi ro cao hoặc có chi tiền đang chờ kiểm", lan: 0, cach_phut: 0, bao_khi: "PENDING_APPROVAL, CEO quyết trong 24 giờ" },
+      { loi: "Hết trần A12, chỉ nghiệm thu SOP định kỳ", lan: 1, cach_phut: 1440, bao_khi: "Không báo CEO; dời sang ngày sau, lần 2 vẫn hết trần → báo CEO" },
+      { loi: "Chỉ thiếu dữ liệu", lan: 0, cach_phut: 0, bao_khi: "A01 giao người có dữ liệu, hạn 48 giờ; quá hạn → báo CEO" }],
   },
   "SOP-09": {
     nghiem_thu: [
       { tieu_chi: "Bài đã đăng đều có phiếu duyệt", ky: "30 ngày", dat_khi: "0 bài đăng thiếu approval_id",
         sql: `select count(*) filter (where approval_id is null) gia_tri, count(*) filter (where approval_id is null) = 0 dat from kmc.publications where status = 'published' and created_at > ${D30}` },
-      { tieu_chi: "Có ít nhất 1 nội dung ưu tiên trong tuần", ky: "7 ngày", dat_khi: "≥ 1",
-        sql: `select count(*) gia_tri, count(*) > 0 dat from kmc.content_items where created_at > ${D7}` },
+      // Chỉ đếm việc SOP-09 đã chọn nội dung ưu tiên và đóng có bằng chứng (A02 14/12: không đếm mọi nội dung mới).
+      { tieu_chi: "Có ít nhất 1 nhiệm vụ chọn nội dung ưu tiên trong tuần, đã COMPLETED có bằng chứng", ky: "7 ngày", dat_khi: "≥ 1",
+        sql: `select count(*) gia_tri, count(*) > 0 dat from kmc.work_items where sop_id = 'SOP-09' and state = 'COMPLETED' and jsonb_array_length(evidence) > 0 and coalesce(acceptance_met, false) and updated_at > ${D7}` },
     ],
     rollback: [{ khi: "Bài đã đăng sai thông số", ai: "Quản trị web theo yêu cầu A01", han: "trong 4 giờ", lam: "Gỡ về nháp (không xóa phiên bản), sửa qua QA, đăng lại có duyệt", bao: "CEO và Kỹ thuật BMT" }],
-    thu_lai: [{ loi: "WordPress lỗi", lan: 3, cach_phut: 30, bao_khi: "Lần 3 → giao Quản trị web, báo CEO" }],
+    thu_lai: [{ loi: "WordPress lỗi", lan: 3, cach_phut: 30, bao_khi: "Lần 3 → giao Quản trị web, báo CEO" },
+      { loi: "QA trượt", lan: 2, cach_phut: 60, bao_khi: "Lần 2 vẫn trượt → giao Marketing, hạn 24 giờ" }],
   },
   "SOP-10": {
     nghiem_thu: [
@@ -145,8 +154,10 @@ export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
       { tieu_chi: "Có báo cáo thị trường", ky: "30 ngày", dat_khi: "≥ 1",
         sql: `select count(*) gia_tri, count(*) > 0 dat from kmc.reports where report_type = 'market' and created_at > ${D30}` },
     ],
-    rollback: [{ khi: "Báo cáo dùng nguồn sai", ai: "A01", han: "trong 24 giờ", lam: "Báo cáo đính chính mới, ghi nguồn đúng; không xóa bản cũ", bao: "CEO" }],
-    thu_lai: [{ loi: "Nguồn lỗi/chặn", lan: 3, cach_phut: 1440, bao_khi: "≥ 10 lần lỗi → tắt nguồn, báo A01" }],
+    rollback: [{ khi: "Báo cáo dùng nguồn sai", ai: "A01", han: "trong 24 giờ", lam: "Báo cáo đính chính mới, ghi nguồn đúng; không xóa bản cũ", bao: "CEO" },
+      { khi: "Tín hiệu đánh giá sai (cơ hội thật bị bỏ qua hoặc ngược lại)", ai: "A01", han: "trong 24 giờ từ lúc phát hiện", lam: "xu_ly_tin_hieu đánh giá lại, ghi lý do; không xóa tín hiệu", bao: "Sales nếu tín hiệu đã giao" }],
+    thu_lai: [{ loi: "Nguồn lỗi/chặn", lan: 3, cach_phut: 1440, bao_khi: "≥ 10 lần lỗi → tắt nguồn, báo A01" },
+      { loi: "n8n lỗi", lan: 3, cach_phut: 30, bao_khi: "Lần 3 → E-LOI-WORKFLOW, báo CEO" }],
   },
   "SOP-11": {
     nghiem_thu: [

@@ -39,3 +39,27 @@ Việc kinh doanh cần người: 18 lead đang mở, **0 lead Sales đã ghi li
 - 9a3b872 (chờ cài trên VPS): `cap_nhat_issue` ghi "chờ duyệt" thành blocked; A01 phải đọc số trong lượt.
 - Mô tả 11 routine: bằng chứng bắt buộc, SOP-03/04 tách 2 nhiệm vụ, số liệu đọc trong lượt.
 - SOP-06 đo SLA bằng `first_contact_at` (Sales liên hệ thật), không bằng `last_activity_at`.
+
+## 5. Nghiệm thu độc lập A02 ngày 14/12/2026 (trần A12 hôm nay 10.000 đ do CEO duyệt)
+Nguồn: `kmc.audit_findings` (subject `sop:SOP-xx`, created_by `agent:A12`). Điểm = 70 điểm code (tiêu chí 1–7) + A02 chấm tiêu chí 8–10.
+
+| SOP | Điểm | Kết luận A02 | Bị trừ |
+|---|---|---|---|
+| SOP-01 | chưa chấm | — | Kế hoạch tháng (WI-9) chờ CEO duyệt |
+| SOP-02 | 90 | REVISE | 9: FAILED → READY chưa có người/hạn; 10: chạy lại QA khi việc còn BACKLOG, thiếu kết quả xem_nhiem_vu |
+| SOP-03 | 95 | REVISE | 10: kết quả xem_quang_cao 7 ngày của #5, #13 (trước khi có ảnh chụp kết quả) |
+| SOP-04 | 95 | REVISE | 10: tương tự SOP-03 |
+| SOP-05 | 100 | PASS | — |
+| SOP-06 | chưa chấm | — | 25 lead quá SLA, Sales chưa liên hệ (#25 BLOCKED chờ Sales) |
+| SOP-07 | 95 | REVISE | 10: thiếu kết quả công cụ gắn nhiệm vụ |
+| SOP-08 | 90 | REVISE | 9: nhánh hết trần chưa tách; 10: KPI chi A12 lệch nguồn (252% vì lấy trần ngày 15/12) |
+| SOP-09 | 90 | REVISE | 9: QA thiếu khoảng thử lại; 10: thiếu log xem_website, id đề cương nháp |
+| SOP-10 | 90 | REVISE | 9: n8n thiếu khoảng thử lại, tín hiệu sai chưa có người/hạn; 10: thiếu kết quả đọc gắn nhiệm vụ |
+| SOP-11 | 95 | REVISE | 10: thiếu log giao_nguoi của #24 |
+| SOP-12 | chưa chấm | UNAVAILABLE | Hết trần A12 ngày (8.831/10.000 đ, lượt tiếp cần giữ chỗ lớn hơn phần còn lại): chặn đúng thiết kế |
+
+## 6. Sửa sau nghiệm thu 14/12 (chờ CEO duyệt production)
+- Mọi công cụ A01 lưu kết quả rút gọn (trừ tao_nhiem_vu/chuyen_trang_thai đã có nhật ký DB); `giao_nguoi` trả `khoa_thong_bao`.
+- A02 gắn từng lượt gọi công cụ với nhiệm vụ theo issue Paperclip (không lẫn SOP khác chạy cùng giờ); mỗi nhiệm vụ tối đa 3 kết quả gốc.
+- SOP-02/08/09/10: bổ sung người làm, hạn, khoảng thử lại; SOP-08 tách nhánh hết trần, KPI và điều kiện cùng nguồn `llm_calls` + trần đang hiệu lực; SOP-09 chỉ đếm nhiệm vụ chọn nội dung đã đóng có bằng chứng.
+- A01: công cụ hành động chỉ gọi khi nhiệm vụ EXECUTING; mỗi số trong bằng chứng kèm `ma_bang_chung` và ID bản ghi.

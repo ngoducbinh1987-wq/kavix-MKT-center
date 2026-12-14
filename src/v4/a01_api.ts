@@ -94,7 +94,9 @@ export function toolCatalog(orgId: string) {
 }
 
 /** Công cụ đọc số liệu tổng hợp (không chứa tên/điện thoại khách): lưu kết quả rút gọn vào nhật ký để A02 đối chiếu. */
-const SNAPSHOT_TOOLS = new Set(["xem_quang_cao", "cham_diem_sop"]);
+// Lưu kết quả rút gọn của mọi công cụ để A02 đối chiếu số A01 trích (A02 14/12: thiếu kết quả xem_nhiem_vu, xem_website, xem_tin_hieu, giao_nguoi).
+// tao_nhiem_vu/chuyen_trang_thai đã có trong work_item_log.
+const NO_SNAPSHOT = new Set(["tao_nhiem_vu", "chuyen_trang_thai"]);
 
 export const ToolCall = z.object({ run_id: z.string().min(1).max(80), issue_id: z.string().max(80).nullish(), input: z.record(z.string(), z.unknown()).default({}) });
 
@@ -116,7 +118,7 @@ export async function runTool(orgId: string, name: string, call: z.infer<typeof 
   // Mã bằng chứng: A01 dẫn mã này trong bang_chung; A02 đối chiếu với nhật ký hệ thống (14/12/2026: A02 không đối chiếu được số A01 nêu
   // vì công cụ đọc không lưu kết quả). Công cụ đọc số liệu không chứa data khách: lưu kết quả rút gọn.
   const ma = `${call.run_id.slice(0, 12)}#${pre.seq}`;
-  const snap = out.ok && SNAPSHOT_TOOLS.has(name) ? JSON.stringify(out.result ?? null).slice(0, 1500) : undefined;
+  const snap = out.ok && !NO_SNAPSHOT.has(name) ? JSON.stringify(out.result ?? null).slice(0, 1500) : undefined;
   await audit({ orgId, actor: ACTOR }, "v4.a01.tool", "paperclip_run", call.run_id, out.ok ? "ok" : "error",
     { tool: name, ma, session_task: pre.session!.id, issue_id: call.issue_id ?? null, evidence, error: out.error ?? null, ...(snap ? { ket_qua_rut_gon: snap } : {}) });
   return { ...out, ma_bang_chung: ma } as typeof out;
