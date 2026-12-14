@@ -32,6 +32,8 @@ const FINISH = { name: "ket_thuc_luot", description: "Gọi MỘT lần ở cu�
   input_schema: { type: "object", properties: { tom_tat: { type: "string" }, ket_qua: { type: "string", enum: ["succeeded", "failed"] } }, required: ["tom_tat"], additionalProperties: false } };
 // Cập nhật issue Paperclip của chính lượt này (mã agent ngắn hạn Paperclip cấp: PAPERCLIP_API_URL/KEY). Không đọc/ghi issue khác.
 const PC_URL = (process.env.PAPERCLIP_API_URL ?? "").replace(/\/+$/, ""), PC_KEY = process.env.PAPERCLIP_API_KEY ?? "";
+// Proxy này chỉ dùng cho A01 ("A01 CMO Max 2"); thiếu biến môi trường thì dùng mã agent A01 (không phải secret).
+const AGENT_ID = (process.env.PAPERCLIP_AGENT_ID || "590cd7e2-8287-43a7-92fd-e9aa7edb871f").slice(0, 80);
 const ISSUE = { name: "cap_nhat_issue", description: "Cập nhật issue Paperclip của lượt này: trạng thái (in_progress đang làm, in_review chờ CEO/người duyệt — ghi vào Paperclip là blocked kèm “Chờ duyệt”, vì phiếu duyệt nằm trong KMC; blocked bị chặn, ghi rõ chờ ai; done xong) kèm ghi chú ngắn bằng tiếng Việt cho CEO. Gọi trước ket_thuc_luot.",
   input_schema: { type: "object", properties: { trang_thai: { type: "string", enum: ["in_progress", "in_review", "blocked", "done"] }, ghi_chu: { type: "string" } }, required: ["trang_thai", "ghi_chu"], additionalProperties: false } };
 async function updateIssue(args) {
@@ -41,9 +43,10 @@ async function updateIssue(args) {
     headers: { authorization: `Bearer ${PC_KEY}`, "content-type": "application/json", "x-paperclip-run-id": process.env.PAPERCLIP_RUN_ID ?? "" },
     // Paperclip từ chối in_review khi issue không gắn người duyệt/phiếu của Paperclip (422, thấy ở lượt SOP-01 13/12/2026):
     // phiếu CEO nằm trong KMC, nên "chờ duyệt" ghi là blocked kèm lý do.
-    // Paperclip bắt buộc unblockDescriptor khi chuyển blocked (422 ở lượt SOP-06 14/12/2026): người gỡ = "board" (CEO), việc cần làm = ghi chú.
+    // Paperclip bắt buộc unblockDescriptor khi chuyển blocked (422 ở lượt SOP-06 14/12/2026) và chỉ cho agent ghi CHÍNH MÌNH là người gỡ
+    // (403 "Agents may only name themselves", KAV-124 14/12/2026): người gỡ = A01, việc cần làm = chờ ai + ghi chú.
     body: JSON.stringify({ status: want, comment: (args.trang_thai === "in_review" ? "Chờ duyệt (phiếu trong KMC): " : "") + String(args.ghi_chu ?? "").slice(0, 3900),
-      ...(want === "blocked" ? { unblockDescriptor: { owner: "board", action: String(args.ghi_chu || "Chờ CEO xem và quyết").slice(0, 2000) } } : {}) }) });
+      ...(want === "blocked" && AGENT_ID ? { unblockDescriptor: { owner: { agentId: AGENT_ID }, action: `A01 làm tiếp khi có kết quả: ${String(args.ghi_chu || "chờ CEO xem và quyết")}`.slice(0, 2000) } } : {}) }) });
   const t = await r.text();
   let j = null; try { j = JSON.parse(t); } catch { /* rỗng = thất bại */ }
   if (!r.ok || !j || j.status !== want) return { ok: false, error: `Paperclip HTTP ${r.status}: ${t.slice(0, 200) || "không có phản hồi"}` };
