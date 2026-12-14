@@ -59,6 +59,8 @@ export interface GenerateInput<T> {
   untrusted?: UntrustedBlock[];
   schema: z.ZodType<T>;
   toolName: string;
+  /** Ảnh gửi kèm (Video Studio: phân tích cảnh quay). Base64, tối đa 8 ảnh; mỗi ảnh tính ~1.600 token khi ước tính chi phí. */
+  images?: { media_type: "image/jpeg" | "image/png" | "image/webp"; data: string }[];
   mock?: () => T;
   /** Returns quality problems; non-empty => escalate to the next tier (if allowed). */
   quality?: (out: T) => string[];
@@ -254,12 +256,17 @@ export async function cacheLikelyReused(c: { query: (q: string, p: unknown[]) =>
 }
 
 /** Provider request body (also what goes into a Batch API line). Prompt caching markers only when cache prices are known. */
-export function buildRequestBody(provider: string, model: string, system: string, staticContext: string, prompt: string, maxTokens: number, toolName: string, schema: object, useCache: boolean, webSearch = 0, deep = false) {
+export type PromptImage = NonNullable<GenerateInput<unknown>["images"]>[number];
+export const IMAGE_TOKENS_EST = 1600;
+const MAX_IMAGES = 8;
+
+export function buildRequestBody(provider: string, model: string, system: string, staticContext: string, prompt: string, maxTokens: number, toolName: string, schema: object, useCache: boolean, webSearch = 0, deep = false, images: PromptImage[] = []) {
   if (provider === "anthropic") {
     const cc = useCache ? { cache_control: { type: "ephemeral" } } : {};
+    const imgs = images.slice(0, MAX_IMAGES).map((im) => ({ type: "image", source: { type: "base64", media_type: im.media_type, data: im.data } }));
     const content = staticContext
-      ? [{ type: "text", text: staticContext, ...cc }, { type: "text", text: prompt }]
-      : prompt;
+      ? [{ type: "text", text: staticContext, ...cc }, ...imgs, { type: "text", text: prompt }]
+      : imgs.length ? [...imgs, { type: "text", text: prompt }] : prompt;
     // Newer Claude models (e.g. Sonnet/Opus 5.5) reject forced tool use (tool_choice "tool"/"any" → HTTP 400).
     // Use "auto" + an explicit instruction; parseProviderResponse also accepts JSON returned as text.
     return {
@@ -272,7 +279,9 @@ export function buildRequestBody(provider: string, model: string, system: string
   }
   return {
     model, max_completion_tokens: maxTokens,
-    messages: [{ role: "system", content: system }, { role: "user", content: (staticContext ? staticContext + "\n\n" : "") + prompt }],
+    messages: [{ role: "system", content: system }, { role: "user", content: images.length
+      ? [...images.slice(0, MAX_IMAGES).map((im) => ({ type: "image_url", image_url: { url: `data:${im.media_type};base64,${im.data}` } })), { type: "text", text: (staticContext ? staticContext + "\n\n" : "") + prompt }]
+      : (staticContext ? staticContext + "\n\n" : "") + prompt }],
     response_format: { type: "json_schema", json_schema: { name: toolName, schema, strict: false } },
   };
 }
@@ -460,7 +469,10 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
   const system = buildSystem(input.config, input.toolName, v3.skills);
   const staticCtx = input.staticContext ?? "";
   const maxIn = Math.max(input.config.max_input_tokens ?? 6000, Math.min(30_000, input.maxInputTokens ?? 0));
-  const { prompt } = fitContext(input, system, maxIn);
+  const fitted = fitContext(input, system, maxIn);
+  const images = (input.images ?? []).slice(0, MAX_IMAGES);
+  // Ảnh không nằm trong chữ prompt nhưng phải nằm trong khóa cache: cùng chữ, khác ảnh = câu hỏi khác.
+  const prompt = images.length ? `${fitted.prompt}\n<!-- images:${images.map((im) => sha256(im.data).slice(0, 16)).join(",")} -->` : fitted.prompt;
   const inputHash = sha256(system + "\n" + staticCtx + "\n" + prompt);
   const mode = aiMode();
 
@@ -521,11 +533,11 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       out = hit.data;
       call = { tier: route.tier, provider: route.provider, model: route.model, mode: "cache_hit", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costVnd: 0, latencyMs: 0, requestId: null };
     } else {
-      const bodyFor = (maxTokens: number) => buildRequestBody(route.provider, route.model, system, staticCtx, dated, maxTokens, input.toolName, schemaJson, useCache, input.webSearch ?? 0, input.deep ?? false);
+      const bodyFor = (maxTokens: number) => buildRequestBody(route.provider, route.model, system, staticCtx, dated, maxTokens, input.toolName, schemaJson, useCache, input.webSearch ?? 0, input.deep ?? false, images);
       // Worst case: every input token at the dearer of plain/cache-write price + the whole output allowance.
       // each search adds result pages that are re-read on every following step of the server-side loop
       const searches = input.webSearch ?? 0;
-      const inTokens = estimateTokens(system + staticCtx + dated + JSON.stringify(schemaJson)) + searches * 12_000; // đo thật 07/12: 5 lượt ≈ 55.000 token
+      const inTokens = estimateTokens(system + staticCtx + dated + JSON.stringify(schemaJson)) + searches * 12_000 + images.length * IMAGE_TOKENS_EST; // đo thật 07/12: 5 lượt ≈ 55.000 token
       const inPrice = Math.max(Number(price.input_usd_per_mtok), Number(price.cache_write_usd_per_mtok ?? 0));
       const estimate = (maxTokens: number) => Math.ceil(costVnd({ ...price, input_usd_per_mtok: String(inPrice) }, { input: inTokens, output: maxTokens, cacheRead: 0, cacheWrite: 0, webSearches: searches })) + 1;
       const firstEst = estimate(maxOutTokens);
@@ -536,7 +548,7 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       const startTokens = learned > maxOutTokens && estimate(learned) <= input.maxCostVnd - spent ? learned : maxOutTokens;
       await withOrg(ctx, (c) => assertWorthSpending(c, v3, input.config.agent_id, input.toolName, input.taskId, firstEst));
       // 2) batch for non-urgent work (first tier only; escalation is synchronous)
-      if (!escalated && !input.noCache && !badCache && input.batch && input.config.batch_allowed && input.taskId) {
+      if (!escalated && !input.noCache && !badCache && input.batch && !images.length && input.config.batch_allowed && input.taskId) {
         const queued = await withOrg(ctx, async (c) => {
           if (!(await batchEnabled(c))) return false;
           const recentFail = (await c.query("select 1 from kmc.llm_batch_items where request_hash = $1 and status = 'failed' and created_at > now() - interval '1 day'", [rh])).rowCount;

@@ -1,0 +1,37 @@
+<html data-composition-variables='[{"id": "standard", "type": "string", "label": "Tiêu chuẩn/phép thử", "default": "", "maxLength": 60}, {"id": "condition", "type": "string", "label": "Điều kiện thử", "default": "", "maxLength": 90}, {"id": "verdict", "type": "string", "label": "Kết quả", "default": "ĐẠT", "maxLength": 20}, {"id": "lab", "type": "string", "label": "Đơn vị thử nghiệm", "default": "", "maxLength": 60}, {"id": "dur", "type": "number", "label": "Độ dài cảnh (giây)", "default": 4, "min": 1, "max": 60}]'>
+<body>
+<template>
+  <style>
+    /*@KIT_BASE*/
+    #res-box { position: absolute; left: 10%; right: 10%; bottom: 12%; padding: 3vmin 3.4vmin; background: var(--k-panel); border-radius: 1.4vmin; display: flex; gap: 3vmin; align-items: center; }
+    @media (orientation: portrait) { #res-box { left: 12%; right: 18%; bottom: auto; top: 21%; flex-direction: column; align-items: flex-start; } }
+    #res-verdict { background: var(--k-green); color: var(--k-ink); font-size: 6vmin; font-weight: 800; padding: 1.2vmin 3vmin; border-radius: 1vmin; white-space: nowrap; }
+    #res-standard { font-size: 4.2vmin; font-weight: 800; }
+    #res-condition { font-size: 3vmin; color: var(--k-mute); margin-top: 0.6vmin; }
+    #res-lab { font-size: 2.8vmin; color: var(--k-green); margin-top: 0.8vmin; text-transform: uppercase; letter-spacing: 0.06em; }
+  </style>
+  <div id="root" data-composition-id="result" data-width="1920" data-height="1080">
+    <div id="res-box">
+      <div id="res-verdict"></div>
+      <div><div id="res-standard"></div><div id="res-condition"></div><div id="res-lab"></div></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const root = document.getElementById("root");
+      const v = window.__hyperframes.getVariables();
+      const set = (sel, val) => { const el = root.querySelector(sel); if (el) el.textContent = val == null ? "" : String(val); return el; };
+      const d = Number(v.dur) || 4;
+      const out = Math.max(0.9, d - 0.35);
+      const tl = gsap.timeline({ paused: true });
+      set("#res-standard", v.standard); set("#res-condition", v.condition); set("#res-verdict", v.verdict); set("#res-lab", v.lab);
+      tl.fromTo("#res-box", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 0.1);
+      tl.fromTo("#res-verdict", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.35, ease: "back.out(2)" }, 0.6);
+      tl.to("#res-box", { opacity: 0, duration: 0.3 }, out);
+      tl.seek(0);
+      window.__timelines["result"] = tl;
+    })();
+  </script>
+</template>
+</body>
+</html>

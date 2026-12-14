@@ -161,6 +161,12 @@ export const WORKFLOWS: Record<string, WorkflowTemplate> = {
       { key: "judge", agent: "A10", title: "Giám khảo chấm mù", objective: "Chấm mù 6 tiêu chí 100 điểm; code kiểm lỗi nghiêm trọng", deps: ["a01", "direct"], acceptance: ["Đáp án ẩn danh"], maxCostVnd: 10000, dueHours: 7 },
     ],
   },
+  W30: {
+    id: "W30", name: "Sản xuất video marketing (AI Video Studio)", phase: "P2",
+    steps: [
+      { key: "video", agent: "A01", title: "Viết kịch bản, ghép cảnh quay thật, xếp lịch render", objective: "Kịch bản theo template, số liệu chỉ từ claim/MES; video qua QA ≥ 90 rồi trình CEO duyệt", deps: [], acceptance: ["Kịch bản qua kiểm số liệu", "Đủ cảnh quay thật có quyền", "Không đăng khi chưa duyệt"], maxCostVnd: 3000, dueHours: 6 },
+    ],
+  },
   W13: {
     id: "W13", name: "Tối ưu chiến dịch không đạt KPI", phase: "P0",
     steps: [
