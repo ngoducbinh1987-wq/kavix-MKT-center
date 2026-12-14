@@ -4,10 +4,11 @@ import { requireAction, db } from "@/lib/session";
 import { AppError, ictDate } from "@/lib/util";
 import { runAction, str, num, dec } from "./run";
 import {
-  createKavixDraft, setKavixStatus, createDoc, updateDoc, addDocFile, upsertLine, confirmDoc, voidDoc, addIndex, voidIndex, addRule, runComparison, assertIntel,
+  createKavixDraft, setKavixStatus, createDoc, updateDoc, addDocFile, upsertLine, confirmDoc, voidDoc, addIndex, voidIndex, addRule, runComparison, assertIntel, pricingAccess,
   type DocInput, type LineInput, type Viewer,
 } from "@/pricing/store";
 import { refreshIndices } from "@/pricing/indices";
+import { runModel, latestParams, saveParams } from "@/pricing/modelStore";
 import { parsePastedRows, normalizeCompetitor, weekStartOf, parseAmount, type Material } from "@/pricing/f120";
 
 type U = Awaited<ReturnType<typeof requireAction>>;
@@ -213,4 +214,39 @@ async function autoIndices(u: Awaited<ReturnType<typeof requireAction>>): Promis
     const r = await db(u, (c) => refreshIndices(c, u.orgId, ictDate()));
     return `${r.added ? `; tự cập nhật ${r.added} chỉ số` : ""}${r.errors.length ? `; nguồn chỉ số lỗi: ${r.errors.join("; ")}` : ""}`;
   } catch (e) { return `; không cập nhật được chỉ số (${e instanceof Error ? e.message : String(e)})`.slice(0, 200); }
+}
+
+// ---------------------------------------------------------------- bảng giá theo mô hình Excel CEO duyệt (0062)
+const M = "/pricing/model";
+export async function modelRerun() {
+  const u = await requireAction();
+  return runAction(M, async () => {
+    await db(u, (c) => assertIntel(c, who(u)));
+    const ix = await autoIndices(u);
+    const r = await db(u, (c) => runModel(c, u.orgId, "manual", ictDate()));
+    return `Đã tính lại bảng giá ngày ${r.calc_date}${r.errors.length ? ` (${r.errors.length} lưu ý)` : ""}${ix}`;
+  }, u);
+}
+
+/** Sửa các đầu vào CEO hay chỉnh: tạo phiên bản tham số mới (không sửa bản cũ), rồi tính lại. Chỉ BoD/CEO có quyền intel. */
+export async function modelParamsSave(f: FormData) {
+  const u = await requireAction();
+  return runAction(M, async () => {
+    const r = await db(u, async (c) => {
+      await assertIntel(c, who(u));
+      if (!(await pricingAccess(c, who(u))).bod) throw new AppError("FORBIDDEN", "Chỉ BoD/CEO sửa tham số bảng giá", 403);
+      const cur = await latestParams(c);
+      if (!cur) throw new AppError("NO_MODEL", "Chưa có tham số mô hình", 409);
+      const p = structuredClone(cur.params);
+      const need = (k: string) => { const v = amt(f, k); if (v === null || !(v >= 0)) throw new AppError("BAD_NUMBER", `Thiếu hoặc sai: ${k}`, 422); return v; };
+      p.kavix.copper_fee_024 = need("fee024"); p.kavix.copper_fee_020 = need("fee020");
+      p.kavix.volume_km_month = need("volume"); if (!p.kavix.volume_km_month) throw new AppError("BAD_NUMBER", "Sản lượng phải > 0", 422);
+      p.kavix.margin = need("margin_pct") / 100; p.kavix.retail_markup = need("markup_pct") / 100; p.loss = need("loss_pct") / 100;
+      if (p.kavix.margin >= 1) throw new AppError("BAD_NUMBER", "Tỷ lệ lãi gộp phải < 100%", 422);
+      p.current_manual = { ...p.current_manual, lldpe: need("lldpe"), brent: need("brent"), date: str(f, "manual_date", 10) || p.current_manual.date };
+      await saveParams(c, u.orgId, p, str(f, "note", 300));
+      return runModel(c, u.orgId, "params", ictDate());
+    });
+    return `Đã lưu tham số mới và tính lại (${r.status === "ok" ? "đủ dữ liệu" : `${r.errors.length} lưu ý`})`;
+  }, u);
 }
