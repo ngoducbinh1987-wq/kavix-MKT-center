@@ -10,7 +10,7 @@
    - Thiếu dữ liệu → ghi rõ phần thiếu, KHÔNG thay bằng 0, không tạo giá giả. Giữ số lẻ; chỉ làm tròn khi hiển thị. */
 import { canonicalJson, sha256, stripAccents } from "@/lib/util";
 
-export const FORMULA_VERSION = "f120-cmp-v1-2026-12-14";
+export const FORMULA_VERSION = "f120-cmp-v2-2026-12-14"; // v2: thiếu định mức nhựa → Δ nhựa = 0 (giả định, CEO 14/12 23:29)
 export type Competitor = "viet_han" | "spl" | "hotion";
 export const COMPETITORS: Competitor[] = ["viet_han", "spl", "hotion"];
 export const COMPETITOR_NAME: Record<Competitor, string> = { viet_han: "Việt Hàn", spl: "SPL", hotion: "Hotion" };
@@ -242,8 +242,12 @@ export function computeLine(p: {
   // 4) Δ nhựa và vật liệu liên quan (theo cấu tạo từng mã)
   let d_plastic: number | null = null;
   const plastics = line.materials.filter((m) => m.material !== "copper");
-  if (!plastics.length) missing.push("Thiếu định mức nhựa/vật liệu (XLPO, silicone, LSZH...)");
-  else {
+  if (!plastics.length) {
+    // CEO 14/12/2026 23:29: cần giá ước tính cho mọi cỡ → chưa có định mức nhựa thì coi biến động nhựa = 0, ghi rõ giả định.
+    d_plastic = 0;
+    assumptions.push("Chưa có định mức nhựa/vật liệu (XLPO, silicone, LSZH...) → coi biến động nhựa = 0 kể từ ngày báo giá");
+    steps.push({ label: "Δ nhựa/vật liệu", value: 0, note: "chưa có định mức → giả định 0" });
+  } else {
     let sum = 0; let okAll = true; const parts: unknown[] = [];
     for (const m of plastics) {
       const series = m.series || PLASTIC_SERIES[m.material];
@@ -357,4 +361,35 @@ export function parseAmount(s: string): number | null {
   else v = v.replace(/,/g, "");
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+// ---------------------------------------------------------------- bảng ma trận: nội suy theo tiết diện (CEO 14/12/2026 23:29)
+export interface SizePoint { sec: number; v: number }
+/** Giá tại tiết diện s theo đường gấp khúc qua các điểm (ngoài khoảng: kéo dài theo đoạn gần nhất). Cần ≥ 2 điểm. */
+export function piecewiseAt(pts: SizePoint[], s: number): number | null {
+  const p = [...pts].sort((a, b) => a.sec - b.sec);
+  if (p.length < 2) return null;
+  const exact = p.find((x) => Math.abs(x.sec - s) < 1e-9);
+  if (exact) return exact.v;
+  let i = p.findIndex((x) => x.sec > s);
+  if (i <= 0) i = i === 0 ? 1 : p.length - 1;
+  const a = p[i - 1], b = p[i];
+  return a.v + ((b.v - a.v) * (s - a.sec)) / (b.sec - a.sec);
+}
+export interface FilledCell { v: number | null; interp: boolean; how: string }
+/** Điền đủ các cỡ cho một hãng: cỡ có báo giá giữ nguyên; thiếu → nội suy tuyến tính theo tiết diện (≥2 cỡ có giá)
+ *  hoặc, nếu chỉ có 1 cỡ, theo tỷ lệ giữa các cỡ của đường tham chiếu (ref). Không đủ căn cứ → null. */
+export function fillSizes(pts: SizePoint[], sizes: number[], ref: SizePoint[] = [], refName = "tham chiếu"): Map<number, FilledCell> {
+  const out = new Map<number, FilledCell>();
+  for (const s of sizes) {
+    const q = pts.find((x) => Math.abs(x.sec - s) < 1e-9);
+    if (q) { out.set(s, { v: q.v, interp: false, how: "báo giá gốc (nội suy theo nguyên liệu)" }); continue; }
+    if (pts.length >= 2) { out.set(s, { v: piecewiseAt(pts, s), interp: true, how: `nội suy tuyến tính theo tiết diện từ cỡ ${pts.map((x) => String(x.sec).replace(".", ",")).join(", ")}` }); continue; }
+    if (pts.length === 1) {
+      const r0 = piecewiseAt(ref, pts[0].sec), r1 = piecewiseAt(ref, s);
+      if (r0 && r1) { out.set(s, { v: (pts[0].v * r1) / r0, interp: true, how: `theo tỷ lệ giữa các cỡ của ${refName}, từ cỡ ${String(pts[0].sec).replace(".", ",")}` }); continue; }
+    }
+    out.set(s, { v: null, interp: false, how: "chưa đủ căn cứ" });
+  }
+  return out;
 }

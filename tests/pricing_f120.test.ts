@@ -13,6 +13,7 @@ import {
   comparisonRows, kavixPriceAt, voidDoc, SYSTEM_ACTOR, toCsv, dataChangedRun, type LineInput,
 } from "@/pricing/store";
 import { loadPolicies, computeQuote } from "@/v41/pricing";
+import { fillSizes, piecewiseAt } from "@/pricing/f120";
 import { parseVcb, parseWestmetallAverages, parseWestmetallDaily, refreshIndices, indicesDue, VCB_URL } from "@/pricing/indices";
 
 // ---------------------------------------------------------------- phần tính thuần
@@ -65,12 +66,12 @@ describe("Phép tính nghiệm thu", () => {
     // thiếu số mét/cuộn → không chuẩn hóa được
     expect(calc(doc({ competitor: "hotion", currency: "USD", vat_included: false, vat_rate: null }), line({ price_kind: "exw", raw_price: 250, price_unit: "roll", m_per_roll: null })).status).toBe("no_base");
   });
-  it("thiếu dữ liệu nhựa → 'Thiếu dữ liệu nội suy', ghi rõ phần thiếu, không tính chênh lệch chính thức, không điền 0", () => {
+  it("chưa có định mức nhựa → giả định Δ nhựa = 0, ghi giả định (CEO 23:29); có định mức mà thiếu giá nhựa → vẫn 'Thiếu dữ liệu nội suy'", () => {
     const r = calc(doc(), line({ materials: [{ material: "copper", kg_per_m: 0.029 }] }), "viet_han", flatIdx, { price: 20000 });
-    expect(r.status).toBe("partial");
-    expect(r.missing.join(" ")).toMatch(/nhựa/);
-    expect(r.d_plastic).toBeNull();
-    expect(r.diff_vnd_low).toBeNull();
+    expect(r.status).toBe("ok");
+    expect(r.assumptions.join(" ")).toMatch(/nhựa = 0/);
+    expect(r.d_plastic).toBe(0);
+    expect(r.diff_vnd_low).not.toBeNull();
     const r2 = calc(doc(), line(), "viet_han", flatIdx.filter((x) => x.series !== "resin_lszh"), { price: 20000 });
     expect(r2.status).toBe("partial"); expect(r2.missing.join(" ")).toMatch(/LSZH/);
   });
@@ -124,6 +125,15 @@ describe("Phép tính nghiệm thu", () => {
     expect(parseSpec("Cáp chống cháy 2x1.5mm2 chống nhiễu")).toEqual({ cores: 2, section_mm2: 1.5, shielded: true });
     expect(parseSpec("2C x 0,75 không chống nhiễu")).toEqual({ cores: 2, section_mm2: 0.75, shielded: false });
     expect(weekStartOf("2026-12-20")).toBe("2026-12-14");
+  });
+  it("bảng ma trận: nội suy theo tiết diện; 1 cỡ → theo tỷ lệ đường tham chiếu; không đủ căn cứ → null", () => {
+    const spl = [{ sec: 1, v: 16403 }, { sec: 1.5, v: 22092 }, { sec: 2.5, v: 34585 }];
+    const f = fillSizes(spl, [0.75, 1, 1.5, 2.5]);
+    expect(Math.round(f.get(0.75)!.v!)).toBe(13559); expect(f.get(0.75)!.interp).toBe(true); expect(f.get(1)!.interp).toBe(false);
+    expect(Math.round(piecewiseAt(spl, 2)!)).toBe(28339);
+    const vh = fillSizes([{ sec: 1.5, v: 18942 }], [0.75, 1, 1.5, 2.5], spl, "SPL");
+    expect(Math.round(vh.get(2.5)!.v!)).toBe(29654); expect(Math.round(vh.get(1)!.v!)).toBe(14064);
+    expect(fillSizes([{ sec: 1.5, v: 1 }], [1]).get(1)!.v).toBeNull();
   });
   it("CSV: không mở đường chèn công thức, số âm giữ nguyên", () => {
     const csv = toCsv([{ week: "2026-12-14", kavix_sku: "=cmd", competitor: "spl", diff_vnd_low: -1200 }]);

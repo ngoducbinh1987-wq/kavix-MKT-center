@@ -6,7 +6,7 @@ import { PageHead, Flash, Empty } from "@/components/ui";
 import { PricingTabs } from "@/components/PricingTabs";
 import { fmtDateTime, ictDate } from "@/lib/util";
 import { pricingAccess, f120Scope, comparisonRows, comparisonWeeks, lastRuns, kavixPriceAt } from "@/pricing/store";
-import { COMPETITORS, COMPETITOR_NAME, STATUS_VI, fmtVndM, fmtPct, weekStartOf, type Competitor, type Status } from "@/pricing/f120";
+import { COMPETITORS, COMPETITOR_NAME, STATUS_VI, SCOPE_SECTIONS, fillSizes, fmtVndM, fmtPct, weekStartOf, type Competitor, type Status, type SizePoint } from "@/pricing/f120";
 import { rerunComparison } from "@/app/actions/pricing";
 
 const SC: Record<Status, string> = { ok: "ok", pending_f120: "warn", partial: "warn", no_base: "bad" };
@@ -28,7 +28,8 @@ export default async function F120Page({ searchParams }: { searchParams: Promise
     const scope = await f120Scope(c);
     const rows = week ? await comparisonRows(c, week, { sku: s("sku") || undefined, competitors: sel }) : [];
     const kav = Object.fromEntries(await Promise.all(scope.map(async (x) => [x.sku, await kavixPriceAt(c, x.sku, week ? (rows.find((r) => r.kavix_sku === x.sku)?.calc ?? week) : today)])));
-    return { weeks, week, scope, rows, kav, runs: await lastRuns(c, 5) };
+    const all = week ? await comparisonRows(c, week, {}) : [];
+    return { weeks, week, scope, rows, all, kav, runs: await lastRuns(c, 5) };
   });
   const sec = s("sec") ? Number(s("sec")) : null;
   const sh = s("sh") === "1" ? true : s("sh") === "0" ? false : null;
@@ -59,6 +60,7 @@ export default async function F120Page({ searchParams }: { searchParams: Promise
         </div>
         <form action={rerunComparison} className="row"><input type="hidden" name="week" value={d.week && d.week !== weekStartOf(today) ? d.week : ""} /><button className="small primary">Tính lại {d.week && d.week !== weekStartOf(today) ? `tuần ${d.week}` : "tuần này"}</button></form>
       </section>
+      {d.week && <Matrix scope={d.scope} rows={d.all} kav={d.kav} comps={sel} />}
       {!d.week ? <Empty>Chưa có kết quả. Nhập báo giá đối thủ ở tab &quot;Báo giá đối thủ&quot;, xác nhận, hệ thống tính ngay.</Empty> : scope.map((x) => {
         const k = d.kav[x.sku];
         const rs = d.rows.filter((r) => r.kavix_sku === x.sku);
@@ -90,6 +92,70 @@ export default async function F120Page({ searchParams }: { searchParams: Promise
         );
       })}
       <p className="muted">Chỉ tính chênh lệch chính thức khi ghép đúng quy cách, có căn cứ F120 và đủ dữ liệu nội suy. Dòng 30PH/180PH hoặc khác tiết diện không được dùng thay.</p>
+    </>
+  );
+}
+
+type Row = Record<string, unknown>;
+type Sku = { sku: string; section_mm2: number; shielded: boolean };
+/** Bảng ma trận kiểu Excel: hàng = cỡ, cột = Kavix | đối thủ, kèm chênh lệch. Ô * là nội suy theo tiết diện (CEO 14/12/2026 23:29). */
+function Matrix({ scope, rows, kav, comps }: { scope: Sku[]; rows: Row[]; kav: Record<string, { price: number } | null>; comps: Competitor[] }) {
+  const usable = (r: Row) => r.market_low !== null && r.status !== "no_base";
+  const pts = (comp: Competitor, shielded: boolean): (SizePoint & { r: Row })[] => {
+    const out: (SizePoint & { r: Row })[] = [];
+    for (const x of scope.filter((y) => y.shielded === shielded)) {
+      const r = rows.find((y) => y.kavix_sku === x.sku && y.competitor === comp && usable(y));
+      if (r) out.push({ sec: x.section_mm2, v: Number(r.market_low), r });
+    }
+    return out;
+  };
+  const diff = (k: number | undefined, v: number | null) => (k === undefined || v === null ? null : { d: k - v, p: ((k - v) / v) * 100 });
+  return (
+    <>
+      {[true, false].map((sh) => {
+        const skus = SCOPE_SECTIONS.map((sec) => scope.find((x) => x.shielded === sh && x.section_mm2 === sec)).filter(Boolean) as Sku[];
+        if (!skus.length) return null;
+        const ref = pts("spl", sh).length >= 2 ? pts("spl", sh) : pts("spl", true);
+        const fill = Object.fromEntries(comps.map((c) => {
+          const p = pts(c, sh);
+          return [c, { p, f: fillSizes(p, skus.map((x) => x.section_mm2), c === "spl" ? [] : ref, "SPL") }];
+        })) as Record<Competitor, { p: (SizePoint & { r: Row })[]; f: ReturnType<typeof fillSizes> }>;
+        if (!comps.some((c) => fill[c].p.length) ) return null;
+        return (
+          <section key={String(sh)} className="card">
+            <h2 style={{ marginTop: 0 }}>Bảng so sánh {sh ? "có chống nhiễu (S)" : "không chống nhiễu (U)"} — đ/m chưa VAT</h2>
+            <div className="table-wrap"><table>
+              <thead>
+                <tr><th rowSpan={2}>Cỡ</th><th rowSpan={2} className="num">Kavix</th>{comps.map((c) => <th key={c} colSpan={2} style={{ textAlign: "center" }}>{COMPETITOR_NAME[c]}</th>)}</tr>
+                <tr>{comps.map((c) => [<th key={c + "v"} className="num">Giá</th>, <th key={c + "d"} className="num">Kavix − hãng</th>])}</tr>
+              </thead>
+              <tbody>{skus.map((x) => {
+                const k = kav[x.sku]?.price;
+                return (
+                  <tr key={x.sku}>
+                    <td><b>2×{String(x.section_mm2).replace(".", ",")}</b> <span className="muted">{x.sku}</span></td>
+                    <td className="num">{k !== undefined ? <b>{fmtVndM(k)}</b> : <span className="muted">chưa duyệt</span>}</td>
+                    {comps.map((c) => {
+                      const cell = fill[c].f.get(x.section_mm2)!;
+                      const src = fill[c].p.find((q) => Math.abs(q.sec - x.section_mm2) < 1e-9)?.r;
+                      const pend = src ? src.status === "pending_f120" : fill[c].p.some((q) => q.r.status === "pending_f120");
+                      const dd = diff(k, cell.v);
+                      return [
+                        <td key={c + "v"} className="num" title={cell.how}>
+                          {cell.v === null ? <span className="muted">N/A</span> : src ? <Link href={`/pricing/f120/r/${String(src.id)}`}>{fmtVndM(cell.v)}</Link> : <>{fmtVndM(cell.v)}*</>}
+                          {pend && cell.v !== null && <span className="chip warn" style={{ marginLeft: 4 }}>chờ F120</span>}
+                        </td>,
+                        <td key={c + "d"} className="num">{dd ? <span className={dd.d > 0 ? "" : "muted"}>{dd.d > 0 ? "+" : ""}{fmtVndM(dd.d)} ({fmtPct(dd.p)})</span> : "—"}</td>,
+                      ];
+                    })}
+                  </tr>
+                );
+              })}</tbody>
+            </table></div>
+            <p className="muted" style={{ marginBottom: 0 }}>* nội suy theo tiết diện (rê chuột để xem cách tính): hãng có ≥ 2 cỡ báo giá → nối tuyến tính; chỉ 1 cỡ → theo tỷ lệ giữa các cỡ của SPL. Số không dấu * tính từ báo giá gốc, bấm để xem chi tiết. Chênh lệch dương = Kavix cao hơn.</p>
+          </section>
+        );
+      })}
     </>
   );
 }
