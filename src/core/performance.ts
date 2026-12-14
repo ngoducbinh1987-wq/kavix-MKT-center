@@ -13,6 +13,7 @@ import { withOrg } from "@/lib/db";
 import { ictDate } from "@/lib/util";
 import { serviceAccountFromEnv, gscByPage, ga4ByPage, type PageDayRow } from "./adapters/google";
 import { fbConfigFromEnv, pagePostsWithStats } from "./adapters/facebook";
+import { articleTag } from "./pillars";
 
 export type Channel = "website" | "facebook";
 export const WINDOWS = [7, 28] as const;
@@ -75,9 +76,13 @@ export function featuresOf(u: UnitInput): Record<string, boolean> {
 
 /* ------------------------------------------------------------------ điểm (thuần code) */
 export const SCORE_METRICS: Record<Channel, string[]> = {
-  website: ["gsc_impressions", "gsc_clicks", "ga4_views", "ga4_engaged_per_view"],
+  website: ["gsc_impressions", "gsc_clicks", "ga4_views", "ga4_engaged_per_view", "ga4_key_events", "crm_leads"],
   facebook: ["fb_viewers", "fb_post_clicks", "fb_engagement"],
 };
+/** CEO 14/12/2026: lead nặng hơn lượt xem. Lượt bấm / sự kiện chính nặng gấp đôi lượt xem.
+ *  Lead (form gắn mã bài) không trộn trung bình: bài có lead luôn xếp trên mọi bài không có lead (xem scoreUnits). */
+export const METRIC_WEIGHT: Record<string, number> = { ga4_key_events: 2, fb_post_clicks: 2 };
+export const LEAD_METRIC = "crm_leads";
 export const METRIC_LABEL: Record<string, string> = {
   gsc_impressions: "Lượt hiện Google", gsc_clicks: "Lượt bấm Google", gsc_position: "Vị trí TB", ga4_views: "Lượt xem", ga4_engaged_per_view: "Giây đọc / lượt xem", ga4_key_events: "Sự kiện chính",
   fb_viewers: "Người xem", fb_views: "Lượt xem", fb_post_clicks: "Lượt bấm", fb_engagement: "Tương tác", fb_reactions: "Cảm xúc", fb_comments: "Bình luận", fb_shares: "Chia sẻ",
@@ -91,16 +96,22 @@ export const median = (xs: number[]): number => {
 
 /** Điểm từng bài: trung bình nhân của (giá trị + 1) / (trung vị + 1) trên các chỉ số có số; 100 = ngang trung vị.
  *  Chỉ số cần ≥ 3 bài có số mới được tính. Bài không có chỉ số nào đủ điều kiện → null. */
-export function scoreUnits(units: { id: string; metrics: Record<string, number | undefined> }[], metricKeys: string[]): Map<string, number | null> {
+export function scoreUnits(units: { id: string; metrics: Record<string, number | undefined> }[], metricKeys: string[], weights: Record<string, number> = METRIC_WEIGHT): Map<string, number | null> {
   const med = new Map<string, number>();
-  for (const k of metricKeys) {
+  for (const k of metricKeys.filter((x) => x !== LEAD_METRIC)) {
     const xs = units.map((u) => u.metrics[k]).filter((x): x is number => typeof x === "number" && isFinite(x));
     if (xs.length >= 3) med.set(k, median(xs));
   }
   const out = new Map<string, number | null>();
   for (const u of units) {
-    const logs = [...med].filter(([k]) => typeof u.metrics[k] === "number").map(([k, m]) => Math.log((u.metrics[k]! + 1) / (m + 1)));
-    out.set(u.id, logs.length ? Math.round(100 * Math.exp(logs.reduce((a, b) => a + b, 0) / logs.length)) : null);
+    const parts = [...med].filter(([k]) => typeof u.metrics[k] === "number").map(([k, m]) => ({ w: weights[k] ?? 1, l: Math.log((u.metrics[k]! + 1) / (m + 1)) }));
+    const W = parts.reduce((a, p) => a + p.w, 0);
+    out.set(u.id, parts.length ? Math.round(100 * Math.exp(parts.reduce((a, p) => a + p.w * p.l, 0) / W)) : null);
+  }
+  // Bài có lead: đặt trên bài cao điểm nhất không có lead, cộng 50 điểm mỗi lead.
+  if (metricKeys.includes(LEAD_METRIC)) {
+    const top = Math.max(0, ...units.filter((u) => !(u.metrics[LEAD_METRIC]! > 0)).map((u) => out.get(u.id) ?? 0));
+    for (const u of units) { const n = u.metrics[LEAD_METRIC] ?? 0; if (n > 0) out.set(u.id, Math.max(out.get(u.id) ?? 0, top) + 50 * n); }
   }
   return out;
 }
@@ -242,6 +253,10 @@ export async function windowMetrics(c: PoolClient, unit: { id: string; channel: 
     const out: Record<string, number> = {};
     if (cover.gsc && cover.gsc <= start) { out.gsc_impressions = g("gsc_impressions"); out.gsc_clicks = g("gsc_clicks"); if (g("gsc_impressions") > 0) out.gsc_position = Math.round((g("gsc_pos_x_impr") / g("gsc_impressions")) * 10) / 10; }
     if (cover.ga4 && cover.ga4 <= start) { out.ga4_views = g("ga4_views"); out.ga4_key_events = g("ga4_key_events"); if (g("ga4_views") > 0) out.ga4_engaged_per_view = Math.round(g("ga4_engaged_sec") / g("ga4_views")); }
+    // Lead form gắn mã bài (utm_content) — chỉ bài KMC viết từ 14/12 mới có mã; bài khác để trống, không coi là 0.
+    const kw = (await c.query("select i.keyword from kmc.content_units u join kmc.content_items i on i.id = u.content_item_id where u.id = $1 and i.keyword is not null and i.created_at >= '2026-12-14'", [unit.id])).rows[0]?.keyword as string | undefined;
+    if (kw) out.crm_leads = Number((await c.query(`select count(*) n from kmc.leads where not coalesce(is_test, false) and utm->>'utm_content' = $1
+      and (created_at at time zone 'Asia/Ho_Chi_Minh')::date between $2 and $3`, [articleTag(kw), start, end])).rows[0].n);
     return Object.keys(out).length ? out : null;
   }
   // Facebook: lấy lần đọc đầu tiên vào/sau ngày cuối cửa sổ. Bài cũ hơn lúc bắt đầu đọc: dùng cho 28 ngày (số sau 28 ngày gần như không tăng), không dùng cho 7 ngày.

@@ -14,6 +14,8 @@ export interface ResearchPack {
   acceptance: { test: string; pass: string; if_not?: string; source?: number }[];
   mistakes: string[];
   questions: string[];
+  /** CEO 14/12/2026: các bài đang đứng đầu Google cho đúng từ khóa — chỉ để biết người tìm hỏi gì và đối thủ còn thiếu gì. Không phải nguồn số liệu. */
+  serp?: { top: { title: string; url: string }[]; questions: string[]; gaps: string[] };
 }
 
 export const normUrl = (u: string) => u.trim().replace(/^http:/, "https:").replace(/#.*$/, "").replace(/\/+$/, "");
