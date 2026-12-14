@@ -20,6 +20,7 @@ import { scheduleOps } from "@/v32/ops";
 import { remindOverdueLeads } from "@/v31/leads/sla";
 import { withOrg } from "@/lib/db";
 import { salesTick } from "@/v41/cycle";
+import { scheduledRun, noteFailedRun, SYSTEM_ACTOR, scheduleDue } from "@/pricing/store";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
@@ -71,6 +72,16 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   await step("content_report", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:content-report", role: "kmc_worker" }, (c) => runMonthlyContentReport(c, id)); return n; }, 0);
   // 14/12/2026: A01 lập kế hoạch chủ đề web tháng (60/20/20) và gửi CEO duyệt — tháng hiện tại nếu chưa có, tháng sau từ ngày 25.
   await step("content_plan", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await withOrg({ orgId: id, actor: "agent:A01", role: "kmc_worker" }, (c) => ensureContentPlan(c, id))) ? 1 : 0; return n; }, 0);
+  // 14/12/2026: So sánh giá F120 theo tuần — 08:00 thứ Hai giờ VN (0 đ AI). Chỉ đọc giá Kavix, không ghi; lỗi không xóa kết quả cũ.
+  await step("pricing_f120", async () => {
+    let n = 0;
+    for (const id of await defaultOrgIds()) {
+      const ctx = { orgId: id, actor: SYSTEM_ACTOR, role: "kmc_worker" as const };
+      try { if (await withOrg(ctx, (c) => scheduledRun(c, id))) n++; }
+      catch (e) { await withOrg(ctx, (c) => noteFailedRun(c, id, scheduleDue(new Date()).week, e instanceof Error ? e.message : String(e))).catch(() => undefined); throw e; }
+    }
+    return n;
+  }, 0);
   await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);
   // KMC 2.0: phát hiện sự kiện + lập việc (SQL/rule, không gọi AI). Việc AI nó tạo chạy ngay ở bước dưới.
   const engine = !kmcPlans ? 0 : await step("engine", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await runEngine(id)).new_events; return n; }, 0);
