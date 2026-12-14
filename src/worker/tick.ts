@@ -7,6 +7,7 @@ import { escalateStaleApprovals, a01SweepEscalations } from "@/core/escalation";
 import { syncMes } from "@/core/mes";
 import { runEngine } from "@/core/engine/engine";
 import { syncContentPerformance, runMonthlyContentReport } from "@/core/performance";
+import { ensureContentPlan } from "@/core/pillars";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds } from "./runner";
 import { syncGoogle, syncMeta } from "@/core/sync";
 import { assignmentSweep } from "@/core/ceo-assignments";
@@ -68,6 +69,8 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   // 14/12/2026: số liệu từng bài web + Facebook, ngày 1 lần (0 đ AI); báo cáo tháng ngày 1.
   await step("content_perf", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncContentPerformance(id)).scored ?? 0; return n; }, 0);
   await step("content_report", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:content-report", role: "kmc_worker" }, (c) => runMonthlyContentReport(c, id)); return n; }, 0);
+  // 14/12/2026: A01 lập kế hoạch chủ đề web tháng (60/20/20) và gửi CEO duyệt — tháng hiện tại nếu chưa có, tháng sau từ ngày 25.
+  await step("content_plan", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await withOrg({ orgId: id, actor: "agent:A01", role: "kmc_worker" }, (c) => ensureContentPlan(c, id))) ? 1 : 0; return n; }, 0);
   await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);
   // KMC 2.0: phát hiện sự kiện + lập việc (SQL/rule, không gọi AI). Việc AI nó tạo chạy ngay ở bước dưới.
   const engine = !kmcPlans ? 0 : await step("engine", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await runEngine(id)).new_events; return n; }, 0);

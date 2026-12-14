@@ -16,6 +16,8 @@ const Out = z.object({
   acceptance: z.array(z.object({ test: z.string(), pass: z.string(), if_not: z.string().optional(), source: z.number().optional() })).optional(),
   mistakes: z.array(z.string()).optional(),
   questions: z.array(z.string()).optional(),
+  serp: z.object({ top: z.array(z.object({ title: z.string(), url: z.string() })).max(10), questions: z.array(z.string()).max(8), gaps: z.array(z.string()).max(8) }).optional()
+    .describe("Lượt tìm cuối: các bài tiếng Việt đang đứng đầu Google cho đúng từ khóa"),
   search_results: z.array(z.object({ url: z.string(), title: z.string() })).optional().describe("Hệ thống tự điền, để trống"),
 });
 
@@ -32,6 +34,9 @@ export function cleanResearch(raw: z.infer<typeof Out>): ResearchPack {
     sources, facts: raw.facts.filter((f) => ok.has(f.source)).slice(0, 40), standards: (raw.standards ?? []).slice(0, 12), formulas: (raw.formulas ?? []).slice(0, 8),
     acceptance: (raw.acceptance ?? []).map((a) => (a.source && !ok.has(a.source) ? { ...a, source: undefined } : a)).slice(0, 12),
     mistakes: (raw.mistakes ?? []).slice(0, 8), questions: (raw.questions ?? []).slice(0, 8),
+    // Bài đầu bảng: chỉ giữ link có thật trong kết quả tìm kiếm; câu hỏi / chỗ thiếu là gợi ý góc viết, không phải dữ kiện.
+    ...(raw.serp ? { serp: { top: raw.serp.top.filter((t) => real.has(normUrl(t.url))).map((t) => ({ title: t.title.trim().slice(0, 140), url: real.get(normUrl(t.url))! })).slice(0, 8),
+      questions: raw.serp.questions.map((q) => q.trim()).filter(Boolean).slice(0, 8), gaps: raw.serp.gaps.map((q) => q.trim()).filter(Boolean).slice(0, 8) } } : {}),
   };
 }
 
@@ -67,9 +72,9 @@ export const a02ArticleResearch: Handler = async (h) => {
     }
   }
   const ask = (tier: "cheap" | "strong") => h.llm<z.infer<typeof Out>>({
-    webSearch: 5, tier, ...(tier === "cheap" ? { maxTokens: 7000 } : {}), batch: nonUrgent(h), timeoutMs: 150_000,
+    webSearch: 6, tier, ...(tier === "cheap" ? { maxTokens: 7000 } : {}), batch: nonUrgent(h), timeoutMs: 150_000,
     instructions: `Bạn là kỹ sư trưởng ngành dây cáp, điện nhẹ (ELV), BMS, PCCC. Nghiên cứu tài liệu cho một bài kỹ thuật về "${b.keyword}" để kỹ sư thiết kế, giám sát, nhà thầu Việt Nam dùng làm tài liệu tham khảo.
-Tìm tối đa 5 lượt, chủ yếu bằng tiếng Anh, từ khóa ngắn, mỗi lượt một khía cạnh khác nhau (yêu cầu tiêu chuẩn; hướng dẫn lắp đặt của hãng thiết bị; số liệu, công thức; nghiệm thu, xử lý sự cố; quy chuẩn Việt Nam nếu liên quan).
+Tìm tối đa 6 lượt. 5 lượt đầu chủ yếu bằng tiếng Anh, từ khóa ngắn, mỗi lượt một khía cạnh khác nhau (yêu cầu tiêu chuẩn; hướng dẫn lắp đặt của hãng thiết bị; số liệu, công thức; nghiệm thu, xử lý sự cố; quy chuẩn Việt Nam nếu liên quan).
 Ưu tiên nguồn: tổ chức tiêu chuẩn, cơ quan nhà nước, tài liệu kỹ thuật/application note/installation manual của hãng thiết bị (ví dụ TI, ABB, Siemens, Honeywell, Schneider, Trane), hiệp hội ngành, trường đại học. Không dùng blog bán hàng, hãng cáp Việt Nam, mạng xã hội, quy định riêng của một thành phố/hạt nước ngoài.
 Tiêu chuẩn phải là bản ĐANG HIỆU LỰC: chủ đề có tiêu chuẩn/quy chuẩn Việt Nam thì dành ít nhất một lượt tìm bản mới nhất; bản cũ đã bị thay thì không lấy số liệu. Ưu tiên tài liệu của hãng thiết bị đang dùng nhiều ở Việt Nam.
 Trả về:
@@ -80,6 +85,7 @@ Trả về:
 - acceptance: phép đo nghiệm thu, giá trị đạt bằng số, không đạt thì nghi gì trước.
 - mistakes: lỗi thi công hoặc điều người trong nghề hay hiểu sai, kèm giải thích đúng.
 - questions: 3–5 câu hỏi thật của kỹ sư về chủ đề này.
+- serp (lượt tìm thứ 6, đúng cụm "${b.keyword}" bằng tiếng Việt như người dùng Google ở Việt Nam): top = 5–8 bài tiếng Việt đang đứng đầu (title, url chép đúng); questions = câu người tìm hay hỏi mà các bài này trả lời hoặc bỏ sót; gaps = điều kỹ sư cần mà các bài này còn thiếu hoặc nói sai/chung chung. Chỉ để chọn góc viết: không lấy số liệu từ các bài này, không đổi chủ đề.
 Viết gọn: standards ≤6, formulas ≤5, acceptance ≤8, mistakes ≤6, mỗi mục ≤35 từ. Giữa các lượt tìm không viết bình luận.${business ? "\nĐây là bài cho đại lý/nhà phân phối: thay phần công thức và nghiệm thu bằng số liệu thị trường, tiêu chí chọn nguồn hàng, hồ sơ pháp lý sản phẩm, rủi ro tồn kho." : ""}${b.ceo_note ? `\nYÊU CẦU CỦA CEO cho bài này: ${b.ceo_note}` : ""}`,
     data: { keyword: b.keyword, audience: b.audience, outline: b.outline },
     schema: Out, toolName: "article_research",
