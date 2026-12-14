@@ -55,7 +55,8 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   if (process.env.PAPERCLIP_AGENT_IDS) await step("paperclip_links", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await ensureAgentLinks(id); return n; }, 0);
   // V3: khi Paperclip giữ nhịp, KMC không lập lịch/kế hoạch nữa — chỉ thực thi hàng đợi (không có hai bộ điều phối cùng lúc).
   const kmcPlans = await step("planner", async () => { for (const id of await defaultOrgIds()) if ((await currentPlanner(id)) === "paperclip") return false; return true; }, true);
-  const schedules = kmcPlans ? await step("schedules", () => fireSchedules(), 0) : 0;
+  // Paperclip giữ nhịp: KMC chỉ bắn các lịch tự giữ (_kmc_owned) mà Paperclip không có routine.
+  const schedules = await step("schedules", () => fireSchedules(new Date(), { onlyKmcOwned: !kmcPlans }), 0);
   const outbox = await step("outbox", dispatchAllOutboxes, 0);
   const b = await step("batch", batchWork, { submitted: 0, completed: 0 });
   const synced = await step("google_sync", async () => {
