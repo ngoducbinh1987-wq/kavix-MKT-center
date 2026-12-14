@@ -41,7 +41,8 @@ Anh Giang chưa có tài khoản KMC → tạo ở Cài đặt → Người dùn
 ## Chỉ số tự cập nhật (CEO 14/12/2026 22:23) — `src/pricing/indices.ts`
 - Tỷ giá: giá **bán** USD Vietcombank theo ngày (`vietcombank.com.vn/api/exchangerates?date=`), chuỗi `fx_usd_vnd`. Giá USD đổi theo tỷ giá ngày tính.
 - Đồng LME: bình quân tháng Cash-Settlement (bảng công khai Westmetall), chuỗi `copper_lme`, chỉ tháng đã khép.
-- Đồng SMM: không có nguồn công khai miễn phí → nhập tay có nguồn (`copper_smm`, bình quân tháng).
+- Đồng LME giao ngay (Cash-Settlement theo ngày, Westmetall) kèm tỷ giá VCB cùng ngày — Hotion dùng (CEO 14/12 22:42).
+- Đồng SMM: không có nguồn công khai miễn phí → không dùng tự động.
 - Chạy: worker phút 07 mỗi giờ đến khi thành công trong ngày; và ngay trước khi bấm Tính lại / Xác nhận chứng từ. Chỉ bổ sung số thiếu, không ghi đè số nhập tay; nguồn lỗi → ghi lỗi, không ghi 0.
 - Cấp chịu lửa: trên 120 phút (vd F180) đã xác nhận = đủ nền F120 với Việt Hàn/Hotion; SPL vẫn chỉ dòng 120PH; dưới 120 phút loại.
 - 0061 sửa lỗi 0060: hủy/thay chỉ số và đóng quy tắc cũ báo lỗi `updated_at`.
