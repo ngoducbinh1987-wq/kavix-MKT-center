@@ -13,6 +13,7 @@ import { loadSeoSignals, proposeSeoKeywords } from "./research_director";
 import { activeLessons } from "@/core/engine/learning";
 import { conflictFindings, openConflicts } from "@/core/catalog/v3";
 import { performanceLessons } from "@/core/performance";
+import { classifyPillar, pillarsByDeficit, recentMix, readerGroup, takePlanItem, PILLARS, READER_LABEL, TOPIC_BANK, articleTag, type Pillar, type ReaderGroup } from "@/core/pillars";
 
 interface InventoryPage { url: string; title: string }
 async function inventory(c: PoolClient): Promise<{ urls: string[]; pages: InventoryPage[] }> {
@@ -45,6 +46,8 @@ export interface ContentBrief {
   /** Existing pages/articles close to this topic: A04 must take a different angle, may link to the pages. */
   related?: string[];
   internal_links?: { title: string; url: string }[];
+  /** CEO 14/12/2026: trụ cột (dòng sản phẩm) và nhóm người đọc của bài. */
+  pillar?: Pillar | null; pillar_label?: string | null; reader?: ReaderGroup | null; reader_label?: string | null;
 }
 
 const BriefOutline = z.object({ outline: z.array(z.string()).min(3).max(10), notes: z.string().optional() });
@@ -55,18 +58,50 @@ export const a03Brief: Handler = async (h) => {
   let keyword = (inp.keyword ?? "").trim();
   let audience = inp.audience ?? "nha_thau";
   const picked: string[] = [];
+  let pillar: Pillar | null = null;
+  const ceoTopic = (inp as { priority?: string }).priority === "ceo" || !!inp.ceo_note;
+  if (!keyword) {
+    // CEO 14/12/2026: lấy chủ đề từ kế hoạch tháng CEO đã duyệt trước; không có thì tự chọn trong đúng trụ cột đang thiếu (60/20/20).
+    const fromPlan = await h.db((c) => takePlanItem(c, h.orgId, h.task.root_id));
+    if (fromPlan) {
+      keyword = fromPlan.keyword; audience = inp.audience ?? fromPlan.audience; pillar = fromPlan.pillar;
+      picked.push(`A03 lấy chủ đề từ kế hoạch tháng CEO đã duyệt: "${keyword}" (${PILLARS[fromPlan.pillar].label}).`);
+    }
+  }
   if (!keyword) {
     // Proactive: choose the keyword from real search data / approved product lines instead of stopping.
     const sig = await h.db(loadSeoSignals);
-    const p = proposeSeoKeywords(String((inp as { request?: string }).request ?? ""), sig);
+    const order = pillarsByDeficit(await h.db((c) => recentMix(c)));
+    const p0 = proposeSeoKeywords(String((inp as { request?: string }).request ?? ""), sig);
+    // Chỉ nhận từ khóa đúng trụ cột, ưu tiên trụ cột đang thiếu nhiều nhất; không có thì lấy từ ngân hàng chủ đề của trụ cột đó.
+    const inPillar = (k: string, pl: Pillar) => classifyPillar(k) === pl;
+    const taken = (k: string) => sig.existingKeywords.some((x) => similarTopic(x, k));
+    let chosen: { keyword: string; audience: string; source: string } | null = null;
+    for (const pl of order) {
+      const c1 = [p0.run, ...p0.alternatives].find((x) => x && inPillar(x.keyword, pl) && !taken(x.keyword));
+      const c2 = TOPIC_BANK.find((t) => t.pillar === pl && !taken(t.keyword));
+      const hit = c1 ? { keyword: c1.keyword, audience: c1.audience === "chu_nha" ? "nha_thau" : c1.audience, source: c1.source } : c2 ? { keyword: c2.keyword, audience: c2.audience, source: "ngân hàng chủ đề theo dòng sản phẩm" } : null;
+      if (hit) { chosen = hit; pillar = pl; break; }
+    }
+    const p = chosen ? { run: chosen, alternatives: p0.alternatives, notes: p0.notes } : { run: null, alternatives: p0.alternatives, notes: p0.notes };
     if (!p.run) {
       return out({ status: "blocked", summary: `Chưa có từ khóa và chưa chọn được từ khóa viết được ngay. ${p.notes.join(" ")}`.trim(), missing_inputs: ["Từ khóa mục tiêu"],
         proposed_actions: p.alternatives.map((a) => ({ type: "create_task", owner_role: "ceo", due_in_hours: 72, description: `Viết bài SEO "${a.keyword}" — ${a.source}.` })) });
     }
     keyword = p.run.keyword;
     audience = inp.audience ?? p.run.audience;
-    picked.push(`A03 tự chọn từ khóa "${keyword}" (${p.run.source}).`);
+    picked.push(`A03 tự chọn từ khóa "${keyword}" (${p.run.source}) — trụ cột đang thiếu: ${PILLARS[pillar!].label}.`);
   }
+  // Hàng rào trụ cột: bài phải gắn 1 dòng sản phẩm + 1 nhóm người đọc. Chủ đề CEO tự giao thì vẫn viết, ghi cảnh báo.
+  pillar = pillar ?? classifyPillar(`${keyword} ${inp.product_sku ?? ""}`);
+  if (!pillar && !ceoTopic) {
+    return out({ status: "blocked", summary: `Chủ đề "${keyword}" không gắn được với dòng sản phẩm KAVIX nào (F120/PCCC, CTRL/BMS, HOMESAFE/nhà máy) — không viết để tránh lạc khỏi nội dung cốt lõi.`,
+      warnings: ["CEO 14/12/2026: mỗi bài phải gắn 1 dòng sản phẩm và 1 nhóm người đọc"],
+      proposed_actions: [{ type: "update_brief", owner_role: "marketing", due_in_hours: 48, description: `Đổi từ khóa "${keyword}" sang chủ đề đúng dòng sản phẩm, hoặc CEO giao chủ đề này trực tiếp.` }] });
+  }
+  if (audience === "chu_nha") audience = "nha_thau";
+  const reader = pillar ? readerGroup(audience, pillar) : null;
+  if (!pillar) picked.push(`Chủ đề CEO giao "${keyword}" không thuộc trụ cột nào — vẫn viết theo yêu cầu CEO.`);
   const intent = inp.intent ?? classifyIntent(keyword);
 
   const prep = await h.db(async (c) => {
@@ -93,7 +128,7 @@ export const a03Brief: Handler = async (h) => {
     : { text: "Nhận báo giá KAVIX", url: pick(/bao-gia/) ?? pick(/lien-he/) };
   // V2.2: gắn mã đo của chiến dịch SEO đang chạy vào link CTA → lead từ form được gắn đúng chiến dịch (đo Campaign → Lead → Doanh thu).
   const camp = await h.db(async (c) => (await c.query("select utm_campaign from kmc.campaigns where status = 'active' and channel = 'seo' and utm_campaign is not null order by created_at desc limit 1")).rows[0]?.utm_campaign as string | undefined);
-  const cta = { ...cta0, url: withUtm(cta0.url, camp) };
+  const cta = { ...cta0, url: withArticleTag(withUtm(cta0.url, camp), keyword) };
   let target = inp.target_url ?? null;
   const warnings: string[] = [];
   if (target && !prep.inv.urls.includes(target)) warnings.push(`URL đích ${target} không có trong danh mục trang đã xác minh`);
@@ -121,6 +156,7 @@ export const a03Brief: Handler = async (h) => {
     approved_claims: prep.usable.map((x) => ({ id: x.id, code: x.code, statement: x.statement })),
     pending_claims: prep.pending, cannibalization: prep.cann,
     ceo_note: inp.ceo_note ?? null, related: prep.related, internal_links: prep.links,
+    pillar, pillar_label: pillar ? PILLARS[pillar].label : null, reader: reader, reader_label: reader ? READER_LABEL[reader] : null,
   };
   const aid = await h.db((c) => saveArtifact(c, h, "content_brief", `Brief: ${keyword}`, brief));
   const missing = [];
@@ -268,7 +304,7 @@ export const a04Draft: Handler = async (h) => {
     instructions: `Viết bài tiếng Việt (markdown, ${expert ? (profile === "technical" ? "1.800–2.600 từ" : "1.200–1.800 từ") : "800–1200 từ"}) theo brief. Thông tin sản phẩm KAVIX chỉ dùng claim đã duyệt ở trên, ghi đúng id vào claim_ids (id chỉ nằm ở claim_ids, không viết trong bài).${expert ? "" : " Không nêu tiêu chuẩn/chứng nhận nào khác."} Không nêu giá/chiết khấu/thời gian giao hàng. Không dùng từ tuyệt đối. Chỉ dùng link trong allowed_links. Kết thúc bằng CTA.
 ${PUBLIC_WRITING}${expert ? `\n${EXPERT_WRITING}` : ""}
 Chất lượng:
-- outline chỉ là gợi ý. Tự lập dàn ý riêng cho đúng câu hỏi của người tìm; không dùng khuôn "Nhu cầu – Dòng sản phẩm – Hồ sơ – Quy trình báo giá" lặp giữa các bài.
+${b.pillar_label ? `- TRỤ CỘT: bài thuộc dòng ${b.pillar_label}, viết cho ${b.reader_label}. Ví dụ, tình huống và phần sản phẩm bám đúng dòng và nhóm người đọc này; không lan sang dòng sản phẩm hoặc nhóm khách khác.\n` : ""}${expert && pack?.serp && (pack.serp.questions.length || pack.serp.gaps.length) ? `- research.serp là các bài đang đứng đầu Google cho từ khóa này: bài phải trả lời các câu trong serp.questions và lấp các chỗ thiếu trong serp.gaps để hơn các bài đó. Không chép, không lấy số liệu từ các bài này, không đổi chủ đề.\n` : ""}- outline chỉ là gợi ý. Tự lập dàn ý riêng cho đúng câu hỏi của người tìm; không dùng khuôn "Nhu cầu – Dòng sản phẩm – Hồ sơ – Quy trình báo giá" lặp giữa các bài.
 - Kiến thức ngành phổ thông, đúng và ổn định (ví dụ PVC cháy sinh khí HCl, cách đi tuyến cáp) được viết thẳng, không cần claim. Chỉ thông số, kết quả thử nghiệm, chứng nhận của sản phẩm KAVIX mới phải lấy từ claim hoặc knowledge.
 - Nói về sản phẩm KAVIX gọn trong một mục; không nhắc lại số phiếu thử nghiệm nhiều lần.
 - Đoạn mở đầu (2–3 câu) trả lời thẳng điều người tìm "${b.keyword}" cần biết, có từ khóa. Từ khóa có ở tiêu đề, đoạn mở đầu và một thẻ ##. Không dùng thẻ # trong thân bài.
@@ -473,6 +509,12 @@ export function qaDelta(prevBody: string, body: string, prevFindings: Finding[])
 }
 
 /** Gắn utm_source/medium/campaign vào link nội bộ (giữ nguyên nếu không có chiến dịch hoặc link đã có tham số). */
+/** Gắn mã bài vào link CTA (utm_content) để lead từ form tính được về đúng bài (học từ số liệu, CEO 14/12/2026). */
+export function withArticleTag(url: string | null, keyword: string): string | null {
+  if (!url || /[?&]utm_content=/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}utm_content=${articleTag(keyword)}`;
+}
+
 export function withUtm(url: string | null, campaign: string | undefined): string | null {
   if (!url || !campaign || url.includes("?")) return url;
   return `${url}?utm_source=kavix.vn&utm_medium=seo_article&utm_campaign=${encodeURIComponent(campaign)}`;
@@ -539,6 +581,9 @@ export const a10ContentQa: Handler = async (h) => {
     });
     const isExpert = prep.v.meta?.standard === EXPERT_STANDARD;
     const research = isExpert ? (await h.db((c) => runArtifact<ResearchPack>(c, h, "article_research")))?.body ?? null : null;
+    // CEO 14/12/2026: bài phải bám đúng dòng sản phẩm + nhóm người đọc của brief.
+    const focus = (await h.db((c) => runArtifact<ContentBrief>(c, h, "content_brief")))?.body ?? null;
+    const focusRule = focus?.pillar_label ? ` (6) nội dung chính lệch khỏi dòng sản phẩm "${focus.pillar_label}" hoặc nhóm người đọc "${focus.reader_label}" của bài (ví dụ bài F120 cho nhà thầu PCCC mà phần lớn nói về dây dân dụng cho chủ nhà).` : "";
     const delta = ref.prev ? qaDelta(ref.prev.body, prep.v.body, ref.prev.findings) : null;
     const claimsData = prep.claims.filter((x) => prep.v.claim_ids.includes(x.id)).map((x) => ({ id: x.id, statement: x.statement }));
     const ai = delta ? await h.llm<z.infer<typeof AiReview>>({
@@ -553,7 +598,7 @@ Tối đa 4 vấn đề; message ≤40 từ, excerpt ≤20 từ (chép đúng t�
       instructions: `Rà soát bài sẽ đăng công khai trên kavix.vn. Chỉ liệt kê vấn đề, không viết lại bài, không liệt kê điểm đã đạt.
 Đã được kiểm tra, KHÔNG nêu lại: claims (Kỹ thuật/CEO đã đối chiếu phiếu gốc — coi là đúng, kể cả ngày, số phiếu); verified_urls (link có thật); có CTA; claim_id (không hiện trong bài).
 approved_documents là tài liệu KAVIX đã duyệt: thông số có trong đó được phép dùng.
-severity "fail" CHỈ khi: (1) câu trái với claim hoặc tài liệu; (2) nêu thông số, kết quả thử nghiệm, chứng nhận của KAVIX không có trong claims/approved_documents; (3) suy rộng kết quả thử nghiệm sang mã/dòng khác; (4) sai kiến thức kỹ thuật điện rõ ràng; (5) câu chữ nội bộ lọt vào bài (claim, SKU đã duyệt, suy luận, thiếu dữ liệu, cần xác minh). Kiến thức ngành phổ thông không cần nguồn. Mọi góp ý khác là "warn".
+severity "fail" CHỈ khi: (1) câu trái với claim hoặc tài liệu; (2) nêu thông số, kết quả thử nghiệm, chứng nhận của KAVIX không có trong claims/approved_documents; (3) suy rộng kết quả thử nghiệm sang mã/dòng khác; (4) sai kiến thức kỹ thuật điện rõ ràng; (5) câu chữ nội bộ lọt vào bài (claim, SKU đã duyệt, suy luận, thiếu dữ liệu, cần xác minh);${focusRule} Kiến thức ngành phổ thông không cần nguồn. Mọi góp ý khác là "warn".
 Tối đa 6 vấn đề quan trọng nhất; mỗi message tối đa 40 từ, excerpt tối đa 20 từ. Không có vấn đề thì trả findings rỗng.${isExpert ? `\n${EXPERT_REVIEW}\nresearch.sources không cùng số với [n] trong bài; đối chiếu theo nội dung, không theo số. Tài liệu tham khảo cuối bài do hệ thống dựng: không nêu lỗi về nó.` : ""}`,
       data: { title: prep.v.title, body: isExpert ? stripReferences(prep.v.body) : prep.v.body, ...(research ? { research: { facts: research.facts.map((x) => x.statement), standards: research.standards } } : {}), verified_urls: ref.verified_urls, approved_documents: ref.docs.map((k) => ({ title: k.title, text: k.text })), claims: claimsData },
       schema: AiReview, toolName: "qa_review", mock: () => ({ findings: [] }),

@@ -7,7 +7,7 @@ import { killSwitchActive } from "./control";
 import { latestVersion } from "./content";
 import { createWorkflowRun, requeueBlockedByClaim, WORKFLOWS } from "./workflows";
 
-export type ActionType = "publish_website" | "publish_social" | "outreach" | "claim_new" | "seo_change" | "ads_change" | "price_commit" | "send_external" | "run_plan" | "escalation" | "tech_proposal";
+export type ActionType = "publish_website" | "publish_social" | "outreach" | "claim_new" | "seo_change" | "ads_change" | "price_commit" | "send_external" | "run_plan" | "escalation" | "tech_proposal" | "content_plan";
 
 export interface ApprovalRequest {
   orgId: string;
@@ -159,6 +159,11 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
       `insert into kmc.knowledge_docs (org_id, doc_type, title, body_text, source_ref, status, hash, uploaded_by, approved_by, approved_at, effective_from)
        values ($1,'tech_note',$2,$3,$4,'approved',$5,'agent:A11',$6,now(),current_date) on conflict (org_id, source_ref, version) do nothing`,
       [who.orgId, `CEO duyệt: ${sc.proposal?.title ?? "phương án kỹ thuật"}`.slice(0, 200), body, `tech_proposal:${approvalId}`, sha256(body), who.userId]);
+  }
+  if (ap.action_type === "content_plan") {
+    // CEO 14/12/2026: kế hoạch chủ đề web tháng do A01 lập — duyệt thì lịch viết bài lấy chủ đề từ đây; từ chối thì A01 lập lại, bỏ các chủ đề này.
+    const { onPlanDecision } = await import("./pillars");
+    await onPlanDecision(c, who.orgId, approvalId, decision, note);
   }
   if (ap.target_type === "company" && ap.action_type === "outreach" && decision === "approved") {
     await c.query("update kmc.companies set outreach_approved = true where id = $1", [ap.target_id]);
