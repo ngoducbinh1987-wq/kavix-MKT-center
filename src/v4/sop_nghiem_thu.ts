@@ -108,7 +108,13 @@ export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
         sql: `select round(sum(c.cost_vnd)) gia_tri, coalesce(sum(c.cost_vnd), 0) <= coalesce((select b.limit_amount from kmc.budgets b where b.scope = 'ai:month' and b.approved_by is not null order by b.period_start desc limit 1), 450000) dat from kmc.llm_calls c where c.created_at >= date_trunc('month', now())` },
       { tieu_chi: "Có báo cáo ngân sách tuần (nhiệm vụ SOP-07 COMPLETED có bằng chứng)", ky: "30 ngày", dat_khi: "≥ 1, 0 thiếu bằng chứng", sql: doneNoEvidence("SOP-07") },
     ],
-    rollback: [{ khi: "Báo cáo chi sai số", ai: "A01", han: "trong 24 giờ", lam: "Nhiệm vụ SOP-07 sửa, ghi cả số cũ và số đúng kèm nguồn, mốc synced_at", bao: "CEO" }],
+    rollback: [
+      { khi: "Báo cáo chi sai số", ai: "A01", han: "trong 24 giờ", lam: "Nhiệm vụ SOP-07 sửa, ghi cả số cũ và số đúng kèm nguồn, mốc synced_at", bao: "CEO" },
+      { khi: "Lượt gọi AI bị nhà cung cấp từ chối sau khi đã đặt chỗ ngân sách", ai: "Hệ thống (gateway gọi kmc.release_budget)", han: "ngay khi lượt gọi kết thúc",
+        lam: "Trả khoản đặt chỗ: budgets.reserved giảm, cost_reservations.status = 'released' + settled_at (bản ghi xác nhận đã hoàn trả)", bao: "không" },
+      { khi: "Lượt gọi AI lỗi giữa chừng, không rõ đã tính tiền chưa", ai: "Hệ thống đánh dấu; Admin đối soát", han: "Admin đối soát trong ngày làm việc",
+        lam: "cost_reservations.status = 'unknown' (settle_budget null) → chặn chi tiếp trên trần đó (BUDGET_COST_UNKNOWN) tới khi đối soát xong", bao: "CEO/Admin (thông báo 'AI tạm dừng: cần xác nhận chi phí')" },
+    ],
     thu_lai: [{ loi: "Số chi nền tảng chưa đồng bộ", lan: 0, cach_phut: 0, bao_khi: "Ghi 'chưa xác định' + synced_at, không báo riêng" }],
   },
   "SOP-08": {
