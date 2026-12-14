@@ -111,15 +111,17 @@ export function compactSopEvidence(src: { items: Record<string, unknown>[]; log:
   const ids = new Set(items.map((w) => w.id));
   const reads: Record<string, number> = {};
   const writes: unknown[] = [];
+  const snaps = new Map<string, unknown>(); // kết quả đọc số liệu gần nhất theo công cụ (đã lưu bởi hệ thống)
   for (const t of src.tools) {
     const name = String(t.tool ?? "");
-    if (WRITE_TOOLS.test(name) || t.loi) writes.push({ luc: t.created_at, cong_cu: name, ket_qua: t.result, loi: t.loi ?? null, bang_chung: clip(t.bang_chung, 300) });
+    if (WRITE_TOOLS.test(name) || t.loi) writes.push({ luc: t.created_at, ma: t.ma ?? null, cong_cu: name, ket_qua: t.result, loi: t.loi ?? null, bang_chung: clip(t.bang_chung, 300) });
     else reads[name] = (reads[name] ?? 0) + 1;
+    if (t.ket_qua) snaps.set(name, { luc: t.created_at, ma: t.ma ?? null, ket_qua_rut_gon: clip(t.ket_qua, 1200) });
   }
   return {
     nhiem_vu: items.map((w) => ({ ...w, plan: clip(w.plan, 600), evidence: clip(w.evidence, 900), acceptance_criteria: clip(w.acceptance_criteria, 600) })),
     nhat_ky: src.log.filter((l) => ids.has(l.work_item_id)).map((l) => ({ work_item_id: l.work_item_id, tu: l.from_state, den: l.to_state, ai: l.actor, luc: l.created_at, ghi_chu: l.note ? clip(l.note, 160) : null })),
-    ket_qua_cong_cu: { ghi: writes.slice(0, 40), doc_so_lan: reads },
+    ket_qua_cong_cu: { ghi: writes.slice(0, 40), doc_so_lan: reads, doc_so_lieu: [...snaps.values()] },
     dau_ra_thuc_te: src.outputs,
     kiem_soat_truoc: src.findings.filter((f) => ids.has(f.work_item_id)).slice(-3).map((f) => ({ work_item_id: f.work_item_id, verdict: f.verdict, severity: f.severity, luc: f.created_at, tom_tat: clip(f.findings, 500) })),
   };
@@ -141,7 +143,7 @@ export async function auditSop(orgId: string, sopId: string, code: import("./sop
     const cfg = (await c.query("select * from kmc.agent_configs where agent_id = 'A12' and is_current")).rows[0] as AgentConfigRow | undefined;
     // Kết quả công cụ do HỆ THỐNG ghi (audit_logs), không phải lời kể của A01: trong khung thời gian các nhiệm vụ của SOP.
     const tools = ids.length ? (await c.query(
-      `select a.created_at, a.result, a.detail->>'tool' tool, a.detail->>'error' loi, left((a.detail->'evidence')::text, 600) bang_chung
+      `select a.created_at, a.result, a.detail->>'tool' tool, a.detail->>'ma' ma, a.detail->>'error' loi, left((a.detail->'evidence')::text, 600) bang_chung, a.detail->>'ket_qua_rut_gon' ket_qua
          from kmc.audit_logs a
         where a.action = 'v4.a01.tool'
           and exists (select 1 from kmc.work_items w where w.id = any($1)
