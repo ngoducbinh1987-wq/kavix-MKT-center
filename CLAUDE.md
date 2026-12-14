@@ -11,6 +11,9 @@
 ## Bảng giá Kavix + So sánh F120 (branch claude/project-thread-nm5dir)
 - Thiết kế, quyền, cách nhập: `docs/pricing/README.md`. Migration 0060. Dữ liệu đối thủ chỉ cho ID trong `kmc.pricing_access` (intel), không vào Sales AI.
 
+## AI Video Studio (branch claude/project-thread-pvvdhe)
+- Thiết kế, cài VPS, kiểm thử: `docs/video/README.md`; quyết định `docs/video/DECISIONS.md`; E2E `docs/video/EVIDENCE_E2E.md`. Migration 0070. Code `src/video/*`, kit `video/kit`, worker `deploy/video`.
+
 ## Quy tắc bắt buộc
 - Trao đổi tiếng Việt, ngắn. Không bịa số liệu, thông số, chứng nhận; thiếu dữ liệu ghi "chưa xác định"/N/A, không thay bằng 0.
 - Không merge vào `dev`/production, không deploy, không phát sinh chi phí, không đổi kiến trúc đã chốt khi CEO chưa duyệt.

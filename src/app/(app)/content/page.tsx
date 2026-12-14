@@ -19,6 +19,7 @@ export default async function ContentPage({ searchParams }: { searchParams: SP }
       <Flash sp={sp} />
       <PageHead title="Content Studio" sub="Brief → nháp → QA → duyệt đúng phiên bản → bản nháp WordPress. Không đăng live tự động.">
         <Link className="btn small" href="/content/hieu-qua">Hiệu quả bài đăng</Link>
+        <Link className="btn small" href="/content/video">AI Video Studio</Link>
         <Link className="btn small primary" href="/tasks">+ Bài mới (W03)</Link>
       </PageHead>
       <section className="card">
