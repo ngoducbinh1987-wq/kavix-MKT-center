@@ -4,7 +4,7 @@
 import type { PoolClient } from "pg";
 import { AppError, sha256 } from "@/lib/util";
 import {
-  COMPETITORS, COMPETITOR_NAME, FORMULA_VERSION, SCOPE_SECTIONS, computeLine, pickLatest, ruleAt, weekStartOf, addDays, normalizeCompetitor,
+  COMPETITORS, COMPETITOR_NAME, FORMULA_VERSION, SCOPE_SECTIONS, computeLine, pickLatest, ruleAt, fireClass, weekStartOf, addDays, normalizeCompetitor,
   type Competitor, type Doc, type Index, type KavixPrice, type Line, type Material, type Result, type Rule, type SkuSpec,
 } from "./f120";
 
@@ -328,6 +328,33 @@ export async function runComparison(c: PoolClient, orgId: string, o: { week?: st
     [runId, out.errors.length ? "partial" : "ok", JSON.stringify({ written: out.written, unchanged: out.unchanged, retired: out.retired, skus: scope.length }), JSON.stringify(out.errors)]);
   await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1, kmc.current_actor(), 'pricing_f120.run', 'price_comparison_run', $2, $3)",
     [orgId, runId, JSON.stringify({ week, trigger: o.trigger, written: out.written, unchanged: out.unchanged, retired: out.retired, errors: out.errors.length })]);
+  return out;
+}
+
+/** SPL dòng 30PH (dưới F120): chỉ để THAM KHẢO trên bảng ma trận (CEO 14/12/2026 23:44). Tính cùng công thức nội suy,
+ *  không lưu vào kết quả so sánh, không bao giờ là chênh lệch chính thức. Trả giá thị trường theo SKU. */
+export async function splLowerFireRef(c: PoolClient, calcDate: string): Promise<{ sku: string; market: number | null; line_id: string; spec: string; fire: string }[]> {
+  const scope = await f120Scope(c);
+  const docs = (await c.query(`select ${DOC_COLS} from kmc.competitor_docs where status = 'confirmed' and competitor = 'spl' and issued_on <= $1 order by issued_on desc`, [calcDate])).rows.map(D);
+  if (!docs.length) return [];
+  const raw = (await c.query("select * from kmc.competitor_quote_lines where doc_id = any($1::uuid[])", [docs.map((d) => d.id)])).rows;
+  const lines = raw.map(L);
+  const specOf = new Map(raw.map((r) => [String(r.id), String(r.spec_text)]));
+  const rules = (await c.query(`select id, competitor, to_char(effective_from,'YYYY-MM-DD') effective_from, to_char(effective_to,'YYYY-MM-DD') effective_to, price_kind, factors,
+                                       pass_through, pass_through_confirmed, copper_series, copper_mode from kmc.competitor_rules`)).rows as Rule[];
+  const idx = (await c.query(`select id, series, period_kind, to_char(as_of,'YYYY-MM-DD') as_of, value::float8 value, unit, source from kmc.market_indices
+                               where status = 'active' and as_of <= $1`, [calcDate])).rows as Index[];
+  const out: { sku: string; market: number | null; line_id: string; spec: string; fire: string }[] = [];
+  for (const sku of scope) {
+    for (const d of docs) {
+      const l = lines.find((x) => x.doc_id === d.id && x.kavix_sku === sku.sku && x.cores === sku.cores && x.section_mm2 === sku.section_mm2 && x.shielded === sku.shielded
+        && fireClass(x.fire_rating) === "other");
+      if (!l) continue;
+      const r = computeLine({ sku, comp: "spl", doc: d, line: l, rule: ruleAt(rules, "spl", calcDate), idx, calcDate, kavix: null, f120: false });
+      out.push({ sku: sku.sku, market: r.market_low, line_id: l.id, spec: specOf.get(l.id) ?? "", fire: l.fire_rating ?? "" });
+      break;
+    }
+  }
   return out;
 }
 

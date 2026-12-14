@@ -10,7 +10,7 @@ import {
 } from "@/pricing/f120";
 import {
   createKavixDraft, setKavixStatus, createDoc, upsertLine, confirmDoc, addIndex, runComparison, scheduledRun, scheduleDue, assertIntel, pricingAccess,
-  comparisonRows, kavixPriceAt, voidDoc, SYSTEM_ACTOR, toCsv, dataChangedRun, type LineInput,
+  comparisonRows, kavixPriceAt, voidDoc, SYSTEM_ACTOR, toCsv, dataChangedRun, splLowerFireRef, type LineInput,
 } from "@/pricing/store";
 import { loadPolicies, computeQuote } from "@/v41/pricing";
 import { fillSizes, piecewiseAt } from "@/pricing/f120";
@@ -232,6 +232,7 @@ describe("Quyền dữ liệu đối thủ: chỉ Bình + Giang theo ID", () => 
     await web(giang, (c) => confirmDoc(c, g, vh));
     const spl = await web(giang, (c) => createDoc(c, g, { competitor: "SLP", title: "SPL", issued_on: "2026-11-20", currency: "VND", vat_included: false, vat_rate: null, source_kind: "manual", copper_series: "copper_smm", copper_mode: "spot" }));
     await web(giang, (c) => upsertLine(c, g, spl, null, { ...L0, price_kind: "sale", raw_price: 20000, fire_rating: "120PH", fire_confirmed: false }));
+    await web(giang, (c) => upsertLine(c, g, spl, null, { ...L0, spec_text: "2x1.5 30PH", price_kind: "sale", raw_price: 18000, fire_rating: "30PH", fire_confirmed: false }));
     await web(giang, (c) => confirmDoc(c, g, spl));
     const ho = await web(binh, (c) => createDoc(c, V(binh), { competitor: "Hottion", title: "Hotion EXW", issued_on: "2026-11-01", currency: "USD", vat_included: false, vat_rate: null, source_kind: "manual" }));
     await web(binh, (c) => upsertLine(c, V(binh), ho, null, { ...L0, price_kind: "exw", raw_price: 250, price_unit: "roll", m_per_roll: 500, fire_rating: null, fire_confirmed: false }));
@@ -252,6 +253,12 @@ describe("Quyền dữ liệu đối thủ: chỉ Bình + Giang theo ID", () => 
     expect(by("spl")[0].status).toBe("ok"); expect(Number(by("spl")[0].market_low)).toBe(20000);
     expect(by("hotion")[0].status).toBe("pending_f120"); expect(Math.round(Number(by("hotion")[0].market_low))).toBe(13519); // 250/500 × 25.000 × 1,0815
     expect(by("hotion")[0].diff_vnd_low).toBeNull();
+    // SPL 30PH: chỉ tham khảo trên bảng ma trận, không vào kết quả so sánh; Sales không đọc được
+    expect(by("spl").length).toBe(1);
+    const ref = await web(binh, (c) => splLowerFireRef(c, TODAY));
+    expect(ref.find((x) => x.sku === "F120-KV15U2LZ")?.fire).toBe("30PH");
+    expect(Number(ref.find((x) => x.sku === "F120-KV15U2LZ")?.market)).toBeGreaterThan(0);
+    expect(await web(sales, (c) => splLowerFireRef(c, TODAY))).toEqual([]);
     // SKU chưa có giá Kavix duyệt
     expect(rows.filter((r) => r.kavix_sku === "F120-KV15S2LZ").length).toBe(0);
     expect(await web(binh, (c) => kavixPriceAt(c, "F120-KV15S2LZ", TODAY))).toBeNull();
@@ -291,7 +298,7 @@ describe("Chạy tuần: idempotent, có lịch sử, lỗi không ghi đè", ()
   });
   it("lỗi một SKU/nguồn không ghi đè kết quả hợp lệ; hủy chứng từ → hạ khỏi hiện tại, giữ lịch sử", async () => {
     await asOwner(orgId, (c) => c.query("alter table kmc.competitor_quote_lines disable trigger competitor_lines_log").then(() =>
-      c.query("update kmc.competitor_quote_lines set materials = '[null]' where price_kind = 'sale'")).then(() => c.query("alter table kmc.competitor_quote_lines enable trigger competitor_lines_log")));
+      c.query("update kmc.competitor_quote_lines set materials = '[null]' where price_kind = 'sale' and fire_rating = '120PH'")).then(() => c.query("alter table kmc.competitor_quote_lines enable trigger competitor_lines_log")));
     const r = await web(binh, (c) => runComparison(c, orgId, { today: TODAY, trigger: "manual" }));
     expect(r.errors.length).toBe(1); expect(r.errors[0].competitor).toBe("spl");
     const spl = await web(binh, (c) => comparisonRows(c, "2026-12-14", { competitors: ["spl"] }));
