@@ -96,8 +96,10 @@ export async function approveQuote(c: PoolClient, who: Who, quoteId: string) {
   await decideApproval(c, { userId: who.userId, role: who.role, orgId: who.orgId }, q.approval_id, "approved", "Duyệt báo giá", await quoteHash(c, quoteId));
   await c.query("update kmc.quotes set status = 'approved' where id = $1", [quoteId]);
   if (!q.conversation_id) return { quoteId, messageId: null, queued: false };
-  const text = quoteText({ ...q, terms: q.pricing_snapshot?.terms });
   const cv = (await c.query("select channel from kmc.sales_conversations where id = $1", [q.conversation_id])).rows[0];
+  // Zalo cá nhân giai đoạn 1: KMC không gửi; Sales gửi PDF bản đã duyệt từ điện thoại, KMC đối chiếu dấu vân tay khi nhận được tin.
+  if (cv.channel === "zalo") return { quoteId, messageId: null, queued: false, reason: "Zalo: Sales gửi PDF bản đã duyệt từ điện thoại" };
+  const text = quoteText({ ...q, terms: q.pricing_snapshot?.terms });
   const mid = (await c.query(
     `insert into kmc.sales_messages (org_id, conversation_id, direction, author_kind, author_ref, body, status, quote_id, commercial)
      values ($1,$2,'out','system','quote:' || $3,$4,'pending_approval',$5,true) returning id`, [who.orgId, q.conversation_id, q.quote_ref, text, quoteId])).rows[0].id as string;
