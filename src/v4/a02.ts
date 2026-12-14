@@ -101,6 +101,30 @@ export const SopVerdict = z.object({
 export type SopVerdict = z.infer<typeof SopVerdict>;
 export interface SopAcceptance { sop_id: string; tong: number; diem: Record<string, number>; verdict: SopVerdict["verdict"] | "UNAVAILABLE"; findingId: string; reason?: string }
 
+const clip = (x: unknown, n: number) => { const t = typeof x === "string" ? x : JSON.stringify(x ?? null); return t.length > n ? `${t.slice(0, n)}…(cắt)` : t; };
+// tao_nhiem_vu/chuyen_trang_thai đã có trong nhat_ky (DB ghi) nên chỉ đếm, không nhắc lại.
+const WRITE_TOOLS = /^(xin_|xu_ly_|cap_nhat_|giao_|quang_cao|chay_lai|dung_viec|ghi_nho|danh_gia)/;
+/** Rút gọn dữ liệu nghiệm thu SOP cho vừa ngữ cảnh A12 (14/12/2026: SOP-03, SOP-07 vượt 12.000 token). Giữ đủ chứng cứ:
+ *  4 nhiệm vụ gần nhất (bằng chứng cắt 900 ký tự), nhật ký chuyển trạng thái, công cụ GHI kèm bằng chứng, công cụ ĐỌC chỉ đếm số lần. */
+export function compactSopEvidence(src: { items: Record<string, unknown>[]; log: Record<string, unknown>[]; findings: Record<string, unknown>[]; tools: Record<string, unknown>[]; outputs: unknown[] }) {
+  const items = src.items.slice(0, 4);
+  const ids = new Set(items.map((w) => w.id));
+  const reads: Record<string, number> = {};
+  const writes: unknown[] = [];
+  for (const t of src.tools) {
+    const name = String(t.tool ?? "");
+    if (WRITE_TOOLS.test(name) || t.loi) writes.push({ luc: t.created_at, cong_cu: name, ket_qua: t.result, loi: t.loi ?? null, bang_chung: clip(t.bang_chung, 300) });
+    else reads[name] = (reads[name] ?? 0) + 1;
+  }
+  return {
+    nhiem_vu: items.map((w) => ({ ...w, plan: clip(w.plan, 600), evidence: clip(w.evidence, 900), acceptance_criteria: clip(w.acceptance_criteria, 600) })),
+    nhat_ky: src.log.filter((l) => ids.has(l.work_item_id)).map((l) => ({ work_item_id: l.work_item_id, tu: l.from_state, den: l.to_state, ai: l.actor, luc: l.created_at, ghi_chu: l.note ? clip(l.note, 160) : null })),
+    ket_qua_cong_cu: { ghi: writes.slice(0, 40), doc_so_lan: reads },
+    dau_ra_thuc_te: src.outputs,
+    kiem_soat_truoc: src.findings.filter((f) => ids.has(f.work_item_id)).slice(-3).map((f) => ({ work_item_id: f.work_item_id, verdict: f.verdict, severity: f.severity, luc: f.created_at, tom_tat: clip(f.findings, 500) })),
+  };
+}
+
 /** Cổng duyệt theo thiết kế V4 (DB trigger v4_work_item_guard chặn bước sai): để A12 không coi APPROVED do A01 ghi là vi phạm khi hợp lệ. */
 const QUY_TAC_CONG = "Luật DB (trigger v4_work_item_guard, A01 không lách được): risk high/critical → APPROVED cần A12 PASS hoặc CEO quyết (ceo_override_by); requires_ceo → chỉ CEO duyệt (ceo_approved_by); A12 BLOCK → chỉ CEO đè; COMPLETED cần bằng chứng + acceptance_met. Ngoài các trường hợp trên (risk low/medium, không cần CEO), A01 tự chuyển PLANNING → APPROVED là hợp lệ, không cần bản ghi duyệt. Chính sách thêm: việc có chi tiền phải xin A12; quảng cáo giảm chi/tạm dừng/phủ định là tu_lam, bật/tăng chi cần phiếu CEO (approvals).";
 
@@ -120,9 +144,9 @@ export async function auditSop(orgId: string, sopId: string, code: import("./sop
       `select a.created_at, a.result, a.detail->>'tool' tool, a.detail->>'error' loi, left((a.detail->'evidence')::text, 600) bang_chung
          from kmc.audit_logs a
         where a.action = 'v4.a01.tool'
-          and a.created_at between (select min(created_at) - interval '30 minutes' from kmc.work_items where id = any($1))
-                               and (select max(updated_at) + interval '10 minutes' from kmc.work_items where id = any($1))
-        order by a.created_at limit 80`, [ids])).rows : [];
+          and exists (select 1 from kmc.work_items w where w.id = any($1)
+                       and a.created_at between w.created_at - interval '5 minutes' and w.updated_at + interval '5 minutes')
+        order by a.created_at limit 80`, [ids.slice(0, 4)])).rows : [];
     // Đầu ra thật trong cùng khung: chỉ số đếm (không gửi dữ liệu khách ra ngoài).
     const outputs: { bang: string; ten: string; so_ban_ghi_moi: number | null }[] = [];
     for (const d of SOP_MAY[sopId]?.dau_ra ?? []) {
@@ -130,8 +154,8 @@ export async function auditSop(orgId: string, sopId: string, code: import("./sop
       try {
         await c.query("savepoint o");
         const n = ids.length ? (await c.query(
-          `select count(*)::int n from kmc.${d.noi_luu} where created_at between (select min(created_at) - interval '30 minutes' from kmc.work_items where id = any($1))
-                                                              and (select max(updated_at) + interval '10 minutes' from kmc.work_items where id = any($1))`, [ids])).rows[0].n : 0;
+          `select count(*)::int n from kmc.${d.noi_luu} t where exists (select 1 from kmc.work_items w where w.id = any($1)
+             and t.created_at between w.created_at - interval '5 minutes' and w.updated_at + interval '5 minutes')`, [ids.slice(0, 4)])).rows[0].n : 0;
         await c.query("release savepoint o");
         outputs.push({ bang: d.noi_luu, ten: d.ten, so_ban_ghi_moi: n });
       } catch {
@@ -149,7 +173,7 @@ export async function auditSop(orgId: string, sopId: string, code: import("./sop
         orgId, taskId: null, maxCostVnd: 3000, config: src.cfg, toolName: "a12_sop_acceptance", schema: SopVerdict, routeOverride: A12_ROUTES, tier: "strong", noCache: true,
         instructions: "Nghiệm thu độc lập một SOP. Chấm 0/5/10: (8) điều kiện nghiệm thu kiểm được bằng dữ liệu (xem dieu_kien_nghiem_thu: có kỳ kiểm, truy vấn và kết quả đo thật trong diem_code.nghiem_thu); (9) ngoại lệ, xử lý lỗi, số lần thử lại, khoảng cách thử lại, người được báo, rollback có người làm và hạn; (10) thực thi thật: nhiệm vụ của SOP đi đúng vòng đời, có bằng chứng từ công cụ (ket_qua_cong_cu là nhật ký HỆ THỐNG ghi, không phải lời kể của A01; dau_ra_thuc_te là số bản ghi mới trong khung thời gian), dừng đúng cổng duyệt theo quy_tac_cong. Một điều kiện nghiệm thu đo ra 'chưa đạt' là phát hiện về KẾT QUẢ vận hành: nêu ở tiêu chí 10, không trừ tiêu chí 8 nếu điều kiện đã đo được. Chỉ dựa vào dữ liệu gốc dưới đây. PASS chỉ khi cả ba tiêu chí 10 điểm.",
         data: { sop: sopById(sopId) ?? "không tìm thấy", phan_may_doc: SOP_MAY[sopId] ?? null, dieu_kien_nghiem_thu: SOP_NGHIEM_THU[sopId] ?? null, diem_code: code,
-          quy_tac_cong: QUY_TAC_CONG, nhiem_vu: src.items, nhat_ky: src.log, ket_qua_cong_cu: src.tools, dau_ra_thuc_te: src.outputs, kiem_soat_truoc: src.findings },
+          quy_tac_cong: QUY_TAC_CONG, ...compactSopEvidence(src) },
         mock: opts.mock,
       });
       if (r.mode === "unavailable") reason = r.reason;

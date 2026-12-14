@@ -247,3 +247,18 @@ describe("V4 công cụ thực thi A01 + nghiệm thu SOP", () => {
     } finally { delete process.env.AI_MODE; }
   });
 });
+
+describe("V4 nghiệm thu SOP: rút gọn dữ liệu cho A12", () => {
+  it("giữ 4 nhiệm vụ, công cụ ghi kèm bằng chứng, công cụ đọc chỉ đếm; vừa ngữ cảnh", async () => {
+    const { compactSopEvidence } = await import("@/v4/a02");
+    const items = Array.from({ length: 8 }, (_, i) => ({ id: `w${i}`, evidence: "x".repeat(5000), plan: { a: "y".repeat(3000) }, acceptance_criteria: ["z"] }));
+    const tools = [...Array.from({ length: 60 }, () => ({ tool: "xem_quang_cao", result: "ok" })), ...Array.from({ length: 60 }, () => ({ tool: "chuyen_trang_thai", result: "ok" })),
+      { tool: "xu_ly_tin_hieu", result: "ok", bang_chung: "b".repeat(2000) }, { tool: "xem_crm", result: "error", loi: "hết giờ" }];
+    const out = compactSopEvidence({ items, log: [{ work_item_id: "w0", from_state: "READY", to_state: "PLANNING" }, { work_item_id: "w7", from_state: "READY", to_state: "PLANNING" }], findings: [], tools, outputs: [] });
+    expect(out.nhiem_vu).toHaveLength(4);
+    expect(out.nhat_ky).toHaveLength(1);
+    expect(out.ket_qua_cong_cu.ghi).toHaveLength(2);
+    expect(out.ket_qua_cong_cu.doc_so_lan).toEqual({ xem_quang_cao: 60, chuyen_trang_thai: 60 });
+    expect(JSON.stringify(out).length).toBeLessThan(12_000);
+  });
+});
