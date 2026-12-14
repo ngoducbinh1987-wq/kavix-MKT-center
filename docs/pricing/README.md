@@ -38,5 +38,13 @@ Anh Giang chưa có tài khoản KMC → tạo ở Cài đặt → Người dùn
 3. Trong chứng từ: thêm dòng hoặc dán từ Excel; mỗi dòng ghép SKU Kavix, số lõi, tiết diện, chống nhiễu, cấp chịu lửa (SPL: chỉ dòng 120PH), loại giá (Việt Hàn = OEM, SPL = Giá bán, Hotion = EXW), đơn vị (m/cuộn + số mét/cuộn), định mức kg/m đồng và từng vật liệu.
 4. **Xác nhận chứng từ và tính ngay** → kết quả tuần hiện tại xuất hiện ở So sánh F120.
 
+## Chỉ số tự cập nhật (CEO 14/12/2026 22:23) — `src/pricing/indices.ts`
+- Tỷ giá: giá **bán** USD Vietcombank theo ngày (`vietcombank.com.vn/api/exchangerates?date=`), chuỗi `fx_usd_vnd`. Giá USD đổi theo tỷ giá ngày tính.
+- Đồng LME: bình quân tháng Cash-Settlement (bảng công khai Westmetall), chuỗi `copper_lme`, chỉ tháng đã khép.
+- Đồng SMM: không có nguồn công khai miễn phí → nhập tay có nguồn (`copper_smm`, bình quân tháng).
+- Chạy: worker phút 07 mỗi giờ đến khi thành công trong ngày; và ngay trước khi bấm Tính lại / Xác nhận chứng từ. Chỉ bổ sung số thiếu, không ghi đè số nhập tay; nguồn lỗi → ghi lỗi, không ghi 0.
+- Cấp chịu lửa: trên 120 phút (vd F180) đã xác nhận = đủ nền F120 với Việt Hàn/Hotion; SPL vẫn chỉ dòng 120PH; dưới 120 phút loại.
+- 0061 sửa lỗi 0060: hủy/thay chỉ số và đóng quy tắc cũ báo lỗi `updated_at`.
+
 ## Kiểm thử
 `npx vitest run tests/pricing_f120.test.ts` (19 test: phép tính nghiệm thu mục 9, quyền Sales/BoD/agent qua DB, phiên bản giá, chạy trùng/đồng thời, lỗi không ghi đè, lịch).
