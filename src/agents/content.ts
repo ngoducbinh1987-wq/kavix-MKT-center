@@ -12,6 +12,7 @@ import { applyReferences, calcErrors, EXPERT_PASS_SCORE, EXPERT_REVIEW, EXPERT_S
 import { loadSeoSignals, proposeSeoKeywords } from "./research_director";
 import { activeLessons } from "@/core/engine/learning";
 import { conflictFindings, openConflicts } from "@/core/catalog/v3";
+import { performanceLessons } from "@/core/performance";
 
 interface InventoryPage { url: string; title: string }
 async function inventory(c: PoolClient): Promise<{ urls: string[]; pages: InventoryPage[] }> {
@@ -245,6 +246,7 @@ export const a04Draft: Handler = async (h) => {
   const newsType = briefIn.t ?? null;
   const benchmark = briefIn.b === "true";
   const lessons = await h.db((c) => activeLessons(c, "workflow:W03"));
+  const readerLessons = await h.db((c) => performanceLessons(c, "website"));
   const internal = newsType === "noi_bo";
   const claimsBlock = usable.map((x) => `- [${x.id}] ${publicClaim(x.statement)}${x.standard_ref ? ` (${x.standard_ref})` : ""}`).join("\n");
   const allowedLinks = [...new Set([b.cta.url, b.target_url, ...(b.internal_links ?? []).map((l) => l.url)].filter(Boolean) as string[])];
@@ -274,7 +276,7 @@ Chất lượng:
 - Cụ thể, dùng được ngay tại công trình: tình huống, tiêu chí chọn, bước kiểm tra, lỗi hay gặp. Cấm câu chung chung đúng với mọi sản phẩm.
 - Có ít nhất một bảng hoặc danh sách so sánh, và mục "Câu hỏi thường gặp" 3–4 câu.
 - Gắn 2–3 link nội bộ phù hợp từ allowed_links (internal_links có tiêu đề trang).
-${lessons.length ? `- BÀI HỌC TỪ LỖI QA TRƯỚC ĐÂY (bắt buộc tránh): ${lessons.join("; ")}.\n` : ""}${internal ? `- ĐÂY LÀ TIN NỘI BỘ KAVIX (chuyên mục "Tin nội bộ Kavix"): 300–600 từ, giọng tin tức. Chỉ viết sự kiện, thời gian, địa điểm, tên người, con số có trong YÊU CẦU CỦA CEO; không thêm chi tiết nào khác, không bịa trích dẫn. Bỏ qua yêu cầu về độ sâu kỹ thuật, bảng so sánh và mục câu hỏi thường gặp ở trên.\n` : ""}${b.related?.length ? `- Đã có các nội dung gần chủ đề (related): chọn góc khác, không lặp lại.\n` : ""}- meta_title 50–65 ký tự; meta_description 120–155 ký tự.${b.ceo_note ? `\nYÊU CẦU CỦA CEO cho bài này (làm theo, trừ khi trái quy tắc claim): ${b.ceo_note}` : ""}`,
+${lessons.length ? `- BÀI HỌC TỪ LỖI QA TRƯỚC ĐÂY (bắt buộc tránh): ${lessons.join("; ")}.\n` : ""}${readerLessons.length ? `- BÀI HỌC TỪ SỐ LIỆU NGƯỜI ĐỌC các bài đã đăng (làm theo khi phù hợp chủ đề; không được trái quy tắc claim và quy tắc ở trên): ${readerLessons.join("; ")}.\n` : ""}${internal ? `- ĐÂY LÀ TIN NỘI BỘ KAVIX (chuyên mục "Tin nội bộ Kavix"): 300–600 từ, giọng tin tức. Chỉ viết sự kiện, thời gian, địa điểm, tên người, con số có trong YÊU CẦU CỦA CEO; không thêm chi tiết nào khác, không bịa trích dẫn. Bỏ qua yêu cầu về độ sâu kỹ thuật, bảng so sánh và mục câu hỏi thường gặp ở trên.\n` : ""}${b.related?.length ? `- Đã có các nội dung gần chủ đề (related): chọn góc khác, không lặp lại.\n` : ""}- meta_title 50–65 ký tự; meta_description 120–155 ký tự.${b.ceo_note ? `\nYÊU CẦU CỦA CEO cho bài này (làm theo, trừ khi trái quy tắc claim): ${b.ceo_note}` : ""}`,
     data: { keyword: b.keyword, intent: b.intent, audience: b.audience, outline: b.outline, cta: b.cta, target_url: b.target_url, allowed_links: allowedLinks, internal_links: b.internal_links ?? [], related: b.related ?? [], knowledge: ctx.knowledge.map((k) => ({ source: k.source_ref, text: k.text })), ...(expert ? { research: pack } : {}) },
     // a 2.000-word article takes longer than a synchronous call may wait → Batch (no timeout, half price)
     schema: Draft, toolName: "content_draft", batch: expert || nonUrgent(h), ...(expert ? { deep: true, maxTokens: 26_000, timeoutMs: 150_000 } : {}), noCache: benchmark || undefined, // benchmark đo thật, không lấy cache

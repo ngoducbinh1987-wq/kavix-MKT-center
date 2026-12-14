@@ -137,3 +137,38 @@ export async function ga4AdsLinks(sa: ServiceAccount, propertyId: string): Promi
   const j = await gget<{ googleAdsLinks?: { customerId?: string }[] }>(sa, `https://analyticsadmin.googleapis.com/v1beta/properties/${propertyId}/googleAdsLinks`);
   return (j.googleAdsLinks ?? []).map((l) => (l.customerId ?? "").replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3")).filter(Boolean);
 }
+
+/* ---------- Số liệu theo từng trang (CEO 14/12/2026: học từ số liệu từng bài) ---------- */
+export interface PageDayRow { date: string; page: string; metric: string; value: number }
+
+/** Search Console theo ngày × trang: lượt bấm, lượt hiện, vị trí × lượt hiện (để tính vị trí trung bình có trọng số). */
+export async function gscByPage(sa: ServiceAccount, siteUrl: string, from: string, to: string): Promise<PageDayRow[]> {
+  const url = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
+  const out: PageDayRow[] = [];
+  for (let start = 0; start < 100_000; start += 25_000) {
+    const j = await gpost<{ rows?: { keys: string[]; clicks: number; impressions: number; position: number }[] }>(sa, url,
+      { startDate: from, endDate: to, dimensions: ["date", "page"], rowLimit: 25_000, startRow: start });
+    for (const r of j.rows ?? []) {
+      out.push({ date: r.keys[0], page: r.keys[1], metric: "gsc_clicks", value: r.clicks });
+      out.push({ date: r.keys[0], page: r.keys[1], metric: "gsc_impressions", value: r.impressions });
+      out.push({ date: r.keys[0], page: r.keys[1], metric: "gsc_pos_x_impr", value: Math.round(r.position * r.impressions * 100) / 100 });
+    }
+    if ((j.rows ?? []).length < 25_000) break;
+  }
+  return out;
+}
+
+const GA4_PAGE_METRICS = [["screenPageViews", "ga4_views"], ["userEngagementDuration", "ga4_engaged_sec"], ["keyEvents", "ga4_key_events"]] as const;
+/** GA4 theo ngày × đường dẫn trang: lượt xem, tổng giây tương tác, sự kiện chính (gửi form, bấm gọi…). */
+export async function ga4ByPage(sa: ServiceAccount, propertyId: string, from: string, to: string): Promise<PageDayRow[]> {
+  if (!/^\d+$/.test(propertyId)) throw new Error("GA4 property ID phải là dãy số");
+  const url = `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`;
+  const out: PageDayRow[] = [];
+  for (let offset = 0; offset < 100_000; offset += 10_000) {
+    const j = await gpost<Ga4Report>(sa, url, { dateRanges: [{ startDate: from, endDate: to }], dimensions: [{ name: "date" }, { name: "pagePath" }],
+      metrics: GA4_PAGE_METRICS.map(([name]) => ({ name })), limit: 10_000, offset });
+    for (const r of j.rows ?? []) GA4_PAGE_METRICS.forEach(([, m], i) => out.push({ date: gaDate(r.dimensionValues[0].value), page: r.dimensionValues[1].value, metric: m, value: Number(r.metricValues[i].value) }));
+    if ((j.rows ?? []).length < 10_000) break;
+  }
+  return out;
+}

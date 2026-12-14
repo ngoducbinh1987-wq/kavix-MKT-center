@@ -6,6 +6,8 @@ import { metaAdsConfigFromEnv } from "@/v31/ads/meta";
 import { notifyRoles } from "@/agents/ctx";
 import { syncSalesInbox } from "./messenger";
 import { salesCycle } from "./sales_ai";
+import { zaloProvider } from "./zalo/provider";
+import { zaloTick } from "./zalo/sync";
 
 const LY_DO_VI: Record<string, string> = {
   can_sales_nhan: "cần Sales nhận", gia_do_sales: "giá do Sales quyết", theo_doi_bao_gia: "theo dõi báo giá đã gửi", sap_lay_hang: "sắp đến thời điểm lấy hàng",
@@ -31,6 +33,9 @@ export async function salesTick(orgId: string, now = new Date()) {
       } catch (e) { return { error: (e as Error).message.slice(0, 300) }; }
     });
   }
+  // Zalo cá nhân: hết hạn lượt kết nối, ghép nick, lấy bù gián đoạn, tải lại tệp (chỉ đọc nhà cung cấp, 0 đ AI).
+  const zp = await zaloProvider();
+  out.zalo = await withOrg(ctx, (c) => zaloTick(c, zp)).catch((e) => ({ error: (e as Error).message.slice(0, 300) }));
   if (st.ai.drafting === true) out.drafts = await salesCycle(orgId, Number(st.ai.max_per_tick ?? 5));
   // Chăm sóc: mỗi hội thoại mỗi lý do nhắc tối đa 1 lần/ngày.
   out.followups = await withOrg(ctx, async (c) => {

@@ -22,3 +22,9 @@ Xem báo cáo cuối thread / commit. Lệnh: `npx vitest run tests/v41_sales.te
 5. P5 chạy 100 tình huống bằng AI thật trên DB thử (~30.000 đ, cần CEO duyệt) → A02 + nhân sự chấm.
 6. P6 shadow mode, P7 bật từng kênh: chỉ khi CEO cho phép.
 7. Sau nghiệm thu 12 SOP (14/12): cập nhật văn bản SOP-06/08/11/12 cho Sales (chưa sửa để không ảnh hưởng nghiệm thu).
+
+## Zalo cá nhân cho Sales (13/12/2026, branch `claude/project-thread-9z8yco`)
+- Thiết kế, kiểm chứng nhà cung cấp, điều kiện còn thiếu: `docs/v41/ZALO.md`. Quyết định D41-10, D41-11.
+- Đã xong (chưa lên production): migration 0055 + rollback, bộ kết nối ZaChat, webhook `/api/webhooks/zalo`, kết nối/xác minh/thu hồi/bàn giao, lấy bù gián đoạn, tệp + đối chiếu PDF báo giá, phân tích 0 đ, giao diện `/sales/zalo`, khối Zalo trên `/sales`, trang lead.
+- Kiểm thử mô phỏng: `tests/zalo_personal.test.ts` 15/15; toàn bộ 427/427.
+- Chờ: tài khoản ZaChat + khóa API/webhook, CEO duyệt áp 0055 + production, tài khoản 2 Sales, bài thử từ điện thoại.

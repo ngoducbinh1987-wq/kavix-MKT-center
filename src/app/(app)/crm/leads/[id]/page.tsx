@@ -8,7 +8,10 @@ import { Flash, PageHead, BackLink, Hidden, When } from "@/components/ui";
 import { fmtVnd } from "@/lib/util";
 import { findSharedCustomer } from "@/core/customers";
 import { SharedCustomerBox } from "@/components/SharedCustomer";
-import { SalesChat, type ChatConv, type ChatMsg } from "@/components/SalesChat";
+import { SalesChat, type ChatConv, type ChatMsg, type ChatFile } from "@/components/SalesChat";
+import { ZaloConvPanel } from "@/components/ZaloConvPanel";
+import { convsForLead, quotesForLead, leadOptions, quoteLabel } from "@/v41/zalo/view";
+import { uploadQuotePdf } from "@/app/actions/zalo";
 
 type P = Promise<{ id: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -28,11 +31,11 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
     const ev = (await c.query("select * from kmc.lead_events where lead_id = $1 order by created_at desc", [id])).rows;
     const orders = (await c.query("select * from kmc.orders where lead_id = $1 order by created_at desc", [id])).rows;
     const shared = await findSharedCustomer(c, { phone: l.contact_phone });
-    // Hội thoại Sales (Messenger…) gắn lead này — khung chat trực tiếp với khách
-    const conv = (await c.query("select id, channel, mode, opted_out, last_inbound_at, display_name from kmc.sales_conversations where lead_id = $1 order by coalesce(last_inbound_at, created_at) desc limit 1", [id])).rows[0] as ChatConv | undefined;
-    const msgs = conv ? (await c.query(
-      "select id, direction, author_kind, body, status, platform_at, block_reason, original_body from kmc.sales_messages where conversation_id = $1 order by platform_at, created_at limit 300", [conv.id])).rows as ChatMsg[] : [];
-    return { l, ev, orders, shared, conv, msgs };
+    // Hội thoại Sales gắn lead này (Messenger, Zalo của từng Sales — mỗi cuộc chat giữ riêng) + báo giá + cơ hội cùng khách.
+    const convs = await convsForLead(c, { userId: u.userId, role: u.role, orgId: u.orgId }, id);
+    const quotes = await quotesForLead(c, id);
+    const leads = await leadOptions(c, id);
+    return { l, ev, orders, shared, convs, quotes, leads };
   });
   if (!d) notFound();
   const { l } = d;
@@ -99,11 +102,27 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
           {d.orders.length > 0 && <ul className="list" style={{ marginTop: 8 }}>{d.orders.map((o) => <li key={o.id}>Đơn {o.order_ref}: {fmtVnd(o.actual_revenue)} {o.is_first_order && <span className="chip ok">Đơn đầu</span>}</li>)}</ul>}
         </section>
       </div>
-      {d.conv && (
+      {d.quotes.length > 0 && (
         <section className="card">
-          <h2>Chat với khách · {d.conv.channel === "messenger" ? "Messenger" : d.conv.channel}</h2>
-          <SalesChat conv={d.conv} msgs={d.msgs} back={`/crm/leads/${id}`} canSend={u.role === "ceo" || (u.role === "sales" && mineOrBoss)} />
+          <h2>Báo giá</h2>
+          <ul className="list">{d.quotes.map((q) => (
+            <li key={q.id}><b>{q.quote_ref}</b> · {quoteLabel(q)} · {fmtVnd(q.amount_vnd)}{q.valid_until && <> · hạn {String(q.valid_until instanceof Date ? q.valid_until.toISOString().slice(0, 10) : q.valid_until)}</>}
+              {" "}· PDF bản duyệt: {q.pdfs > 0 ? `${q.pdfs} tệp` : "chưa có"}
+              {["approved", "sent", "accepted"].includes(q.status) && can(u.role, "approval.decide.price_commit") && (
+                <form action={uploadQuotePdf} style={{ display: "inline-flex", gap: 6, marginLeft: 6 }}>
+                  <Hidden name="quote_id" value={q.id} /><Hidden name="back" value={`/crm/leads/${id}`} />
+                  <input type="file" name="pdf" accept="application/pdf" required aria-label="PDF báo giá đã duyệt" />
+                  <button className="small ghost">Lưu PDF bản đã duyệt</button>
+                </form>)}
+            </li>))}</ul>
+          <p className="muted">PDF Sales gửi qua Zalo được đối chiếu bằng dấu vân tay với PDF bản đã duyệt. Chỉ trùng tên tệp → &quot;Chưa xác minh phiên bản&quot;.</p>
         </section>)}
+      {d.convs.map(({ conv, msgs, files }) => (
+        <section className="card" key={conv.id}>
+          <h2>Chat với khách · {conv.channel === "messenger" ? "Messenger" : conv.channel === "zalo" ? `Zalo · ${conv.owner_name ?? "Sales"}` : conv.channel}</h2>
+          <ZaloConvPanel conv={conv} back={`/crm/leads/${id}`} canEdit={u.role === "ceo" || u.role === "admin" || conv.owner_user_id === u.userId} leads={d.leads} currentLead={id} />
+          <SalesChat conv={conv as ChatConv} msgs={msgs as ChatMsg[]} files={files as ChatFile[]} back={`/crm/leads/${id}`} canSend={u.role === "ceo" || (u.role === "sales" && mineOrBoss)} />
+        </section>))}
       <section className="card">
         <h2>Lịch sử</h2>
         <ul className="list">{d.ev.map((e) => (
