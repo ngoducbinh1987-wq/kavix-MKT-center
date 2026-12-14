@@ -6,6 +6,7 @@
 import { escalateStaleApprovals, a01SweepEscalations } from "@/core/escalation";
 import { syncMes } from "@/core/mes";
 import { runEngine } from "@/core/engine/engine";
+import { syncContentPerformance, runMonthlyContentReport } from "@/core/performance";
 import { runOnce, fireSchedules, maintenance, dispatchAllOutboxes, batchWork, defaultOrgIds } from "./runner";
 import { syncGoogle, syncMeta } from "@/core/sync";
 import { assignmentSweep } from "@/core/ceo-assignments";
@@ -55,7 +56,8 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   if (process.env.PAPERCLIP_AGENT_IDS) await step("paperclip_links", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await ensureAgentLinks(id); return n; }, 0);
   // V3: khi Paperclip giữ nhịp, KMC không lập lịch/kế hoạch nữa — chỉ thực thi hàng đợi (không có hai bộ điều phối cùng lúc).
   const kmcPlans = await step("planner", async () => { for (const id of await defaultOrgIds()) if ((await currentPlanner(id)) === "paperclip") return false; return true; }, true);
-  const schedules = kmcPlans ? await step("schedules", () => fireSchedules(), 0) : 0;
+  // Paperclip giữ nhịp: KMC chỉ bắn các lịch tự giữ (_kmc_owned) mà Paperclip không có routine.
+  const schedules = await step("schedules", () => fireSchedules(new Date(), { onlyKmcOwned: !kmcPlans }), 0);
   const outbox = await step("outbox", dispatchAllOutboxes, 0);
   const b = await step("batch", batchWork, { submitted: 0, completed: 0 });
   const synced = await step("google_sync", async () => {
@@ -63,6 +65,9 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     for (const id of await defaultOrgIds()) n += [...(await syncGoogle(id)), ...(await syncMeta(id))].filter((r) => r.ok).length;
     return n;
   }, 0);
+  // 14/12/2026: số liệu từng bài web + Facebook, ngày 1 lần (0 đ AI); báo cáo tháng ngày 1.
+  await step("content_perf", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncContentPerformance(id)).scored ?? 0; return n; }, 0);
+  await step("content_report", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:content-report", role: "kmc_worker" }, (c) => runMonthlyContentReport(c, id)); return n; }, 0);
   await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);
   // KMC 2.0: phát hiện sự kiện + lập việc (SQL/rule, không gọi AI). Việc AI nó tạo chạy ngay ở bước dưới.
   const engine = !kmcPlans ? 0 : await step("engine", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await runEngine(id)).new_events; return n; }, 0);

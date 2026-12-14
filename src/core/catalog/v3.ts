@@ -122,10 +122,15 @@ export function conflictFindings(text: string, conflicts: OpenConflict[]): Findi
     for (const v of (mesFirst ? [x.catalog_value] : [x.catalog_value, x.mes_value]).filter(Boolean) as string[]) {
       const trimmed = v.includes(",") ? v.replace(/0+$/, "").replace(/,$/, "") : v;
       const alt = [...new Set([v, trimmed, v.replace(",", "."), trimmed.replace(",", ".")])].map((s) => s.replace(/[.]/g, "\\.")).join("|");
-      if (new RegExp(`(?<![\\d,.])(${alt})${unit}`).test(t)) {
-        f.push({ rule: "R9_SPEC_CONFLICT", severity: "fail", message: mesFirst
+      const hit = new RegExp(`(?<![\\d,.])(${alt})${unit}`).exec(t);
+      if (hit) {
+        // 14/12/2026: kèm đoạn trích (dòng chứa giá trị) để A04 sửa đúng chỗ; câu báo cũ "chưa được nêu trong bài" dễ hiểu nhầm là bài không có giá trị đó.
+        const start = t.lastIndexOf("\n", hit.index) + 1, end = t.indexOf("\n", hit.index);
+        const line = t.slice(start, end < 0 ? undefined : end).trim();
+        const excerpt = line.length <= 300 ? line : t.slice(Math.max(0, hit.index - 120), hit.index + 120).trim();
+        f.push({ rule: "R9_SPEC_CONFLICT", severity: "fail", excerpt, message: mesFirst
           ? `${x.sku}: ${v} (${x.field}) là giá trị catalogue sai — dùng giá trị MES ${x.mes_value} (CEO 13/12: tuân thủ MES)`
-          : `${x.sku}: giá trị ${v} (${x.field}) đang mâu thuẫn giữa Catalogue và MES — chờ Kỹ thuật/CEO chốt, chưa được nêu trong bài` });
+          : `${x.sku}: bài đang nêu ${v} (${x.field}), giá trị này còn mâu thuẫn giữa Catalogue và MES — bỏ giá trị này khỏi bài cho tới khi Kỹ thuật/CEO chốt` });
         break;
       }
     }

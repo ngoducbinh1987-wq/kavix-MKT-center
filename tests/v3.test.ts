@@ -212,6 +212,18 @@ describe("Một bộ điều phối duy nhất", () => {
     expect(await fireSchedules(new Date("2026-12-08T11:44:00+07:00"))).toBe(1);
     await q(org, "update kmc.orchestrator_heartbeats set status = 'ignored'"); await q(org, "update kmc.schedules set enabled = false where name = 'thu-trung'");
   });
+  it("14/12: Paperclip giữ nhịp → KMC chỉ bắn lịch _kmc_owned (bài web thứ Ba/Sáu), không tính nhịp Paperclip, không đưa khóa vào tham số", async () => {
+    await q(org, "update kmc.schedules set enabled = false");
+    await q(org, "insert into kmc.schedules (org_id, name, cron, workflow_id, params, enabled, created_at) values ($1,'pc-lo','13 9 * * *','W21','{}',true,'2026-11-01'), ($1,'web-tu-giu','0 8 * * 2,5','W03','{\"_kmc_owned\":true}',true,'2026-11-01')", [org]);
+    await q(org, "insert into kmc.orchestrator_heartbeats (org_id, run_id, position_id, status, started_at) values ($1,'b-own','P1','done','2026-12-15T09:00:00+07:00')", [org]);
+    // Thứ Ba 15/12 09:50: cả hai lịch đã đến giờ, nhưng chế độ Paperclip chỉ bắn lịch tự giữ, kể cả khi Paperclip vừa chạy sau giờ đó
+    expect(await fireSchedules(new Date("2026-12-15T09:50:00+07:00"), { onlyKmcOwned: true })).toBe(1);
+    expect(await fireSchedules(new Date("2026-12-15T10:20:00+07:00"), { onlyKmcOwned: true })).toBe(0);
+    const run = await q<{ params: Record<string, unknown> }>(org, "select input_json as params from kmc.tasks where title = 'web-tu-giu' or (workflow_id = 'W03' and created_by = 'system:schedule:web-tu-giu') order by created_at limit 1");
+    expect(run.length).toBe(1);
+    expect(run[0].params).not.toHaveProperty("_kmc_owned");
+    await q(org, "update kmc.orchestrator_heartbeats set status = 'ignored' where run_id = 'b-own'"); await q(org, "update kmc.schedules set enabled = false where name in ('pc-lo','web-tu-giu')");
+  });
   it("cùng runId gọi 2 lần → chỉ xử lý 1 lần; nhân sự lạ → bỏ qua", async () => {
     await setV3({ ...V3_ON, orchestrator: "paperclip" });
     const one = await handleHeartbeat(org, { agentId: AG, runId: "r-1" }, { api: null, maxTasks: 0 });
