@@ -13,7 +13,7 @@ import {
   comparisonRows, kavixPriceAt, voidDoc, SYSTEM_ACTOR, toCsv, type LineInput,
 } from "@/pricing/store";
 import { loadPolicies, computeQuote } from "@/v41/pricing";
-import { parseVcb, parseWestmetallAverages, refreshIndices, indicesDue, VCB_URL } from "@/pricing/indices";
+import { parseVcb, parseWestmetallAverages, parseWestmetallDaily, refreshIndices, indicesDue, VCB_URL } from "@/pricing/indices";
 
 // ---------------------------------------------------------------- phần tính thuần
 const SKU15U: SkuSpec = { sku: "F120-KV15U2LZ", cores: 2, section_mm2: 1.5, shielded: false, label: "2 × 1,5 mm², không chống nhiễu" };
@@ -310,6 +310,8 @@ describe("Tự cập nhật tỷ giá Vietcombank + đồng LME (CEO 14/12 22:23
     expect(parseVcb({ Date: "2026-11-26T00:00:00", Data: [{ currencyCode: "EUR", sell: "30000" }, { currencyCode: "USD", cash: "25600.00", transfer: "25630.00", sell: "26010.00" }] }, "2026-11-26")).toEqual({ as_of: "2026-11-26", sell: 26010 });
     expect(parseVcb({ Data: [] }, "2026-11-26")).toBeNull();
     expect(parseVcb({ Date: "2026-12-12T00:00:00", Data: [{ currencyCode: "USD", sell: "26,240.00" }] }, "2026-12-13")).toEqual({ as_of: "2026-12-12", sell: 26240 });
+    expect(parseWestmetallDaily("<table><tr><th>date</th><th>x</th></tr><tr><td>11. December 2026</td><td>12,007.00</td><td>1</td></tr><tr><td>09. December 2026</td><td>12,195.00</td></tr></table>"))
+      .toEqual([{ date: "2026-12-11", value: 12007 }, { date: "2026-12-09", value: 12195 }]);
     const r = parseWestmetallAverages(WM([["December", "12,179.39"], ["November", "13,165.88"], ["April", "12,891.38"]]), 2026, "2026-12-14");
     expect(r).toEqual([{ month: "2026-11-01", value: 13165.88 }, { month: "2026-04-01", value: 12891.38 }]);
   });
@@ -318,6 +320,7 @@ describe("Tự cập nhật tỷ giá Vietcombank + đồng LME (CEO 14/12 22:23
     const calls: string[] = [];
     const ok = (async (url: string) => {
       calls.push(url);
+      if (url.includes("action=table")) return new Response("<table><tr><td>11. December 2026</td><td>12,007.00</td></tr><tr><td>26. November 2026</td><td>11,500.00</td></tr></table>");
       if (url.includes("westmetall")) return new Response(WM([["December", "12,179.39"], ["November", "13,165.88"], ["October", "14,532.48"], ["April", "12,891.38"]]));
       const d = new URL(url).searchParams.get("date")!;
       return new Response(JSON.stringify({ Date: `${d}T00:00:00`, Data: [{ currencyCode: "USD", sell: "26000.00" }] }));
@@ -331,6 +334,9 @@ describe("Tự cập nhật tỷ giá Vietcombank + đồng LME (CEO 14/12 22:23
     expect(await sys(async (c) => (await c.query("select count(*)::int n from kmc.market_indices where series='copper_lme' and as_of='2026-12-01'")).rows[0].n)).toBe(0);
     expect(await sys(async (c) => Number((await c.query("select value from kmc.market_indices where series='fx_usd_vnd' and as_of=$1 and status='active'", [TODAY])).rows[0].value))).toBe(26000);
     expect(calls.some((u) => u === VCB_URL(TODAY))).toBe(true);
+    // LME giao ngay: phiên gần nhất ≤ hôm nay (11/12), kèm tỷ giá cùng ngày
+    expect(await sys(async (c) => Number((await c.query("select value from kmc.market_indices where series='copper_lme' and period_kind='day' and as_of='2026-12-11' and status='active'")).rows[0]?.value))).toBe(12007);
+    expect(calls.some((u) => u === VCB_URL("2026-12-11"))).toBe(true);
     const bad = (async () => { throw new Error("mạng lỗi"); }) as typeof fetch;
     await sys((c) => c.query("update kmc.market_indices set status='void' where series='fx_usd_vnd' and as_of=$1", [TODAY]));
     const r3 = await sys((c) => refreshIndices(c, orgId, TODAY, bad));

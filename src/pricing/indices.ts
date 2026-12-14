@@ -1,6 +1,7 @@
 /* Tự cập nhật chỉ số thị trường cho So sánh F120 (CEO 14/12/2026 22:23):
  *  - Tỷ giá: giá BÁN USD của Vietcombank theo ngày (API công khai vietcombank.com.vn).
  *  - Đồng LME: bình quân tháng giá Cash-Settlement (bảng công khai Westmetall), chỉ tháng đã khép.
+ *  - Đồng LME giao ngay (Cash-Settlement theo ngày, bảng Westmetall) — Hotion (CEO 14/12/2026 22:42).
  *  - Đồng SMM: chưa có nguồn công khai miễn phí (metal.com yêu cầu đăng nhập/trả phí) → không tự lấy; nhập tay có nguồn.
  * Không gọi AI, 0 đ. Lỗi nguồn ngoài không chặn tính toán: thiếu số liệu thì kết quả ghi "thiếu", không thay bằng 0. */
 import type { PoolClient } from "pg";
@@ -8,6 +9,8 @@ import { prevMonthStart } from "@/pricing/f120";
 
 export const VCB_URL = (d: string) => `https://www.vietcombank.com.vn/api/exchangerates?date=${d}`;
 export const WESTMETALL_URL = (y: number) => `https://www.westmetall.com/en/markdaten.php?action=averages&field=LME_Cu_cash&year=${y}`;
+export const WESTMETALL_DAILY_URL = (y: number) => `https://www.westmetall.com/en/markdaten.php?action=table&field=LME_Cu_cash&year=${y}`;
+export const SRC_LME_DAY = "LME Copper Cash-Settlement theo ngày – Westmetall (tự động)";
 export const SRC_VCB = "Vietcombank – tỷ giá bán USD (tự động)";
 export const SRC_LME = "LME Copper Cash-Settlement bình quân tháng – Westmetall (tự động)";
 
@@ -43,6 +46,22 @@ export function parseWestmetallAverages(html: string, year: number, today: strin
   return out;
 }
 
+/** Đọc bảng giá ngày Westmetall: dòng "11. December 2026 | 12,007.00 | ...". */
+export function parseWestmetallDaily(html: string): { date: string; value: number }[] {
+  const out: { date: string; value: number }[] = [];
+  for (const tr of html.match(/<tr[\s\S]*?<\/tr>/gi) ?? []) {
+    const cells = (tr.match(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi) ?? []).map((c) => c.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").trim());
+    if (cells.length < 2) continue;
+    const m = /^(\d{1,2})\.\s*([A-Za-z]+)\s+(\d{4})$/.exec(cells[0]);
+    if (!m) continue;
+    const mi = MONTHS.indexOf(m[2].toLowerCase());
+    const value = Number(cells[1].replace(/,/g, ""));
+    if (mi < 0 || !(value > 1000 && value < 100_000)) continue;
+    out.push({ date: `${m[3]}-${String(mi + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`, value });
+  }
+  return out;
+}
+
 async function getJson(f: Fetch, url: string): Promise<unknown> {
   const r = await f(url, { signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -67,8 +86,9 @@ async function insertIndex(c: PoolClient, orgId: string, a: { series: string; pe
 export async function neededDates(c: PoolClient, today: string) {
   const docs = (await c.query("select distinct to_char(issued_on,'YYYY-MM-DD') d from kmc.competitor_docs where status <> 'void'")).rows.map((r) => r.d as string);
   const months = [...new Set([...docs, today].map((d) => prevMonthStart(d)))].sort();
-  const fxDates = [...new Set([today, ...months.map((m) => monthEnd(m))])].filter((d) => d <= today).sort();
-  return { months, fxDates };
+  const spotDates = [...new Set([...docs, today])].filter((d) => d <= today).sort();
+  const fxDates = [...new Set([...spotDates, ...months.map((m) => monthEnd(m))])].filter((d) => d <= today).sort();
+  return { months, fxDates, spotDates };
 }
 export function monthEnd(first: string): string {
   const t = new Date(first.slice(0, 7) + "-01T00:00:00Z");
@@ -76,12 +96,14 @@ export function monthEnd(first: string): string {
   return t.toISOString().slice(0, 10);
 }
 
+const addDaysIso = (d: string, n: number) => { const t = new Date(d + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+
 export interface RefreshOut { added: number; errors: string[] }
 
 /** Bổ sung số liệu còn thiếu (không ghi đè số đã có, kể cả số nhập tay). Gọi được nhiều lần (idempotent). */
 export async function refreshIndices(c: PoolClient, orgId: string, today: string, f: Fetch = fetch): Promise<RefreshOut> {
   const out: RefreshOut = { added: 0, errors: [] };
-  const { months, fxDates } = await neededDates(c, today);
+  const { months, fxDates, spotDates } = await neededDates(c, today);
   const have = (await c.query(
     "select series, period_kind, to_char(as_of,'YYYY-MM-DD') as_of from kmc.market_indices where status = 'active' and series in ('fx_usd_vnd','copper_lme')")).rows as { series: string; period_kind: string; as_of: string }[];
   const has = (s: string, k: string, d: string) => have.some((h) => h.series === s && h.period_kind === k && h.as_of === d);
@@ -97,8 +119,28 @@ export async function refreshIndices(c: PoolClient, orgId: string, today: string
     } catch (e) { out.errors.push(`LME ${y}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200)); }
   }
 
+  // Đồng LME giao ngay: phiên gần nhất ≤ mỗi ngày cần (ngày báo giá, hôm nay)
+  const haveDay = (d: string) => have.some((h) => h.series === "copper_lme" && h.period_kind === "day" && h.as_of <= d && h.as_of >= addDaysIso(d, -6));
+  const lmeDays: string[] = [];
+  const needD = spotDates.filter((d) => !haveDay(d) || d === today);
+  for (const y of [...new Set(needD.map((d) => Number(d.slice(0, 4))))]) {
+    try {
+      const rows = parseWestmetallDaily(await getText(f, WESTMETALL_DAILY_URL(y)));
+      if (!rows.length) throw new Error("không đọc được bảng ngày");
+      for (const d of needD.filter((x) => Number(x.slice(0, 4)) === y)) {
+        const r = rows.filter((x) => x.date <= d).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+        if (!r) continue;
+        if (!has("copper_lme", "day", r.date))
+          out.added += await insertIndex(c, orgId, { series: "copper_lme", period_kind: "day", as_of: r.date, value: r.value, unit: "USD/t", source: SRC_LME_DAY, source_url: WESTMETALL_DAILY_URL(y) });
+        have.push({ series: "copper_lme", period_kind: "day", as_of: r.date });
+        lmeDays.push(r.date);
+      }
+    } catch (e) { out.errors.push(`LME ngày ${y}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200)); }
+  }
+
   // Tỷ giá bán USD Vietcombank
-  for (const d of fxDates.filter((x) => !has("fx_usd_vnd", "day", x))) {
+  // tỷ giá cùng ngày với giá đồng ngày (đổi USD/t → VNĐ/kg)
+  for (const d of [...new Set([...fxDates, ...lmeDays])].sort().filter((x) => !has("fx_usd_vnd", "day", x))) {
     try {
       const p = parseVcb(await getJson(f, VCB_URL(d)), d);
       if (!p) throw new Error("không có giá bán USD");
