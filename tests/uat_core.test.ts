@@ -218,7 +218,8 @@ describe("Orchestrator", () => {
     const { z } = await import("zod");
     const S = z.object({ workflows: z.array(z.any()), clarifications: z.array(z.string()) });
     // 1) timeout after send → cost unknown → reservation 'unknown'
-    await expect(generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: cfg, instructions: "x", schema: S, toolName: "t", timeoutMs: 500 })).rejects.toThrow();
+    // 15/12/2026: trần đầu ra phải vừa thời gian chờ (500 ms × 100 token/s = 50), nếu không lượt gọi bị từ chối trước khi gửi.
+    await expect(generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: { ...(cfg as object), max_tokens: 40 } as never, instructions: "x", schema: S, toolName: "t", timeoutMs: 500 })).rejects.toThrow(/PROVIDER_TIMEOUT|không trả lời/);
     expect((await q<{ n: number }>(org, "select count(*)::int n from kmc.cost_reservations where status = 'unknown'"))[0].n).toBe(1);
     // 2) next paid call is refused without contacting the provider
     const before = calls;

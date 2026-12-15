@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, q, ctxOf, drain, fakeServer, approveBudget, anthropicReply } from "./helpers";
 import { createWorkflowRun } from "@/core/workflows";
+import { processBatches } from "@/core/ai/batch";
 import { decideApproval, enqueueWpDraft } from "@/core/approvals";
 import { latestVersion } from "@/core/content";
 import { dispatchOutbox } from "@/core/outbox";
@@ -178,7 +179,27 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
   it("QA fail → back to A04 for at most 2 automatic rounds → blocked for a human", async () => {
     // Fake model keeps an unsupported certificate claim (R1_CERT_NO_CLAIM): deterministic auto-fix cannot repair it, so the model is asked — and fails twice
     let n = 0;
-    const srv = await fakeServer((_r, body, res) => {
+    // 15/12/2026: bài chuyên gia (trần 26.000 token) chỉ chạy qua Batch API — gọi đồng bộ sẽ quá thời gian chờ. Máy chủ giả lập trả cả lô.
+    const batches: { custom_id: string; params: Record<string, unknown> }[][] = [];
+    const srv = await fakeServer((req, raw, res) => {
+      if (req.method === "POST" && req.url === "/v1/messages/batches") {
+        batches.push(JSON.parse(raw).requests);
+        res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ id: `mb_${batches.length}`, processing_status: "in_progress" })); return;
+      }
+      const st = req.url?.match(/^\/v1\/messages\/batches\/mb_(\d+)$/);
+      if (st) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ id: `mb_${st[1]}`, processing_status: "ended", results_url: `${srv.url}/results/${st[1]}` })); return; }
+      const rs = req.url?.match(/^\/results\/(\d+)$/);
+      if (rs) {
+        const lines = batches[Number(rs[1]) - 1].map((r) => {
+          let out = "";
+          answer(JSON.stringify(r.params), { writeHead: () => undefined, end: (x: string) => { out = x; } } as never);
+          return JSON.stringify({ custom_id: r.custom_id, result: { type: "succeeded", message: JSON.parse(out) } });
+        });
+        res.writeHead(200); res.end(lines.join("\n")); return;
+      }
+      answer(raw, res);
+    });
+    function answer(body: string, res: { writeHead: (s: number, h?: Record<string, string>) => unknown; end: (x: string) => unknown }) {
       n++;
       const tools = JSON.parse(body).tools as { name: string }[];
       const tool = tools[tools.length - 1].name;   // công cụ trả kết quả luôn ở cuối (web_search, nếu có, đứng trước)
@@ -199,8 +220,9 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
       };
       res.writeHead(200, { "content-type": "application/json" });
       res.end(anthropicReply(reply[tool]));
-    });
+    }
     process.env.ANTHROPIC_API_BASE = srv.url;
+    process.env.BATCH_MIN_WAIT_SEC = "0";
     process.env.ANTHROPIC_API_KEY = "sk-ant-test-0000000000000000";
     delete process.env.AI_MODE;   // ca này gọi máy chủ AI giả lập thật sự (không dùng chế độ mô phỏng)
     await approveBudget(org);
@@ -211,11 +233,13 @@ describe("W03 SEO → draft → QA → approval → WordPress staging (U07)", ()
         select org_id, agent_id, 10, name, priority, mission, system_prompt, 'v10-test', model_tier, 'anthropic', 'fake', tools, 800, daily_cap_vnd, true, 'test' from kmc.agent_configs where agent_id = 'A02' and version = 1`);
       for (const a of ["A03", "A04", "A10"]) {
         await c.query("update kmc.agent_configs set is_current = false where agent_id = $1 and is_current", [a]);
-        await c.query(`insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by)
-          select org_id, agent_id, 2, name, priority, mission, system_prompt, 'v2-test', model_tier, 'anthropic', 'fake', tools, 800, daily_cap_vnd, true, 'test' from kmc.agent_configs where agent_id = $1 and version = 1`, [a]);
+        await c.query(`insert into kmc.agent_configs (org_id, agent_id, version, name, priority, mission, system_prompt, prompt_version, model_tier, provider, model, tools, max_tokens, daily_cap_vnd, enabled, created_by, batch_allowed)
+          select org_id, agent_id, 2, name, priority, mission, system_prompt, 'v2-test', model_tier, 'anthropic', 'fake', tools, 800, daily_cap_vnd, true, 'test', agent_id = 'A04' from kmc.agent_configs where agent_id = $1 and version = 1`, [a]);
       }
     });
     const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W03", params: { keyword: "chọn cáp tín hiệu cho công trình", audience: "nha_thau" }, createdBy: "test", runKey: "w03-loop" }));
+    // việc chờ Batch: nộp lô + lấy kết quả rồi chạy tiếp (mỗi vòng viết/sửa là một lô)
+    for (let i = 0; i < 8; i++) { await drain(); if (!(await processBatches()).submitted) break; }
     await drain();
     const s = await tree(run.rootId);
     expect(s.map((x) => `${x.step_key}:${x.status}`)).toEqual([
