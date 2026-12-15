@@ -8,7 +8,8 @@ import type { Evidence } from "@/v32/tools";
 import { out, type Handler } from "@/agents/ctx";
 import { TEMPLATES, SHOT_TAGS, type TemplateId } from "./templates";
 import { VideoScriptSchema, scriptInstructions, FIELD_MAX } from "./planner";
-import { createVideo, loadFacts, loadShotPool, type CreateVideoInput } from "./store";
+import { createVideo, loadFacts, loadShotPool, videoSettings, type CreateVideoInput } from "./store";
+import { addBrief, loadPlan } from "./auto";
 import { AspectSchema } from "./storyboard";
 
 const TEMPLATE_IDS = Object.keys(TEMPLATES) as [TemplateId, ...TemplateId[]];
@@ -84,6 +85,18 @@ export function videoTools(orgId: string, db: <T>(fn: (c: PoolClient) => Promise
         ev.push({ tool: "video_tao", status: res.status === "queued" ? "done" : "refused", detail: res.status === "queued" ? `Video ${res.item_id}: ${res.jobs?.length} bản render` : res.problems.slice(0, 3).join("; ") });
         return res;
       } },
+    { name: "video_len_lich", description: "Kế hoạch video của CMO: thêm đề bài (template, chủ đề, mã SP, ngày YYYY-MM-DD tùy chọn) để KMC tự làm theo lịch tự động (mỗi ngày lịch 1 video), hoặc xem kế hoạch (bỏ trống template_id). Video vẫn qua QA và CEO duyệt trước khi đăng Fanpage.",
+      input_schema: S({ template_id: { type: "string", enum: TEMPLATE_IDS }, topic: { type: "string" }, product_code: { type: "string" }, audience: { type: "string" }, goal: { type: "string" }, date: { type: "string" } }),
+      run: (i) => db(async (c) => {
+        if (!i.template_id) return { ke_hoach: (await loadPlan(c)).slice(-30), cai_dat: await videoSettings(c) };
+        if (!i.topic || String(i.topic).length < 5) return { loi: "Thiếu chủ đề" };
+        try {
+          const b = await addBrief(c, orgId, "agent:A01", { template_id: i.template_id as TemplateId, topic: String(i.topic), product_code: (i.product_code as string) || null,
+            audience: i.audience as string | undefined, goal: i.goal as string | undefined, date: (i.date as string) || null });
+          ev.push({ tool: "video_len_lich", status: "done", detail: `${b.template_id}: ${b.topic.slice(0, 80)}` });
+          return b;
+        } catch (e) { return { loi: (e as Error).message }; }
+      }) },
     { name: "video_xem", description: "Trạng thái video: việc render, điểm QA từng bản, lỗi, chi phí, phiếu duyệt.",
       input_schema: S({ item_id: { type: "string" } }),
       run: (i) => db(async (c) => (await c.query(

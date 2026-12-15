@@ -24,6 +24,11 @@ product · factory · testing · knowledge · sales_ad · brand. Mỗi template 
 - Dừng khẩn cấp: `control_flags` scope `all`/`video` → worker không nhận việc, heartbeat trả `stop`. Giới hạn video/ngày, trần đ/video trong `org_settings.video_studio`.
 - Creative Mode: tệp dự án không được gọi tài nguyên ngoài (src/href http) → từ chối.
 
+## Nhận diện, tự làm video, đăng Fanpage (CEO 15/12/2026)
+- Logo góc trên phải + hotline dưới logo suốt video; cảnh kết ghi "Hotline/Zalo <số>" (+ web). Nguồn: `video_studio.hotline`, thiếu thì không dựng (`src/video/planner.ts` brandBoard, QA mục brand chặn).
+- Tự làm video (`src/video/auto.ts`, bước `video_auto` trong tick): khi `auto_mode` bật, ngày `auto_days` (0=CN…6=T7, giờ VN) từ `auto_hour` tạo 1 việc W30/ngày. Đề bài: kế hoạch A01 (`video_plan`, công cụ `video_len_lich`), hết thì xoay vòng template đủ cảnh quay.
+- Đăng Fanpage (`src/video/publish.ts`, outbox): khi `publish_facebook` bật, CEO duyệt → đăng bản điểm QA cao nhất; tải tệp từ worker bằng URL ký, đối chiếu sha256 trước khi gửi Meta. Caption = caption A01 (đã kiểm số liệu) + hotline.
+
 ## Cài đặt VPS (CEO chạy)
 ```
 curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/claude/project-thread-pvvdhe/deploy/video/install-video-worker.sh | sudo bash

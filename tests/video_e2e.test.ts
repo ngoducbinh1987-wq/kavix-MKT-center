@@ -83,7 +83,7 @@ describe.runIf(RUN)("E2E video thật", () => {
     await asDefiner(async (c) => {
       await c.query("insert into kmc.mes_products (org_id, code, brand, sales_name, spec_version, spec_status, released_at, spec, source_ref) values ($1,'F120-KV15S2LZ','KAVIX','Cáp tín hiệu KAVIX F120 2 lõi x 1.5mm, có chống nhiễu (S), vỏ LSZH',1,'RELEASED','2026-10-25',$2,'MES BMT (bản chép 14/12)')", [org, JSON.stringify(MES_SPEC)]);
       for (const cl of [CLAIM_CAU_TAO, CLAIM_IEC]) await c.query("insert into kmc.claims (org_id, code, claim_type, statement, evidence_ref, status, submitted_by, reviewer_id, reviewed_at) values ($1,$2,$3,$4,'prod 14/12','approved','e2e',$5,now())", [org, cl.code, cl.type, cl.st, ceo]);
-      await c.query("insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'video_studio','{\"daily_max_videos\":5,\"cta_contact\":\"kavix.vn\",\"cta_text\":\"Nhắn tin để nhận báo giá\"}','draft','e2e')", [org]);
+      await c.query("insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'video_studio','{\"daily_max_videos\":5,\"cta_contact\":\"kavix.vn\",\"cta_text\":\"Nhắn tin để nhận báo giá\",\"hotline\":\"0965 639 719\"}','draft','e2e')", [org]);
     });
     fs.rmSync(OUT, { recursive: true, force: true });
     Object.assign(process.env, { VIDEO_WORKER_TOKEN: TOKEN, VIDEO_DATA_DIR: path.join(OUT, "data"), KMC_URL: "http://127.0.0.1:8791", WORKER_ID: "e2e", HYPERFRAMES_NO_TELEMETRY: "1" });

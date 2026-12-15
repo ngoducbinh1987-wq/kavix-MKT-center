@@ -8,7 +8,7 @@ import { ASPECTS, StoryboardSchema, totalDuration, type Beat, type MediaRef, typ
 import { captionsComposition, esc, groupWords } from "./captions";
 
 /** Tăng khi đổi kit/compiler để buộc render lại (mã băm thay đổi). */
-export const KIT_VERSION = 1;
+export const KIT_VERSION = 2;
 
 export interface Kit { base: string; scenes: Partial<Record<SceneKind, string>> }
 
@@ -104,10 +104,18 @@ export function compileProject(input: Storyboard, kit: Kit): CompiledProject {
   const hasCta = sb.beats.some((b) => b.scene === "cta");
   const logoEnd = r3(sb.beats.slice(0, hasCta ? sb.beats.findIndex((b) => b.scene === "cta") : sb.beats.length).reduce((s, b) => s + b.duration, 0));
   if (logoEnd > 0) {
-    // Logo gốc (chữ đen + X xanh) luôn đặt trên nền trắng: không đổi màu nhận diện. Dọc: trong vùng an toàn TikTok/Reels/Shorts.
-    const lw = Math.round(Math.min(w, h) * 0.17);
-    const pos = sb.aspect === "9:16" ? "left:12%;top:15.5%" : "right:4%;top:5%";
-    clips.push(`      <img id="logo-bug" class="clip" src="${sb.logo.path}" alt="KAVIX" data-start="0" data-duration="${logoEnd}" data-track-index="2" style="position:absolute;${pos};z-index:6;width:${lw}px;height:auto;background:#fff;border-radius:${Math.round(lw * 0.08)}px;padding:${Math.round(lw * 0.05)}px ${Math.round(lw * 0.09)}px" />`);
+    // CEO 15/12/2026: logo KAVIX góc trên bên phải (mọi tỷ lệ) + hotline ngay dưới logo, suốt video tới cảnh kết.
+    // Logo gốc (chữ đen + X xanh) luôn đặt trên nền trắng: không đổi màu nhận diện. Dọc: dưới thanh trên của Reels/TikTok, trên vùng chữ (21%).
+    const m = Math.min(w, h);
+    const lw = Math.round(m * 0.17);
+    const right = sb.aspect === "9:16" ? "5%" : "3.5%";
+    const top = sb.aspect === "9:16" ? Math.round(h * 0.075) : Math.round(h * 0.045);
+    clips.push(`      <img id="logo-bug" class="clip" src="${sb.logo.path}" alt="KAVIX" data-start="0" data-duration="${logoEnd}" data-track-index="2" style="position:absolute;right:${right};top:${top}px;z-index:6;width:${lw}px;height:auto;background:#fff;border-radius:${Math.round(lw * 0.08)}px;padding:${Math.round(lw * 0.05)}px ${Math.round(lw * 0.09)}px" />`);
+    if (sb.hotline) {
+      const fs = Math.round(m * 0.034);
+      const logoH = Math.round(lw * (234 / 832) + 2 * lw * 0.05);
+      clips.push(`      <div id="hotline-bug" class="clip" data-start="0" data-duration="${logoEnd}" data-track-index="8" style="position:absolute;right:${right};top:${top + logoH + Math.round(m * 0.012)}px;z-index:6;background:#0a7d3b;color:#fff;font-family:'Be Vietnam Pro',sans-serif;font-weight:800;font-size:${fs}px;line-height:1.15;padding:${Math.round(fs * 0.28)}px ${Math.round(fs * 0.5)}px;border-radius:${Math.round(fs * 0.4)}px;white-space:nowrap">Hotline ${esc(sb.hotline)}</div>`);
+    }
   }
 
   if (sb.captions.length) {
@@ -138,6 +146,7 @@ export function compileProject(input: Storyboard, kit: Kit): CompiledProject {
       html, body { width: ${w}px; height: ${h}px; overflow: hidden; background: #111; }
       #bg { position: absolute; inset: 0; background: #111; }
       #dip { position: absolute; inset: 0; background: #000; opacity: 0; z-index: 4; pointer-events: none; }
+${kit.base.split("\n").filter((l) => l.startsWith("@font-face")).map((l) => `      ${l}`).join("\n")}
     </style>
   </head>
   <body>

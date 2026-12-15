@@ -74,8 +74,10 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
   add("hf_check", "HyperFrames check: 0 lỗi", 8, m.check.errors ? 0 : 8, `${m.check.errors} lỗi, ${m.check.warnings} cảnh báo`, m.check.errors > 0);
   add("safe_zone", "Chữ trong vùng an toàn nền tảng", 4, Math.max(0, 4 - m.check.safeZone));
   add("text_floor", "Cỡ chữ đọc được trên điện thoại", 3, Math.max(0, 3 - m.check.textFloor - m.check.contrast));
-  const hasCta = sb.beats.some((b) => b.scene === "cta");
-  add("brand", "Logo KAVIX + cảnh kết có kêu gọi hành động", 5, hasCta ? 5 : 2);
+  // CEO 15/12/2026: logo góc trên phải + hotline suốt video + cảnh kết có số điện thoại. Thiếu = chặn.
+  const cta = sb.beats.find((b) => b.scene === "cta");
+  const brandOk = !!sb.hotline && !!cta && String(cta.vars.contact ?? "").includes(sb.hotline);
+  add("brand", "Logo KAVIX góc trên phải + hotline suốt video + số điện thoại ở cảnh kết", 5, brandOk ? 5 : 0, brandOk ? undefined : "thiếu hotline/cảnh kết", !brandOk);
 
   // 5. Nội dung & độ chính xác (20)
   const factsOk = ctx.unverifiedNumbers.length === 0;

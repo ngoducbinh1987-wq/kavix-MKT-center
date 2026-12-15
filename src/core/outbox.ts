@@ -81,6 +81,33 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
           await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','wordpress.upsert','outbox',$2,$3)",
             [orgId, o.id, JSON.stringify({ wp_id: res.id, link: res.link, reconciled: res.reconciled, env, site: cfg.baseUrl, draft_only: !!cfg.draftOnly })]);
         });
+      } else if (o.action_type === "publish_social" && o.payload?.kind === "video") {
+        // Video Studio (CEO 15/12/2026): đăng video đã duyệt lên Fanpage. Không tự thử lại sau lần gửi không rõ kết quả (tránh đăng trùng).
+        const stop = !o.approval_id || !v || v.hash !== o.artifact_hash || v.channel !== "facebook" ? "Thiếu phê duyệt hoặc sai nội dung"
+          : o.attempts > 1 ? "Lần đăng trước không rõ kết quả — kiểm tra Fanpage trước khi đăng lại" : null;
+        if (stop) { await withOrg(ctx, (c) => blockSocial(c, orgId, o, stop)); continue; }
+        const { loadApprovedRender, fetchRender, postVideoToPage } = await import("@/video/publish");
+        let res: { id: string; url: string };
+        try {
+          const src = await withOrg(ctx, (c) => loadApprovedRender(c, o.payload.job_id, o.payload.sha256));
+          if (!src.base) throw new Error("Chưa có địa chỉ Video Worker");
+          const bytes = await fetchRender(src.base, src.path, o.payload.sha256);
+          res = await postVideoToPage(bytes, v.title, String(v.meta?.video?.caption ?? v.title));
+        } catch (e) {
+          await withOrg(ctx, (c) => blockSocial(c, orgId, o, `Không đăng được video: ${(e as Error).message}`.slice(0, 500)));
+          continue;
+        }
+        await withOrg(ctx, async (c) => {
+          await c.query("update kmc.outbox set status = 'sent', external_id = $2, last_error = null where id = $1", [o.id, res.id]);
+          await c.query("update kmc.publications set status = 'published', external_id = $1, url = $2, published_at = now() where idempotency_key = $3 and channel = 'facebook'", [res.id, res.url, o.idempotency_key]);
+          await c.query("update kmc.content_items set status = 'published' where id = $1", [v.item_id]);
+          await c.query(
+            `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
+             select $1, u.id, 'content_published', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','marketing') on conflict do nothing`,
+            [orgId, `Đã đăng video Fanpage: ${v.title}`.slice(0, 200), res.url, `/content/${v.item_id}`, `published:${o.idempotency_key}`]);
+          await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','facebook.publish_video','outbox',$2,$3)",
+            [orgId, o.id, JSON.stringify({ video_id: res.id, url: res.url, job_id: o.payload.job_id })]);
+        });
       } else if (o.action_type === "publish_social") {
         const cfg = fbConfigFromEnv();
         // Hai khóa độc lập: phải có approval (đã kiểm ở trên) và phải là bài kênh Facebook.
