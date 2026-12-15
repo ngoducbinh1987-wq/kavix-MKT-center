@@ -111,8 +111,9 @@ export function checkScript(t: VideoTemplate, s: VideoScript, facts: Fact[], opt
     }
     for (const code of b.claim_codes) if (!byCode.has(code)) problems.push(`${b.role}: claim ${code} không có/không còn hiệu lực`);
     if (slot.needs_claims && !b.claim_codes.some((c) => byCode.has(c))) missing.push(b.role);
-    // Số liệu: chỉ từ claim của chính cảnh (+ bảng MES ở cảnh specs, + liên hệ ở CTA)
-    const factText = [...b.claim_codes.map((c) => byCode.get(c)?.statement ?? ""), slot.scene === "specs" ? opts.specText ?? "" : "", slot.scene === "cta" ? opts.contact ?? "" : ""].join("\n");
+    // Số liệu: từ claim của chính cảnh + thông số MES đã phát hành của mã SP (nguồn chuẩn, CEO 13/12: sai lệch theo MES) ở mọi cảnh
+    // (vd "2 lõi x 1,5 mm²" ở hook) + liên hệ ở CTA. Kết quả thử nghiệm/chứng nhận vẫn bắt buộc có claim.
+    const factText = [...b.claim_codes.map((c) => byCode.get(c)?.statement ?? ""), opts.specText ?? "", slot.scene === "cta" ? opts.contact ?? "" : ""].join("\n");
     const text = [...Object.entries(b.vars).filter(([k]) => !(slot.scene === "specs" && k === "rows")).map(([, v]) => v), b.voice].join("\n");
     unverified.push(...numbersNotInFacts(text, factText));
     if (/\b(tốt nhất|số 1|số một|100 ?%|vĩnh viễn|duy nhất|rẻ nhất)\b/i.test(text)) problems.push(`${b.role}: từ tuyệt đối`);
