@@ -26,3 +26,14 @@ describe("Video: tự bổ sung cảnh CTA", () => {
     expect(completeCta(t, a.script, { contact: "x" }).note).toBeUndefined();
   });
 });
+
+import { checkScript } from "@/video/planner";
+describe("Video: số liệu MES được dùng ở mọi cảnh", () => {
+  it("'1,5' có trong spec MES → không chặn; số lạ vẫn bị chặn", () => {
+    const t = TEMPLATES.sales_ad;
+    const mk = (headline: string) => ({ title: "x", angle: "", alt_hooks: [], alt_ctas: [], beats: [{ role: t.slots[0].role, vars: Object.fromEntries(t.slots[0].fields.map((f) => [f, f === "line" ? headline : "Kavix"])), voice: "", claim_codes: [] }] });
+    const spec = "Cáp tín hiệu KAVIX F120 2 lõi x 1.5mm";
+    expect(checkScript(t, mk("Cáp 2 lõi x 1,5 mm²"), [], { specText: spec }).unverifiedNumbers).toEqual([]);
+    expect(checkScript(t, mk("Cáp 2 lõi x 2,5 mm²"), [], { specText: spec }).unverifiedNumbers).toEqual(["2,5"]);
+  });
+});
