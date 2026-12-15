@@ -118,6 +118,27 @@ describe("Gọi AI không tự khóa ngân sách", () => {
       process.env.ANTHROPIC_API_BASE = llm.url;
     }
   });
+  it("15/12: lô Batch không nộp được vì hết hạn mức → chờ hạn mức (lỗi BUDGET_EXCEEDED), không rơi xuống gọi đồng bộ rồi bị chặn", async () => {
+    const root = (await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W09", params: {}, createdBy: "test", runKey: "budget-batch" }))).rootId;
+    try {
+      const args = { orgId: org, taskId: root, maxCostVnd: 100000, config: { ...(await cfg("A04")), batch_allowed: true }, instructions: "het-han-muc", schema: S, toolName: "content_revision", batch: true, deep: true, maxTokens: 26_000, timeoutMs: 150_000 };
+      await expect(generateStructured(args)).rejects.toBeInstanceOf(DeferredToBatch);
+      // lúc nộp lô, giữ chỗ bị từ chối (như batch.ts ghi): lỗi ngân sách, không phải lỗi Batch
+      const fail = () => withOrg(ctxOf(org), (c) => c.query("update kmc.llm_batch_items set status = 'failed', error = 'BUDGET_EXCEEDED:ai:agent:A04:day', done_at = now() where task_id = $1 and status = 'pending'", [root]));
+      await fail();
+      await expect(generateStructured(args)).rejects.toBeInstanceOf(DeferredToBatch); // xếp lại lô, không OUTPUT_TOO_LONG_SYNC
+      await fail();
+      // hạn mức thật sự không đủ → báo đúng lỗi ngân sách ngày (runner tự chạy lại sau 0 giờ), không giữ chỗ nào còn treo
+      await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set limit_amount = spent + reserved + 1 where scope = 'ai:agent:A04:day' and period_start = kmc.budget_period('ai:agent:A04:day')"));
+      const e = await generateStructured(args).catch((x) => x);
+      expect(String(e.message)).toMatch(/BUDGET_EXCEEDED:ai:agent:A04:day/);
+      expect(seen.length).toBe(0);
+      expect(await count("kmc.cost_reservations where status in ('unknown','reserved')")).toBe(0);
+    } finally {
+      await approveBudget(org, 100000);
+      await withOrg(ctxOf(org), (c) => c.query("update kmc.tasks set status = 'cancelled' where root_id = $1", [root]));
+    }
+  });
   it("15/12: hết thời gian chờ → mã PROVIDER_TIMEOUT rõ ràng, việc dừng (không tự chạy lại lượt gọi sẽ lại quá giờ)", async () => {
     const slow = await fakeServer((_r, _b, res) => { setTimeout(() => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(msg({ answer: "muon" }))); }, 1500); });
     process.env.ANTHROPIC_API_BASE = slow.url;
