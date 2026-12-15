@@ -157,7 +157,7 @@ describe("V3 — bài Facebook: CEO duyệt rồi mới đăng", () => {
   it("W24: bản đầu trượt luật → sửa một lần → gửi duyệt; không mã hoặc đã đủ 3 bài chờ → không gọi AI", async () => {
     const { a06Facebook } = await import("@/agents/facebook");
     await q("update kmc.approvals set status = 'expired' where status = 'pending'");
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([{ link: "https://kavix.vn/goc/", title: { rendered: "Cách đi dây &#8211; báo cháy" }, date: "2026-11-01T08:00:00", content: { rendered: `<p>${"Hướng dẫn đi dây ngoài công trường. ".repeat(40)}</p>` } }]))));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([{ link: "https://kavix.vn/goc/", title: { rendered: "Cách đi dây &#8211; báo cháy" }, date: "2026-11-01T08:00:00", featured_media: 12, content: { rendered: `<p>${"Hướng dẫn đi dây ngoài công trường. ".repeat(40)}</p>` } }]))));
     const task = (await q<{ id: string }>("select id from kmc.tasks where workflow_id = 'W24' limit 1"))[0];
     const seen: { loi_lan_truoc_phai_sua?: string[] }[] = [];
     const texts = [BODY(0).split("").reverse().join("") + " Cáp tốt nhất.", "Tối qua đội mình mất hai tiếng dò một điểm hở mạch. " + "Dò theo từng nhánh, tách đôi tuyến rồi đo lại, hở ở nhánh nào thì khoanh đúng nhánh đó, đỡ phải mở hết hộp đấu. ".repeat(1) + "Kinh nghiệm rút ra: ghi nhãn lúc kéo, chụp ảnh lúc đấu, cất hồ sơ lúc bàn giao. Lần sau có sự cố, người trực mở hồ sơ ra là biết tìm ở đâu, không phải gọi lại cả tổ. Đọc bài đầy đủ ở đường dẫn kèm theo, cần hỏi thêm thì liên hệ KAVIX để được tư vấn kỹ thuật."];
