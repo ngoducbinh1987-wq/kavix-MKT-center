@@ -284,11 +284,13 @@ export async function finalizeVersion(c: PoolClient, orgId: string, versionId: s
   const v = (await c.query("select * from kmc.content_versions where id = $1", [versionId])).rows[0];
   const latest = await latestVersion(c, v.content_item_id);
   if (latest?.id !== versionId) return null;
-  const done = jobs.filter((j) => j.status === "succeeded");
-  const findings = jobs.flatMap((j) => j.status !== "succeeded" ? [{ rule: "V_RENDER", severity: "fail", message: `Bản ${j.aspect}/${j.variant} render lỗi` }]
-    : [...(j.qa?.blockers ?? []).map((b: string) => ({ rule: "V_BLOCK", severity: "fail", message: `${j.aspect}/${j.variant}: ${b}` })),
-       ...(!j.qa?.pass ? [{ rule: "V_SCORE", severity: "fail", message: `${j.aspect}/${j.variant}: ${j.qa_score}/100 < ngưỡng` }] : [{ rule: "V_SCORE", severity: "info", message: `${j.aspect}/${j.variant}: ${j.qa_score}/100` }])]);
-  const verdict = done.length && !findings.some((f) => f.severity === "fail") ? "pass" : "fail";
+  // Bản A/B là phương án thay thế nhau: đạt nếu ≥ 1 bản qua QA; chỉ bản đạt được trình duyệt, bản trượt ghi cảnh báo.
+  const passed = jobs.filter((j) => j.status === "succeeded" && j.qa?.pass && !(j.qa?.blockers ?? []).length);
+  const findings = jobs.flatMap((j) => j.status !== "succeeded" ? [{ rule: "V_RENDER", severity: passed.length ? "warn" : "fail", message: `Bản ${j.aspect}/${j.variant} render lỗi` }]
+    : [...(j.qa?.blockers ?? []).map((b: string) => ({ rule: "V_BLOCK", severity: passed.length ? "warn" : "fail", message: `${j.aspect}/${j.variant}: ${b} (không trình duyệt bản này)` })),
+       ...(!j.qa?.pass ? [{ rule: "V_SCORE", severity: passed.length ? "warn" : "fail", message: `${j.aspect}/${j.variant}: ${j.qa_score}/100 < ngưỡng (không trình duyệt bản này)` }] : [{ rule: "V_SCORE", severity: "info", message: `${j.aspect}/${j.variant}: ${j.qa_score}/100` }])]);
+  const verdict = passed.length ? "pass" : "fail";
+  const done = passed;
   await c.query(
     `insert into kmc.qa_checks (org_id, artifact_type, artifact_ref, hash, rule_version, verdict, findings, mode, created_by) values ($1,'video_render',$2,$3,$4,$5,$6,'rules','system:video-qa')`,
     [orgId, versionId, v.hash, `video-qa-v1-kit${KIT_VERSION}`, verdict, JSON.stringify(findings)]);
