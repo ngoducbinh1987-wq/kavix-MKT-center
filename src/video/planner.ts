@@ -32,6 +32,8 @@ export const VideoScriptSchema = z.object({
   /** Hook/CTA thay thế cho biến thể B, C (cùng dữ kiện) */
   alt_hooks: z.array(ScriptBeatSchema).max(2).default([]),
   alt_ctas: z.array(ScriptBeatSchema).max(2).default([]),
+  /** Nội dung bài đăng Fanpage kèm video (2–4 câu). Hotline do hệ thống tự thêm. */
+  caption: z.string().max(800).optional(),
 });
 export type VideoScript = z.infer<typeof VideoScriptSchema>;
 
@@ -82,6 +84,7 @@ export function scriptInstructions(t: VideoTemplate, brief: Brief, facts: Fact[]
     `Lời đọc (voice) mỗi cảnh 1 câu ngắn, tự nhiên, khớp thời lượng cảnh (~2,5 từ/giây).`,
     `QUY TẮC CỨNG: mọi con số, tiêu chuẩn, chứng nhận chỉ được lấy nguyên văn từ approved_facts và phải ghi mã claim vào claim_codes của cảnh đó. Không có trong approved_facts thì không nêu. Không dùng từ tuyệt đối (tốt nhất, số 1, 100%, vĩnh viễn). Không hứa giá, tiến độ, bảo hành. Không nhắc đối thủ.`,
     `alt_hooks: 1–2 hook thay thế (role đầu tiên) góc khác; alt_ctas: 1–2 CTA thay thế.`,
+    `caption: nội dung bài đăng Fanpage kèm video, 2–4 câu, cùng quy tắc số liệu; không ghi số điện thoại (hệ thống tự thêm hotline). Ô "contact" của CTA hệ thống tự điền hotline.`,
   ].filter(Boolean).join("\n");
 }
 
@@ -117,6 +120,12 @@ export function checkScript(t: VideoTemplate, s: VideoScript, facts: Fact[], opt
     const text = [...Object.entries(b.vars).filter(([k]) => !(slot.scene === "specs" && k === "rows")).map(([, v]) => v), b.voice].join("\n");
     unverified.push(...numbersNotInFacts(text, factText));
     if (/\b(tốt nhất|số 1|số một|100 ?%|vĩnh viễn|duy nhất|rẻ nhất)\b/i.test(text)) problems.push(`${b.role}: từ tuyệt đối`);
+  }
+  if (s.caption) {
+    // Caption không gắn cảnh: chỉ được nêu số có trong claim đã duyệt / MES / liên hệ.
+    const capFacts = [...facts.map((f) => f.statement), opts.specText ?? "", opts.contact ?? ""].join("\n");
+    unverified.push(...numbersNotInFacts(s.caption, capFacts));
+    if (/\b(tốt nhất|số 1|số một|100 ?%|vĩnh viễn|duy nhất|rẻ nhất)\b/i.test(s.caption)) problems.push("caption: từ tuyệt đối");
   }
   if (missing.length) problems.push(`Cảnh cần claim nhưng không gắn: ${missing.join(", ")}`);
   if (unverified.length) problems.push(`Số liệu không có trong claim đã duyệt: ${[...new Set(unverified)].join(", ")}`);
@@ -204,4 +213,22 @@ export function completeCta(t: VideoTemplate, s: VideoScript, d: { ctaText?: str
   const beat = { role: "cta", vars: { headline: cut(s.title || "Cáp tín hiệu chống cháy KAVIX", "headline"), cta: cut(d.ctaText || "Nhắn tin để nhận báo giá", "cta"), contact: cut(contact, "contact") },
     voice: d.ctaText || "Nhắn tin để nhận báo giá", claim_codes: [] as string[] };
   return { script: { ...s, beats: [...s.beats, beat] }, note: "Thêm cảnh CTA chuẩn từ cài đặt" };
+}
+
+/** Nhận diện bắt buộc (CEO 15/12/2026): hotline dưới logo góc trên phải suốt video + cảnh kết có số điện thoại.
+ *  Hệ thống ghi đè ô "contact" của mọi cảnh CTA bằng hotline từ cài đặt (AI không tự viết số điện thoại). */
+export const hotlineContact = (hotline: string, web?: string | null) => {
+  const s = `Hotline/Zalo ${hotline}`;
+  const w = (web ?? "").trim();
+  return w && !/\d{3}/.test(w) && `${s}\n${w}`.length <= FIELD_MAX.contact ? `${s}\n${w}` : s;
+};
+export function brandBoard(sb: Storyboard, hotline: string, web?: string | null): Storyboard {
+  const contact = hotlineContact(hotline, web);
+  return { ...sb, hotline, beats: sb.beats.map((b) => (b.scene === "cta" ? { ...b, vars: { ...b.vars, contact } } : b)) };
+}
+
+/** Nội dung bài Fanpage: caption A01 (đã kiểm số liệu) hoặc tiêu đề + kêu gọi; luôn kết bằng hotline. */
+export function postCaption(o: { caption?: string | null; title: string; ctaText?: string | null; hotline: string; web?: string | null }): string {
+  const body = (o.caption ?? "").trim() || [o.title, o.ctaText].filter(Boolean).join("\n\n");
+  return `${body}\n\n📞 Hotline/Zalo: ${o.hotline}${o.web ? `\n🌐 ${o.web}` : ""}`.slice(0, 2000);
 }

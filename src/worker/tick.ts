@@ -23,6 +23,7 @@ import { salesTick } from "@/v41/cycle";
 import { SYSTEM_ACTOR } from "@/pricing/store";
 import { refreshIndices, indicesDue } from "@/pricing/indices";
 import { modelWeeklyRun } from "@/pricing/modelStore";
+import { videoAutoTick } from "@/video/auto";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
@@ -92,6 +93,8 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     for (const id of await defaultOrgIds()) if (await withOrg({ orgId: id, actor: SYSTEM_ACTOR, role: "kmc_worker" }, (c) => modelWeeklyRun(c, id))) n++;
     return n;
   }, 0);
+  // 15/12/2026 CEO: KMC tự làm video từ Thư viện theo kế hoạch A01 (chỉ khi video_studio.auto_mode bật). Đăng vẫn cần CEO duyệt từng video.
+  await step("video_auto", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "agent:A01", role: "kmc_worker" }, (c) => videoAutoTick(c, id)); return n; }, 0);
   await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);
   // KMC 2.0: phát hiện sự kiện + lập việc (SQL/rule, không gọi AI). Việc AI nó tạo chạy ngay ở bước dưới.
   const engine = !kmcPlans ? 0 : await step("engine", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await runEngine(id)).new_events; return n; }, 0);

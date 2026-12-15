@@ -76,6 +76,8 @@ export const StoryboardSchema = z.object({
   /** Phụ đề theo từng từ (Whisper hoặc thời điểm TTS). Rỗng = không phụ đề */
   captions: z.array(WordSchema).default([]),
   logo: z.object({ path: z.string().regex(/^assets\/brand\/[\w.-]+$/) }).default({ path: "assets/brand/logo.png" }),
+  /** Hotline Kavix (CEO 15/12/2026): hiện cố định dưới logo góc trên phải và ở cảnh kết. Hệ thống gán từ cài đặt, AI không sửa. */
+  hotline: z.string().max(40).optional(),
   /** Biến thể A/B (A, B, C...) — cùng storyboard gốc, khác hook/CTA/nhịp */
   variant: z.string().regex(/^[A-Z]$/).default("A"),
 });
