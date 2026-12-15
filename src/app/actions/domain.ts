@@ -231,6 +231,16 @@ export async function createLeadAction(f: FormData) {
   const u = await requireAction("lead.create");
   return runAction("/crm/leads", async () => {
     const province = normalizeProvince(str(f, "province", 80));
+    // Chống trùng hồ sơ (CRM 15/12/2026): cùng số điện thoại đã có hồ sơ chưa gộp → không tạo mới, mở hồ sơ cũ (nếu được quyền xem).
+    const ph = normalizePhone(str(f, "phone", 30));
+    if (ph) {
+      const dup = await db(u, async (c) => (await c.query(
+        "select id, sales_owner from kmc.leads where contact_phone = $1 and merged_into is null order by created_at limit 1", [ph])).rows[0]);
+      if (dup) {
+        if (u.role === "sales" && dup.sales_owner !== u.userId) throw new AppError("DUPLICATE", "Số điện thoại này đã có hồ sơ do người khác phụ trách — báo quản lý kinh doanh để giao lại", 409);
+        return { msg: "Số điện thoại đã có hồ sơ — mở hồ sơ hiện có, không tạo trùng", to: `/crm/leads/${dup.id}` };
+      }
+    }
     const id = await db(u, async (c) => {
       const l = (await c.query(
         `insert into kmc.leads (org_id, contact_name, contact_phone, contact_email, need, product_interest, province, lead_type, source, consent_state, company_id)

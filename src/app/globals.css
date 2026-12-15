@@ -192,3 +192,20 @@ details > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .card.attention { border-color: #e0a100; border-left-width: 4px; }
 .bad-text { color: var(--bad); }
 @media (max-width: 640px) { .card > table { display: block; overflow-x: auto; } }
+
+/* CRM khách hàng + chăm sóc (15/12/2026) */
+.crm-cards { display: none; }
+@media (max-width: 760px) { .crm-table { display: none; } .crm-cards { display: block; } }
+.crm-card { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); color: inherit; }
+.crm-card:last-child { border-bottom: 0; }
+.crm-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; font-size: 12.5px; color: var(--ink-2); }
+.tl { list-style: none; padding: 0; margin: 0; }
+.tl > li { padding: 6px 0 10px 16px; border-left: 2px solid var(--line); margin-left: 6px; position: relative; min-width: 0; }
+.tl > li::before { content: ""; position: absolute; left: -7px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--line); }
+.tl > li.in::before { background: var(--info); }
+.tl > li.out::before { background: var(--ok); }
+.tl > li.care::before { background: #e0a100; }
+.tl > li.quote::before, .tl > li.order::before { background: var(--brand); }
+.tl .body { white-space: pre-line; word-break: break-word; }
+.copybox { white-space: pre-line; background: var(--mute-soft); border-radius: 8px; padding: 8px 10px; word-break: break-word; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }

@@ -6,6 +6,8 @@ import { PageHead } from "@/components/ui";
 export default async function MorePage() {
   const u = await requirePage();
   const items = [
+    { href: "/crm/leads", label: "Khách hàng (CRM)", sub: "Hồ sơ khách, lịch chăm sóc, lịch sử Messenger/Zalo", show: can(u.role, "crm.read") },
+    { href: "/crm/care", label: "Chăm sóc & hiệu quả", sub: "Việc chăm sóc, khách quá hạn, hiệu quả từng Sales", show: can(u.role, "crm.read") },
     { href: "/pipeline", label: "Phễu khách hàng", sub: "Lead theo giai đoạn", show: can(u.role, "crm.read") },
     { href: "/goals", label: "Mục tiêu", sub: "KPI tuần, tháng và nhịp thực tế", show: true },
     { href: "/team", label: "Nhân sự AI", sub: "7 vị trí: việc, kỹ năng, ngân sách, kết quả", show: true },
