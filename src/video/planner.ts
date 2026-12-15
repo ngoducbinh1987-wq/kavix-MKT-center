@@ -189,3 +189,18 @@ export function checkStoryboard(sb: Storyboard, facts: Fact[], opts: { contact?:
   const c = t ? checkScript(t, script, facts, opts) : { problems: [], unverifiedNumbers: [], missingClaims: [] };
   return { ...c, problems: [...problems, ...c.problems], duration };
 }
+
+/** Kịch bản thiếu cảnh kết "cta" (AI đôi khi chỉ viết vào alt_ctas hoặc bỏ sót): tự bổ sung từ alt_ctas, hoặc dựng
+ *  cảnh CTA chuẩn từ cài đặt (cta_text, cta_contact) — không có số liệu nên không cần claim. Trả kịch bản mới + ghi chú. */
+export function completeCta(t: VideoTemplate, s: VideoScript, d: { ctaText?: string | null; contact?: string | null }): { script: VideoScript; note?: string } {
+  const last = t.slots[t.slots.length - 1];
+  if (!last || last.role !== "cta" || s.beats.some((b) => b.role === "cta")) return { script: s };
+  const cut = (v: string, k: string) => v.slice(0, FIELD_MAX[k] ?? 200).trim();
+  const alt = s.alt_ctas.find((b) => b.role === "cta");
+  if (alt) return { script: { ...s, beats: [...s.beats, alt], alt_ctas: s.alt_ctas.filter((b) => b !== alt) }, note: "Thêm cảnh CTA từ alt_ctas" };
+  const contact = (d.contact ?? "").trim();
+  if (!contact) return { script: s };
+  const beat = { role: "cta", vars: { headline: cut(s.title || "Cáp tín hiệu chống cháy KAVIX", "headline"), cta: cut(d.ctaText || "Nhắn tin để nhận báo giá", "cta"), contact: cut(contact, "contact") },
+    voice: d.ctaText || "Nhắn tin để nhận báo giá", claim_codes: [] as string[] };
+  return { script: { ...s, beats: [...s.beats, beat] }, note: "Thêm cảnh CTA chuẩn từ cài đặt" };
+}

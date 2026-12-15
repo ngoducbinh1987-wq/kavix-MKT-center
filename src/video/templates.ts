@@ -107,3 +107,14 @@ export const SHOT_TAGS = [
   "cuon-cap", "dong-goi", "kho", "ky-thuat-vien", "con-nguoi", "kiem-tra", "thu-nghiem", "dot-thu", "phong-thi-nghiem", "ket-qua",
   "phieu-thu-nghiem", "chung-nhan", "san-pham", "cap", "cau-tao", "mat-cat", "ung-dung", "cong-trinh", "he-thong", "so-do", "logo", "su-kien",
 ] as const;
+
+/** Chuẩn hóa thẻ CEO/Marketing gõ tay: bỏ dấu, chữ thường, khoảng trắng → "-" ("Dây chuyền" → "day-chuyen").
+ *  Trả cả thẻ ngoài danh mục chuẩn (vẫn lưu để không mất thông tin, nhưng ghép cảnh chỉ dùng thẻ chuẩn). */
+export function normalizeTags(input: string): { tags: string[]; nonStandard: string[]; invalid: string[] } {
+  const tags: string[] = [], invalid: string[] = [];
+  for (const raw of input.split(/[,;\n]+/).map((t) => t.trim()).filter(Boolean)) {
+    const t = raw.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[đĐ]/g, "d").toLowerCase().replace(/[\s_]+/g, "-").replace(/[^a-z0-9-]/g, "").replace(/-+/g, "-").replace(/^-|-$/g, "");
+    if (/^[a-z0-9-]{2,30}$/.test(t)) { if (!tags.includes(t)) tags.push(t); } else invalid.push(raw);
+  }
+  return { tags: tags.slice(0, 15), nonStandard: tags.filter((t) => !(SHOT_TAGS as readonly string[]).includes(t)), invalid };
+}
