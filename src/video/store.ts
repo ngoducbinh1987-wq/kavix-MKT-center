@@ -7,7 +7,7 @@ import { requestApproval } from "@/core/approvals";
 import { killSwitchActive } from "@/core/control";
 import { mesFacts, type MesProduct } from "@/agents/technical";
 import { KIT_VERSION } from "./compose";
-import { assembleStoryboard, checkScript, checkStoryboard, specRows, type Fact, type VideoScript } from "./planner";
+import { assembleStoryboard, checkScript, completeCta, checkStoryboard, specRows, type Fact, type VideoScript } from "./planner";
 import { USABLE_RIGHTS, type ShotCandidate } from "./matcher";
 import { scoreVideo, type RenderMetrics } from "./qa";
 import { StoryboardSchema, type Aspect, type Storyboard } from "./storyboard";
@@ -125,14 +125,17 @@ export async function createVideo(c: PoolClient, orgId: string, actor: string, i
       boards.push(p.data);
     }
   } else if (inp.script) {
-    problems.push(...checkScript(t, inp.script, facts, opts).problems);
+    const fixed = completeCta(t, inp.script, { ctaText: settings.cta_text, contact: settings.cta_contact });
+    const script = fixed.script;
+    if (fixed.note) warnings.push(fixed.note);
+    problems.push(...checkScript(t, script, facts, opts).problems);
     if (t.slots.some((s) => s.scene === "specs") && !specs) problems.push(`Không có spec MES đã phát hành cho ${inp.product_code ?? "(chưa chọn mã sản phẩm)"} — không dựng cảnh thông số`);
     if (!problems.length) {
       const pool = await loadShotPool(c);
       const aspects = (inp.aspects?.length ? inp.aspects : t.aspects.slice(0, 1)).filter((a) => t.aspects.includes(a));
       const nVar = Math.max(1, Math.min(3, inp.variants ?? 1));
       for (const aspect of aspects) for (let v = 0; v < nVar; v++) {
-        const { storyboard, shortage } = assembleStoryboard(t, inp.script, { aspect, variant: String.fromCharCode(65 + v), specs, shots: pool, productCodes: inp.product_code ? [inp.product_code] : [] });
+        const { storyboard, shortage } = assembleStoryboard(t, script, { aspect, variant: String.fromCharCode(65 + v), specs, shots: pool, productCodes: inp.product_code ? [inp.product_code] : [] });
         // Cảnh thiếu cảnh quay → nền thương hiệu (không dùng hình giả); đủ tối thiểu cảnh thật hay không do bước dưới kiểm.
         if (shortage.length && v === 0 && aspect === aspects[0]) warnings.push(`Cảnh dùng nền thương hiệu vì chưa có cảnh quay phù hợp: ${shortage.join(", ")}`);
         boards.push(storyboard);
