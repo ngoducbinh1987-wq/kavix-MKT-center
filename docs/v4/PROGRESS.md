@@ -18,6 +18,11 @@ P0 xong phần audit/kiểm chứng; PoC chờ VPS. P1 và P2 đã làm phần c
 - Vercel: dev → production, trạng thái Vercel success; `/api/v4/a01/tools` trả 401 (cần token); V3 Tổng quan chạy bình thường.
 - VPS: OVH `vps-c345ac5f.vps.ovh.ca` (Paperclip :8443, n8n :9443).
 
+## Sự cố A04 làm treo AI (15/12/2026) — branch `claude/project-thread-hwrlao`
+- Nguyên nhân: "Sửa bài theo QA" vòng 2 (bài chuyên gia) cần >26.000 token đầu ra. Bản Batch bị cắt cụt ở 26.000 → gateway gọi đồng bộ cùng trần, chờ 150 s → tự hủy ("This operation was aborted") → khoản giữ chỗ 7.858 đ thành "chưa rõ" → mọi AI trả phí bị chặn. CEO đối soát lúc 16:48 → việc tự chạy lại → lặp lỗi y hệt (khoản thứ hai, 16:48, vẫn chưa đối soát). Không phải giới hạn hàm Vercel.
+- Đã sửa (D-011): chặn trước lượt đồng bộ quá dài (không giữ chỗ, không tốn tiền), xếp lại Batch khi bị cắt cụt, mã `PROVIDER_TIMEOUT`/`OUTPUT_TOO_LONG_SYNC` không tự chạy lại. Kiểm thử: tests/reliability.test.ts (3 ca mới), uat_workflows W03 chạy qua Batch.
+- Chưa lên production, A04 vẫn tắt — chờ CEO.
+
 ## Đang chờ
 2. CEO chạy Bước 3–5 trên VPS/Paperclip (script, setup-token, tạo agent).
 3. OPENAI_API_KEY: CEO báo đã cấp 13/12 (chưa kiểm được cho tới khi bản V4 chạy).
