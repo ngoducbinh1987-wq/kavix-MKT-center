@@ -345,6 +345,7 @@ describe("Tự cập nhật tỷ giá Vietcombank + đồng LME (CEO 14/12 22:23
       calls.push(url);
       if (url.includes("fredgraph")) return new Response("observation_date,DCOILBRENTEU\n2026-11-25,91.40\n2026-12-08,101.36\n2026-12-09,.\n");
       if (url.includes("symbol=OIL")) return new Response("var _OIL=();"); // Sina Brent trống → dùng FRED dự phòng
+      if (url.includes("yahoo.com") || url.includes("stooq.com")) throw new Error("fetch failed");
       if (url.includes("sina.com.cn")) return new Response('var _L0=([{"d":"2026-11-26","o":"7000.000","c":"7050.000","s":"7040.00"},{"d":"2026-12-11","o":"7100.000","c":"7120.000","s":"7105.00"}]);');
       if (url.includes("action=table")) return new Response("<table><tr><td>11. December 2026</td><td>12,007.00</td></tr><tr><td>26. November 2026</td><td>11,500.00</td></tr></table>");
       if (url.includes("westmetall")) return new Response(WM([["December", "12,179.39"], ["November", "13,165.88"], ["October", "14,532.48"], ["April", "12,891.38"]]));

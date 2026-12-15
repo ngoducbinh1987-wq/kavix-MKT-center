@@ -18,6 +18,8 @@ export const SRC_LME = "LME Copper Cash-Settlement bình quân tháng – Westme
 export const FRED_BRENT_URL = (from: string) => `https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU&cosd=${from}`;
 export const SINA_LLDPE_URL = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_L0=/InnerFuturesNewService.getDailyKLine?symbol=L0";
 export const SINA_BRENT_URL = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_OIL=/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=OIL";
+export const YAHOO_BRENT_URL = "https://query1.finance.yahoo.com/v8/finance/chart/BZ=F?range=1y&interval=1d";
+export const STOOQ_BRENT_URL = "https://stooq.com/q/d/l/?s=cb.f&i=d";
 export const SRC_BRENT = "Dầu Brent theo ngày – Sina Finance (ICE Brent hợp đồng chính, giá đóng cửa); dự phòng FRED/EIA giao ngay (tự động)";
 export const SRC_LLDPE = "LLDPE Sàn Đại Liên (DCE, hợp đồng chính L0), giá thanh toán theo ngày – Sina Finance (tự động)";
 
@@ -80,6 +82,25 @@ export function parseFredCsv(text: string): { date: string; value: number }[] {
   }
   return out;
 }
+/** Yahoo chart JSON: timestamp[] + indicators.quote[0].close[] (giờ UTC của phiên). */
+export function parseYahooChart(j: unknown): { date: string; value: number }[] {
+  const r = (j as { chart?: { result?: { timestamp?: number[]; indicators?: { quote?: { close?: (number | null)[] }[] } }[] } })?.chart?.result?.[0];
+  const ts = r?.timestamp ?? [], cl = r?.indicators?.quote?.[0]?.close ?? [];
+  const out: { date: string; value: number }[] = [];
+  ts.forEach((t, i) => { const v = cl[i]; if (typeof v === "number" && v > 5 && v < 500) out.push({ date: new Date(t * 1000).toISOString().slice(0, 10), value: Math.round(v * 100) / 100 }); });
+  return out;
+}
+/** Stooq CSV: Date,Open,High,Low,Close,Volume. */
+export function parseStooqCsv(text: string): { date: string; value: number }[] {
+  const out: { date: string; value: number }[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const c = line.trim().split(",");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(c[0] ?? "")) continue;
+    const v = Number(c[4]);
+    if (v > 5 && v < 500) out.push({ date: c[0], value: v });
+  }
+  return out;
+}
 /** Sina JSONP hàng hóa quốc tế: var _OIL=([{"date":"2026-12-12","open":"..","close":"61.20",...},...]); lấy giá đóng cửa. */
 export function parseSinaGlobal(text: string): { date: string; value: number }[] {
   const out: { date: string; value: number }[] = [];
@@ -102,12 +123,12 @@ export function parseSinaKline(text: string): { date: string; value: number }[] 
 }
 
 async function getJson(f: Fetch, url: string): Promise<unknown> {
-  const r = await f(url, { signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
+  const r = await f(url, { signal: AbortSignal.timeout(10_000), headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; KMC-pricing/1.0)" } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
-async function getText(f: Fetch, url: string, headers: Record<string, string> = {}): Promise<string> {
-  const r = await f(url, { signal: AbortSignal.timeout(15_000), headers });
+async function getText(f: Fetch, url: string, headers: Record<string, string> = {}, ms = 15_000): Promise<string> {
+  const r = await f(url, { signal: AbortSignal.timeout(ms), headers: { "user-agent": "Mozilla/5.0 (compatible; KMC-pricing/1.0)", ...headers } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.text();
 }
@@ -196,25 +217,37 @@ export async function refreshIndices(c: PoolClient, orgId: string, today: string
   }
   // Brent + LLDPE: phiên gần nhất <= mỗi ngày cần (mốc báo giá, hôm nay)
   const from = addDaysIso(spotDates[0] ?? today, -14);
-  const daySeries: { series: string; unit: string; source: string; url: string; load: () => Promise<{ date: string; value: number }[]> }[] = [
-    { series: "brent", unit: "USD/bbl", source: SRC_BRENT, url: SINA_BRENT_URL, load: async () => {
-      // FRED từ máy chủ Vercel báo "fetch failed" (15/12/2026) → Sina trước, FRED dự phòng.
-      try { const r = parseSinaGlobal(await getText(f, SINA_BRENT_URL, { referer: "https://finance.sina.com.cn/" })); if (r.length) return r; } catch { /* thử FRED */ }
-      return parseFredCsv(await getText(f, FRED_BRENT_URL(from), { accept: "text/csv" }));
-    } },
-    { series: "lldpe_dce", unit: "CNY/t", source: SRC_LLDPE, url: SINA_LLDPE_URL, load: async () => parseSinaKline(await getText(f, SINA_LLDPE_URL, { referer: "https://finance.sina.com.cn/" })) },
+  type Src = { name: string; url: string; load: () => Promise<{ date: string; value: number }[]> };
+  const SINA_REF = { referer: "https://finance.sina.com.cn/" };
+  // Nhiều nguồn, thử lần lượt: máy chủ Vercel (sin1) lấy FRED báo "fetch failed", Sina hay quá thời gian (15/12/2026).
+  const daySeries: { series: string; unit: string; source: string; srcs: Src[] }[] = [
+    { series: "brent", unit: "USD/bbl", source: SRC_BRENT, srcs: [
+      { name: "Sina", url: SINA_BRENT_URL, load: async () => parseSinaGlobal(await getText(f, SINA_BRENT_URL, SINA_REF, 20_000)) },
+      { name: "Yahoo", url: YAHOO_BRENT_URL, load: async () => parseYahooChart(await getJson(f, YAHOO_BRENT_URL)) },
+      { name: "Stooq", url: STOOQ_BRENT_URL, load: async () => parseStooqCsv(await getText(f, STOOQ_BRENT_URL, { accept: "text/csv" })) },
+      { name: "FRED", url: FRED_BRENT_URL(from), load: async () => parseFredCsv(await getText(f, FRED_BRENT_URL(from), { accept: "text/csv" })) },
+    ] },
+    { series: "lldpe_dce", unit: "CNY/t", source: SRC_LLDPE, srcs: [
+      { name: "Sina", url: SINA_LLDPE_URL, load: async () => parseSinaKline(await getText(f, SINA_LLDPE_URL, SINA_REF, 20_000)) },
+      { name: "Sina (lần 2)", url: SINA_LLDPE_URL, load: async () => parseSinaKline(await getText(f, SINA_LLDPE_URL, SINA_REF, 20_000)) },
+    ] },
   ];
   const haveS = (await c.query("select series, to_char(as_of,'YYYY-MM-DD') as_of from kmc.market_indices where status = 'active' and series in ('brent','lldpe_dce')")).rows as { series: string; as_of: string }[];
   for (const ds of daySeries) {
     const need = spotDates.filter((d) => d === today || !haveS.some((h) => h.series === ds.series && h.as_of <= d && h.as_of >= addDaysIso(d, -10)));
     if (!need.length) continue;
+    const fails: string[] = [];
+    let rows: { date: string; value: number }[] = [], used: Src | null = null;
+    for (const src of ds.srcs) {
+      try { rows = await src.load(); if (rows.length) { used = src; break; } fails.push(`${src.name}: không có dữ liệu`); }
+      catch (e) { fails.push(`${src.name}: ${e instanceof Error ? e.message : String(e)}`); }
+    }
     try {
-      const rows = await ds.load();
-      if (!rows.length) throw new Error("không đọc được dữ liệu");
+      if (!used) throw new Error(fails.join("; "));
       for (const d of need) {
         const r = rows.filter((x) => x.date <= d && x.date >= addDaysIso(d, -10)).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
         if (!r || haveS.some((h) => h.series === ds.series && h.as_of === r.date)) continue;
-        out.added += await insertIndex(c, orgId, { series: ds.series, period_kind: "day", as_of: r.date, value: r.value, unit: ds.unit, source: ds.source, source_url: ds.url });
+        out.added += await insertIndex(c, orgId, { series: ds.series, period_kind: "day", as_of: r.date, value: r.value, unit: ds.unit, source: `${ds.source} [${used.name}]`, source_url: used.url });
         haveS.push({ series: ds.series, as_of: r.date });
       }
     } catch (e) { out.errors.push(`${ds.series}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200)); }
