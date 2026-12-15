@@ -164,3 +164,13 @@ describe("Brent từ Sina (FRED lỗi trên Vercel 15/12/2026)", () => {
     expect(parseSinaGlobal("var _OIL=null;")).toEqual([]);
   });
 });
+
+describe("Brent nhiều nguồn dự phòng (15/12/2026 16:42)", () => {
+  it("parseYahooChart / parseStooqCsv", async () => {
+    const { parseYahooChart, parseStooqCsv } = await import("@/pricing/indices");
+    expect(parseYahooChart({ chart: { result: [{ timestamp: [1765497600, 1765584000], indicators: { quote: [{ close: [61.234, null] }] } }] } }))
+      .toEqual([{ date: "2025-12-12", value: 61.23 }]);
+    expect(parseStooqCsv("Date,Open,High,Low,Close,Volume\n2026-12-11,60,61,59,60.75,100\n2026-12-12,N/D,,,,\n")).toEqual([{ date: "2026-12-11", value: 60.75 }]);
+    expect(parseYahooChart(null)).toEqual([]);
+  });
+});
