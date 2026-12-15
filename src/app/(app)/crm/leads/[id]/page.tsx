@@ -17,7 +17,8 @@ import { ZaloConvPanel } from "@/components/ZaloConvPanel";
 import { convsForLead, quotesForLead, leadOptions, quoteLabel } from "@/v41/zalo/view";
 import { uploadQuotePdf } from "@/app/actions/zalo";
 import { assertLeadAccess } from "@/crm/access";
-import { timeline, codeInsight, POTENTIAL_VI } from "@/crm/customers";
+import { timeline, codeInsight, POTENTIAL_VI, CUSTOMER_TYPE_VI } from "@/crm/customers";
+import { ScoreCard, GradeBadge } from "@/components/ScoreCard";
 import { SEGMENT_VI, MODE_VI, ZALO_VI, TOPIC_VI, type CareMode, type ZaloState, type Topic } from "@/crm/care/policy";
 
 type P = Promise<{ id: string }>;
@@ -78,9 +79,11 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
   return (
     <>
       <Flash sp={sp} />
-      <BackLink href="/crm/leads">Khách hàng</BackLink>
+      <BackLink href={`/crm/leads?open=${id}`}>Điều hành khách hàng</BackLink>
       <PageHead title={l.contact_name ?? l.company ?? "Khách hàng"} sub={<>{[l.contact_title, l.company].filter(Boolean).join(" · ")}{(l.contact_title || l.company) ? " · " : ""}nguồn {l.source} · tạo <When d={l.created_at} /></>}>
         <span className={`chip ${l.stage === "won" ? "ok" : "info"}`}>{STAGE_LABEL[l.stage] ?? l.stage}</span>
+        <GradeBadge score={l.lead_score} />
+        {l.segment && <span className="chip">{CUSTOMER_TYPE_VI[l.segment] ?? l.segment}</span>}
         {l.potential && <span className="chip">Tiềm năng {POTENTIAL_VI[l.potential]?.toLowerCase()}</span>}
         <span className="chip">{ins.segLabel}</span>
       </PageHead>
@@ -120,6 +123,7 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
                   <div className="field"><label htmlFor="pj">Dự án</label><input id="pj" name="project_name" defaultValue={l.project_name ?? ""} /></div>
                   <div className="field"><label htmlFor="qe">Số lượng dự kiến</label><input id="qe" name="qty_estimate" defaultValue={l.qty_estimate ?? ""} /></div>
                   <div className="field"><label htmlFor="nb">Thời điểm cần hàng</label><input id="nb" name="need_by" defaultValue={l.need_by ?? ""} /></div>
+                  <div className="field"><label htmlFor="sg">Loại khách</label><select id="sg" name="segment" defaultValue={l.segment ?? ""}><option value="">Chưa phân loại</option>{Object.entries(CUSTOMER_TYPE_VI).map(([k, x]) => <option key={k} value={k}>{x}</option>)}</select></div>
                   <div className="field"><label htmlFor="po">Mức tiềm năng</label><select id="po" name="potential" defaultValue={l.potential ?? ""}><option value="">Chưa đánh giá</option>{Object.entries(POTENTIAL_VI).map(([k, x]) => <option key={k} value={k}>{x}</option>)}</select></div>
                   <div className="field"><label htmlFor="ev">Giá trị dự kiến (đ)</label><input id="ev" name="expected_value_vnd" inputMode="numeric" defaultValue={l.expected_value_vnd ?? ""} /></div>
                 </div>
@@ -142,6 +146,7 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
           <div className="banner info" style={{ margin: "6px 0" }}><b>Hành động nên làm:</b> {ins.action.reason}</div>
           {canEdit && <form action={crmRefreshSummary}><Hidden name="id" value={id} />
             <button className="small ghost">Phân tích lại bằng AI</button> <span className="muted">Chỉ gọi AI khi có trao đổi mới · trong trần chi phí CEO duyệt</span></form>}
+          <ScoreCard score={l.lead_score} breakdown={l.score_breakdown} />
         </section>
       </div>
 
