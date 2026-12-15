@@ -5,7 +5,6 @@ export function PricingTabs({ active, intel }: { active: "model" | "kavix" | "f1
   const tabs = [
     { k: "model", href: "/pricing/model", label: "Bảng so sánh giá", show: intel },
     { k: "kavix", href: "/pricing/kavix", label: "Giá Kavix", show: true },
-    { k: "f120", href: "/pricing/f120", label: "So sánh F120", show: intel },
     { k: "import", href: "/pricing/f120/import", label: "Báo giá đối thủ", show: intel },
     { k: "data", href: "/pricing/f120/data", label: "Chỉ số & quy tắc", show: intel },
   ].filter((t) => t.show);

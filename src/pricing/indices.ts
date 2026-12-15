@@ -3,6 +3,8 @@
  *  - Đồng LME: bình quân tháng giá Cash-Settlement (bảng công khai Westmetall), chỉ tháng đã khép.
  *  - Đồng LME giao ngay (Cash-Settlement theo ngày, bảng Westmetall) — Hotion (CEO 14/12/2026 22:42).
  *  - Đồng SMM: chưa có nguồn công khai miễn phí (metal.com yêu cầu đăng nhập/trả phí) → không tự lấy; nhập tay có nguồn.
+ *  - Dầu Brent: giá giao ngay Brent Europe theo ngày (FRED/EIA, CSV công khai) — CEO 15/12/2026 00:31.
+ *  - LLDPE Trung Quốc: giá thanh toán hợp đồng LLDPE chính Sàn Đại Liên (DCE, mã L) theo ngày (Sina Finance công khai) — CEO 15/12/2026 00:31.
  * Không gọi AI, 0 đ. Lỗi nguồn ngoài không chặn tính toán: thiếu số liệu thì kết quả ghi "thiếu", không thay bằng 0. */
 import type { PoolClient } from "pg";
 import { prevMonthStart } from "@/pricing/f120";
@@ -13,6 +15,10 @@ export const WESTMETALL_DAILY_URL = (y: number) => `https://www.westmetall.com/e
 export const SRC_LME_DAY = "LME Copper Cash-Settlement theo ngày – Westmetall (tự động)";
 export const SRC_VCB = "Vietcombank – tỷ giá bán USD (tự động)";
 export const SRC_LME = "LME Copper Cash-Settlement bình quân tháng – Westmetall (tự động)";
+export const FRED_BRENT_URL = (from: string) => `https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU&cosd=${from}`;
+export const SINA_LLDPE_URL = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_L0=/InnerFuturesNewService.getDailyKLine?symbol=L0";
+export const SRC_BRENT = "Dầu Brent giao ngay (Europe) theo ngày – FRED/EIA (tự động)";
+export const SRC_LLDPE = "LLDPE Sàn Đại Liên (DCE, hợp đồng chính L0), giá thanh toán theo ngày – Sina Finance (tự động)";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -62,13 +68,36 @@ export function parseWestmetallDaily(html: string): { date: string; value: numbe
   return out;
 }
 
+/** FRED CSV "observation_date,DCOILBRENTEU" / "2026-12-08,101.36" ("." = không có số). */
+export function parseFredCsv(text: string): { date: string; value: number }[] {
+  const out: { date: string; value: number }[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^(\d{4}-\d{2}-\d{2}),([0-9.]+)$/.exec(line.trim());
+    if (!m) continue;
+    const v = Number(m[2]);
+    if (v > 5 && v < 500) out.push({ date: m[1], value: v });
+  }
+  return out;
+}
+/** Sina JSONP: var _L0=([{"d":"2026-12-11","o":..,"c":"7120.000",..,"s":"7105.00"},...]); lấy giá thanh toán s (thiếu thì giá đóng cửa c). */
+export function parseSinaKline(text: string): { date: string; value: number }[] {
+  const out: { date: string; value: number }[] = [];
+  for (const m of text.matchAll(/\{[^{}]*"d":"(\d{4}-\d{2}-\d{2})"[^{}]*\}/g)) {
+    const o = m[0];
+    const pick = (k: string) => Number(new RegExp(`"${k}":"?([0-9.]+)"?`).exec(o)?.[1] ?? NaN);
+    const v = pick("s") > 0 ? pick("s") : pick("c");
+    if (v > 1000 && v < 50_000) out.push({ date: m[1], value: v });
+  }
+  return out;
+}
+
 async function getJson(f: Fetch, url: string): Promise<unknown> {
   const r = await f(url, { signal: AbortSignal.timeout(10_000), headers: { accept: "application/json" } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
-async function getText(f: Fetch, url: string): Promise<string> {
-  const r = await f(url, { signal: AbortSignal.timeout(10_000) });
+async function getText(f: Fetch, url: string, headers: Record<string, string> = {}): Promise<string> {
+  const r = await f(url, { signal: AbortSignal.timeout(15_000), headers });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.text();
 }
@@ -85,10 +114,16 @@ async function insertIndex(c: PoolClient, orgId: string, a: { series: string; pe
 /** Các tháng/ngày cần có số liệu: tháng trước ngày báo giá của mọi chứng từ còn hiệu lực + tháng trước hôm nay; tỷ giá hôm nay và cuối các tháng đó. */
 export async function neededDates(c: PoolClient, today: string) {
   const docs = (await c.query("select distinct to_char(issued_on,'YYYY-MM-DD') d from kmc.competitor_docs where status <> 'void'")).rows.map((r) => r.d as string);
+  docs.push(...await modelAnchorDates(c));
   const months = [...new Set([...docs, today].map((d) => prevMonthStart(d)))].sort();
   const spotDates = [...new Set([...docs, today])].filter((d) => d <= today).sort();
   const fxDates = [...new Set([...spotDates, ...months.map((m) => monthEnd(m))])].filter((d) => d <= today).sort();
   return { months, fxDates, spotDates };
+}
+/** Ngày mốc báo giá trong Bảng so sánh (tham số mới nhất) — cần LME/LLDPE/Brent/tỷ giá tại các ngày này. */
+export async function modelAnchorDates(c: PoolClient): Promise<string[]> {
+  const r = (await c.query("select params->'anchors' a from kmc.pricing_model_params order by version desc limit 1")).rows[0];
+  return r?.a ? Object.values(r.a as Record<string, { date?: string }>).map((x) => x.date).filter((d): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d)) : [];
 }
 export function monthEnd(first: string): string {
   const t = new Date(first.slice(0, 7) + "-01T00:00:00Z");
@@ -148,6 +183,27 @@ export async function refreshIndices(c: PoolClient, orgId: string, today: string
         out.added += await insertIndex(c, orgId, { series: "fx_usd_vnd", period_kind: "day", as_of: p.as_of, value: p.sell, unit: "VND/USD", source: SRC_VCB, source_url: VCB_URL(d) });
       have.push({ series: "fx_usd_vnd", period_kind: "day", as_of: p.as_of });
     } catch (e) { out.errors.push(`VCB ${d}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200)); }
+  }
+  // Brent + LLDPE: phiên gần nhất <= mỗi ngày cần (mốc báo giá, hôm nay)
+  const from = addDaysIso(spotDates[0] ?? today, -14);
+  const daySeries: { series: string; unit: string; source: string; url: string; load: () => Promise<{ date: string; value: number }[]> }[] = [
+    { series: "brent", unit: "USD/bbl", source: SRC_BRENT, url: FRED_BRENT_URL(from), load: async () => parseFredCsv(await getText(f, FRED_BRENT_URL(from), { accept: "text/csv" })) },
+    { series: "lldpe_dce", unit: "CNY/t", source: SRC_LLDPE, url: SINA_LLDPE_URL, load: async () => parseSinaKline(await getText(f, SINA_LLDPE_URL, { referer: "https://finance.sina.com.cn/" })) },
+  ];
+  const haveS = (await c.query("select series, to_char(as_of,'YYYY-MM-DD') as_of from kmc.market_indices where status = 'active' and series in ('brent','lldpe_dce')")).rows as { series: string; as_of: string }[];
+  for (const ds of daySeries) {
+    const need = spotDates.filter((d) => d === today || !haveS.some((h) => h.series === ds.series && h.as_of <= d && h.as_of >= addDaysIso(d, -10)));
+    if (!need.length) continue;
+    try {
+      const rows = await ds.load();
+      if (!rows.length) throw new Error("không đọc được dữ liệu");
+      for (const d of need) {
+        const r = rows.filter((x) => x.date <= d && x.date >= addDaysIso(d, -10)).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+        if (!r || haveS.some((h) => h.series === ds.series && h.as_of === r.date)) continue;
+        out.added += await insertIndex(c, orgId, { series: ds.series, period_kind: "day", as_of: r.date, value: r.value, unit: ds.unit, source: ds.source, source_url: ds.url });
+        haveS.push({ series: ds.series, as_of: r.date });
+      }
+    } catch (e) { out.errors.push(`${ds.series}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200)); }
   }
   await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1, kmc.current_actor(), 'pricing_f120.indices', 'market_indices', null, $2)",
     [orgId, JSON.stringify(out)]);
