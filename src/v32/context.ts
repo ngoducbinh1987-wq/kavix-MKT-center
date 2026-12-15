@@ -43,7 +43,7 @@ export async function executiveContext(c: PoolClient, orgId: string, request: st
       count(*) filter (where status in ('draft','qa_fail','qa_pass','approved','scheduled','blocked','failed'))::int dang_lam, count(*) filter (where status in ('qa_fail','blocked','failed'))::int ket from kmc.content_items`).catch(() => ({}));
   const ai = await one(`select coalesce(sum(cost_vnd) filter (where created_at >= date_trunc('month', now() at time zone 'Asia/Ho_Chi_Minh')),0)::int thang,
       coalesce(sum(cost_vnd) filter (where (created_at at time zone 'Asia/Ho_Chi_Minh')::date = (now() at time zone 'Asia/Ho_Chi_Minh')::date),0)::int hom_nay,
-      count(*) filter (where created_at > now() - interval '7 days')::int luot_7d, count(*) filter (where created_at > now() - interval '7 days' and error_code is not null)::int loi_7d
+      count(*) filter (where created_at > now() - interval '7 days')::int luot_7d, count(*) filter (where created_at > now() - interval '7 days' and error_code is not null and error_code <> 'tokens_not_reported')::int loi_7d
     from kmc.llm_calls`);
   const goals = await Promise.all((await ensureGoals(c, orgId)).map((g) => goalStatus(c, g))).catch(() => []);
   const gsc = (await one("select value from kmc.org_settings where key = 'gsc_top_queries'")).value as { rows?: { query: string; clicks: number; impressions: number; position: number }[]; to?: string } | undefined;
