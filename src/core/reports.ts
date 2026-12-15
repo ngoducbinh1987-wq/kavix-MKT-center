@@ -110,9 +110,12 @@ export async function buildKpiSnapshot(c: PoolClient, now = new Date()): Promise
   }
   const econ = (await c.query("select reason from kmc.a01_decisions where action in ('cost_cut','cost_restore') and created_at > now() - interval '24 hours' order by created_at desc limit 2")).rows;
   for (const e of econ) suggestions.push({ text: e.reason, owner: "A01", due: today, link: "/analytics/cost" });
+  // Vai trò tạm kiêm (org_settings.acting_roles, ví dụ {"marketing":"ceo"}) có người nhận thật → không phải rủi ro
+  // (notifyRole/notifyOwner đã gửi cho người kiêm). Báo sai 15/12/2026: CEO kiêm admin/marketing/technical vẫn bị nhắc tạo tài khoản.
   const noOwner = await q1(`select count(distinct d.owner_role)::int n, string_agg(distinct d.owner_role, ', ') roles from kmc.a01_decisions d
+      left join kmc.org_settings s on s.org_id = d.org_id and s.key = 'acting_roles'
       where d.created_at > now() - interval '7 days' and d.action in ('assign','handoff','accept') and d.owner_role is not null
-        and not exists (select 1 from kmc.users u where u.status = 'active' and u.role = d.owner_role)`);
+        and not exists (select 1 from kmc.users u where u.status = 'active' and u.role = coalesce(s.value->>d.owner_role, d.owner_role))`);
   if (noOwner.n) risks.push({ text: `A01 giao việc cho vai trò chưa có tài khoản: ${noOwner.roles} — tạo tài khoản để việc không bị dừng`, owner: "CEO", due: tomorrow, link: "/settings/users" });
   if (a01.n) suggestions.push({ text: `A01 đã tự xử lý ${a01.n} vướng mắc trong 24 giờ: chạy lại ${a01.retry}, chạy phương án ${a01.launch}, giao người phụ trách ${a01.handed}`, owner: "A01", due: today, link: "/settings/agents#a01" });
   const slaBreach = await q1("select count(*)::int n from kmc.leads where stage in ('new','assigned') and sla_due_at < now()");

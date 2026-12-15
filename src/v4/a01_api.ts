@@ -141,7 +141,9 @@ export async function finishRun(orgId: string, f: z.infer<typeof RunFinish>) {
     await c.query(
       `insert into kmc.llm_calls (org_id, task_id, agent_id, purpose, provider, model, tier, mode, request_hash, input_tokens, output_tokens, cost_vnd, latency_ms, error_code)
        values ($1,$2,'A01','a01_v4_run','anthropic',$3,'subscription','subscription',$4,$5,$6,0,$7,$8)`,
-      [orgId, s.id, f.model ?? "claude-code", `run:${f.run_id}`, f.input_tokens ?? 0, f.output_tokens ?? 0, f.duration_ms ?? null, f.input_tokens == null ? "tokens_not_reported" : null]);
+      // error_code chỉ ghi khi lượt thất bại thật. Gói Max không báo token là bình thường (0 đ), không phải lỗi:
+      // trước 15/12/2026 ghi "tokens_not_reported" vào error_code → cảnh báo sức khỏe báo nhầm "Lỗi gọi AI 24/72 (> 20%)".
+      [orgId, s.id, f.model ?? "claude-code", `run:${f.run_id}`, f.input_tokens ?? 0, f.output_tokens ?? 0, f.duration_ms ?? null, f.status === "failed" ? "RUN_FAILED" : null]);
     return { ok: true, session_task: s.id };
   });
 }

@@ -43,7 +43,7 @@ const SQL: Record<string, string> = {
                         and c.created_at < $2 and (c.utm_campaign is not null or exists (select 1 from kmc.metrics_daily m where m.campaign_id = c.id))`,
   tasks_accountable_pct: `select case when count(*) > 0 then 100.0 * count(*) filter (where (agent_id is not null or owner_user_id is not null) and due_at is not null and acceptance_criteria <> '[]'::jsonb) / count(*) end v
                             from kmc.tasks where created_at >= $1 and created_at < $2`,
-  ai_error_pct: `select case when count(*) filter (where mode not in ('cache_hit','blocked')) > 0 then 100.0 * count(*) filter (where error_code is not null and mode <> 'blocked')
+  ai_error_pct: `select case when count(*) filter (where mode not in ('cache_hit','blocked')) > 0 then 100.0 * count(*) filter (where error_code is not null and error_code <> 'tokens_not_reported' and mode <> 'blocked')
                          / count(*) filter (where mode not in ('cache_hit','blocked')) end v from kmc.llm_calls where created_at >= $1 and created_at < $2`,
   qa_first_pass_pct: `select case when count(*) > 0 then 100.0 * count(*) filter (where output_json->>'summary' like 'QA PASS%') / count(*) end v
                         from kmc.tasks t where t.step_key = 'qa' and t.qa_rounds = 0 and t.status = 'succeeded' and t.created_at >= $1 and t.created_at < $2
