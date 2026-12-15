@@ -15,7 +15,7 @@
 - Thiết kế, cài VPS, kiểm thử: `docs/video/README.md`; quyết định `docs/video/DECISIONS.md`; E2E `docs/video/EVIDENCE_E2E.md`. Migration 0070. Code `src/video/*`, kit `video/kit`, worker `deploy/video`.
 
 ## CRM khách hàng + AI chăm sóc (branch claude/project-thread-02vxmf)
-- Thiết kế, kênh, chu kỳ, quyền: `docs/crm/README.md`. Migration 0080. Code `src/crm/*`, trang `/crm/leads`, `/crm/care`. Quyết định D41-12..15.
+- Thiết kế, kênh, chu kỳ, quyền: `docs/crm/README.md`. Migration 0080, 0081. Code `src/crm/*`, trang `/crm/leads` (một trang + chấm điểm lead-v2), `/crm/care`. Quyết định D41-12..16.
 
 ## Quy tắc bắt buộc
 - Trao đổi tiếng Việt, ngắn. Không bịa số liệu, thông số, chứng nhận; thiếu dữ liệu ghi "chưa xác định"/N/A, không thay bằng 0.

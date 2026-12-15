@@ -7,7 +7,7 @@ import { resetDb, makeUser } from "./helpers";
 import { upsertConversation, ingestInbound, approveMessage, setMode, type Who } from "@/v41/inbox";
 import { dispatchSalesMessage } from "@/v41/send";
 import {
-  careSegment, careInterval, chooseChannel, shouldAskPhone, pickTopic, occasionNear, isRepeat, SENSITIVE_RE, templateMessage, PHONE_DECLINE_RE, MAX_SILENT_TOUCHES,
+  careSegment, careInterval, chooseChannel, shouldAskPhone, pickTopic, occasionNear, isRepeat, SENSITIVE_RE, templateMessage, addressOf, PHONE_DECLINE_RE, MAX_SILENT_TOUCHES,
 } from "@/crm/care/policy";
 import { careTick, finishTask, refreshSummary, type CareOut } from "@/crm/care/engine";
 import { careHintForConversation } from "@/crm/care/hint";
@@ -127,6 +127,12 @@ describe("Quy tắc chăm sóc (thuần, 0 đ)", () => {
     const t = templateMessage({ kind: "zalo_invite", topic: null, name: "Tuấn", product: "cáp báo cháy", salesName: "Hà", occasion: null, askPhone: false });
     expect(t).toMatch(/Hà phòng kinh doanh Kavix/);
     expect(t).not.toMatch(/\d+\s*(đ|triệu)/);
+    // Tên đã có danh xưng: không lặp "anh/chị Anh Tuấn", bỏ phần trong ngoặc
+    expect(addressOf("Anh Tuấn (minh họa)")).toBe("anh Tuấn");
+    expect(addressOf("Chị Mai")).toBe("chị Mai");
+    expect(addressOf("Nguyễn Văn A")).toBe("anh/chị Nguyễn Văn A");
+    expect(addressOf(null)).toBe("anh/chị");
+    expect(templateMessage({ kind: "care", topic: "theo_doi_bao_gia", name: "Anh Tuấn", product: null, salesName: null, occasion: null, askPhone: false })).not.toMatch(/anh\/chị Anh/);
   });
 });
 
