@@ -15,7 +15,9 @@ async function run() {
   const owned = process.argv.includes("--owned");
   const tags = (arg("--tags") ?? "").split(",").map((t) => t.trim()).filter(Boolean);
   fs.mkdirSync(path.join(data, "media"), { recursive: true });
-  for (const f of fs.readdirSync(inbox)) {
+  const files = fs.readdirSync(inbox).filter((f) => !f.startsWith("."));
+  if (!files.length) { console.log(`inbox trống: chép tệp vào ${inbox} (trên VPS: /var/lib/kmc-video/inbox) rồi chạy lại`); return; }
+  for (const f of files) {
     const ext = path.extname(f).toLowerCase();
     const t = TYPES[ext];
     if (!t) { console.log(`bỏ qua ${f} (định dạng chưa hỗ trợ; HEIC: đổi sang JPG trước)`); continue; }
