@@ -132,6 +132,16 @@ describe("Giá Kavix đồng bộ cột KAVIX bán lẻ; Giám đốc duyệt tr
     expect((await web(sales, (c) => kavixPriceAt(c, "F120-KV15S2LZ", "2026-12-15")))?.price).toBe(19900);
     expect((await web(binh, async (c) => syncRows(c, await latestRun(c), "2026-12-15"))).every((x) => x.state === "same")).toBe(true);
   });
+
+  it("duyệt lần hai trong cùng ngày: không lỗi trùng hiệu lực, bản mới hiệu lực từ hôm sau (lỗi prod 15/12/2026)", async () => {
+    const { createKavixDraft, setKavixStatus, kavixPriceAt } = await import("@/pricing/store");
+    const V = { userId: binh, orgId, role: "ceo" };
+    const id = await web(binh, (c) => createKavixDraft(c, V, { sku: "F120-KV15S2LZ", price: 19910, effectiveFrom: "2026-12-15", note: "lần 2" }));
+    await web(binh, (c) => setKavixStatus(c, V, id, "pending", ""));
+    await web(binh, (c) => setKavixStatus(c, V, id, "approved", "ok"));
+    expect((await web(sales, (c) => kavixPriceAt(c, "F120-KV15S2LZ", "2026-12-15")))?.price).toBe(19900);
+    expect((await web(sales, (c) => kavixPriceAt(c, "F120-KV15S2LZ", "2026-12-16")))?.price).toBe(19910);
+  });
 });
 
 describe("Mô tả hàng hóa từ MES (CEO 15/12/2026 00:37)", () => {
@@ -143,5 +153,14 @@ describe("Mô tả hàng hóa từ MES (CEO 15/12/2026 00:37)", () => {
     expect(describeGoods("F120-KV15U2LZ", "Cáp tín hiệu KAVIX F120 2 lõi x 1.5mm, không chống nhiễu (U), vỏ LSZH", { ...spec, shield: false, insulation: "MICA" }))
       .toEqual({ title: "Cáp tín hiệu chống cháy, không chống nhiễu KAVIX F120 2×1,5 mm²", structure: "CU / MICA / LSZH", packing: "500 m/cuộn" });
     expect(describeGoods("F120-KV10S2LZ", "Cáp tín hiệu KAVIX F120 2 lõi x 1mm, có chống nhiễu", null).packing).toBe("chưa xác định");
+  });
+});
+
+describe("Brent từ Sina (FRED lỗi trên Vercel 15/12/2026)", () => {
+  it("parseSinaGlobal đọc giá đóng cửa theo ngày", async () => {
+    const { parseSinaGlobal } = await import("@/pricing/indices");
+    expect(parseSinaGlobal('var _OIL=([{"date":"2026-12-11","open":"60.10","high":"61","low":"59.8","close":"60.75","volume":"1"},{"date":"2026-12-12","open":"60.7","close":"61.20"}]);'))
+      .toEqual([{ date: "2026-12-11", value: 60.75 }, { date: "2026-12-12", value: 61.2 }]);
+    expect(parseSinaGlobal("var _OIL=null;")).toEqual([]);
   });
 });

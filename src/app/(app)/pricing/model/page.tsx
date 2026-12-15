@@ -159,19 +159,35 @@ export default async function ModelPage({ searchParams }: { searchParams: Promis
                 ))}
               </tbody>
             </table></div>
-            <p className="muted" style={{ fontSize: 13 }}>Đồng Kavix: sợi 0,24 <b>{vnd(r.kavix_copper.c024)}</b> đ/kg, sợi 0,20 <b>{vnd(r.kavix_copper.c020)}</b> đ/kg = {r.kavix_copper.how}. Nguồn tự động: Westmetall (LME), Sina Finance (LLDPE DCE), FRED/EIA (Brent), Vietcombank (tỷ giá). Đồng LME tại mốc giữ theo file Excel đã duyệt.</p>
+            <p className="muted" style={{ fontSize: 13 }}>Đồng Kavix: sợi 0,24 <b>{vnd(r.kavix_copper.c024)}</b> đ/kg, sợi 0,20 <b>{vnd(r.kavix_copper.c020)}</b> đ/kg = {r.kavix_copper.how}. Nguồn tự động: Westmetall (LME), Sina Finance (LLDPE DCE, Brent), Vietcombank (tỷ giá). Đồng LME tại mốc giữ theo file Excel đã duyệt.</p>
           </section>
           <section className="card">
             <h2>Cách tính</h2>
             <ol className="muted" style={{ fontSize: 13, lineHeight: 1.6 }}>
               <li>KAVIX: giá thành = vật tư theo định mức MES × (1 + {((p?.loss ?? 0) * 100).toLocaleString("vi-VN")}% hao hụt) + overhead {vnd(p?.kavix.overhead_month)} đ/tháng ÷ {p?.kavix.volume_km_month} km + khấu hao {vnd(p?.kavix.depreciation_year)} đ/năm ÷ ({p?.kavix.volume_km_month} km × 12). Giá OEM = giá thành ÷ (1 − {((p?.kavix.margin ?? 0) * 100).toLocaleString("vi-VN")}%); bán lẻ = OEM × {(1 + (p?.kavix.retail_markup ?? 0)).toLocaleString("vi-VN")}; làm tròn 10 đ.</li>
               <li>Giá đồng Kavix = LME bình quân tháng trước × tỷ giá bán VCB + phí gia công (CEO 15/12/2026; phí suy từ hợp đồng mua đồng 14/12).</li>
-              <li>Đối thủ quy về hiện nay: giá báo + (chi phí vật tư hiện nay − lúc báo giá). Đồng theo LME giao ngay × tỷ giá, nhựa theo LLDPE và dầu Brent (bảng Thị trường theo ngày), định mức MES BMT. Hãng chuyển nguyên chênh lệch vật tư vào giá (giả định).</li>
+              <li>Đối thủ quy về hiện nay: giá báo + (chi phí vật tư hiện nay − lúc báo giá) theo 3 yếu tố đồng, tỷ giá, nhựa; định mức theo lớp của MES BMT. Đồng theo LME giao ngay × tỷ giá. Nhựa theo đúng vật liệu từng hãng (bảng dưới); LLDPE và dầu Brent chỉ là chỉ số giá hạt nền, không phải vật liệu của cáp. Hãng chuyển nguyên chênh lệch vật tư vào giá (giả định).</li>
               <li>Hottion: EXW USD/cuộn 500 m → đ/m theo tỷ giá hiện nay + chênh vật tư, × 1,08. Cỡ thiếu: hồi quy theo tiết diện ruột.</li>
               <li>Việt Hàn: giá 2×1,5 Full VAT → bỏ VAT 8% → + chênh vật tư → cỡ khác theo tỷ lệ trung bình (giá thành KAVIX, SPL, Hottion) → × 1,05.</li>
               <li>SPL: giá bán 15/11/2026 chưa VAT, giao kho Đà Nẵng. 2×0,75 loại 120 phút: hồi quy theo tiết diện. Dòng không chống nhiễu của SPL là loại 180 phút.</li>
-              <li>Tự tính lại mỗi thứ Hai 08:00. Đồng LME, LLDPE (Sàn Đại Liên), dầu Brent (FRED/EIA) và tỷ giá bán VCB tự cập nhật theo ngày; mốc báo giá đối thủ lấy cùng nguồn tại ngày mốc. Giá bán lẻ đổi thì trình Giám đốc duyệt ở bảng trên rồi mới áp dụng.</li>
+              <li>Tự tính lại mỗi thứ Hai 08:00. Đồng LME, LLDPE (Sàn Đại Liên), dầu Brent (Sina) và tỷ giá bán VCB tự cập nhật theo ngày; mốc báo giá đối thủ lấy cùng nguồn tại ngày mốc. Giá bán lẻ đổi thì trình Giám đốc duyệt ở bảng trên rồi mới áp dụng.</li>
             </ol>
+            {p && (() => {
+              const f = (x: { lldpe: number; brent: number; cu: number }) => [x.lldpe ? `${Math.round(x.lldpe * 100)}% LLDPE` : "", x.brent ? `${Math.round(x.brent * 100)}% Brent` : "", x.cu ? `${Math.round(x.cu * 100)}% đồng LME` : ""].filter(Boolean).join(" + ") + `; ${Math.round((1 - x.lldpe - x.brent - x.cu) * 100)}% cố định`;
+              const S = p.materials.share;
+              const rows: [string, string, string][] = [
+                ["LSZH (vỏ)", "Hottion, SPL", f(S.lszh)],
+                ["Silicone (cách điện chịu lửa)", "Hottion, SPL", f(S.silicone)],
+                ["XLPO (cách điện, vỏ)", "Việt Hàn", `${f(S.lszh)} (hạt polyolefin, tính như LSZH: ${p.materials.lszh_usd_kg} USD/kg × tỷ giá; giả định file Excel, chờ kỹ thuật xác nhận)`],
+                ["Mica (băng chịu lửa)", "Việt Hàn", "không có chỉ số giá công khai → giữ giá trong báo giá"],
+                ["AL-PET (chống nhiễu)", "loại có chống nhiễu", f(S.alpet)],
+                ["Dây thoát TCCA", "loại có chống nhiễu", f(S.tcca)],
+              ];
+              return (<div className="table-wrap"><table>
+                <thead><tr><th>Vật liệu</th><th>Hãng dùng</th><th>Giá vật liệu chạy theo</th></tr></thead>
+                <tbody>{rows.map((r) => <tr key={r[0]}><td>{r[0]}</td><td>{r[1]}</td><td className="muted">{r[2]}</td></tr>)}</tbody>
+              </table></div>);
+            })()}
           </section>
         </>
       )}
