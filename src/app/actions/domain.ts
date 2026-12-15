@@ -13,6 +13,7 @@ import { changeLeadStage, pickSalesOwner } from "@/core/leads";
 import { normalizeProvince } from "@/core/dealer/provinces";
 import { normalizePhone } from "@/core/dealer/normalize";
 import { runAction, str, num, dec, safeBack } from "./run";
+import { rescoreOne } from "@/crm/customers";
 
 // ------------------------------------------------------------------ content
 export async function saveVersionAction(f: FormData) {
@@ -264,8 +265,12 @@ export async function createLeadAction(f: FormData) {
 export async function leadStageAction(f: FormData) {
   const u = await requireAction("lead.stage");
   const id = str(f, "id", 40);
-  return runAction(`/crm/leads/${id}`, async () => {
-    const r = await db(u, (c) => changeLeadStage(c, { userId: u.userId, role: u.role, orgId: u.orgId }, id, str(f, "to", 20), str(f, "note", 1000)));
+  return runAction(safeBack(f, `/crm/leads/${id}`), async () => {
+    const r = await db(u, async (c) => {
+      const x = await changeLeadStage(c, { userId: u.userId, role: u.role, orgId: u.orgId }, id, str(f, "to", 20), str(f, "note", 1000));
+      await rescoreOne(c, id);   // CRM 15/12/2026: điểm khách cập nhật ngay theo giai đoạn mới
+      return x;
+    });
     return `Đã chuyển ${r.from} → ${r.to}`;
   }, u);
 }
@@ -273,7 +278,7 @@ export async function leadStageAction(f: FormData) {
 export async function leadNoteAction(f: FormData) {
   const u = await requireAction("lead.stage");
   const id = str(f, "id", 40);
-  return runAction(`/crm/leads/${id}`, async () => {
+  return runAction(safeBack(f, `/crm/leads/${id}`), async () => {
     await db(u, async (c) => {
       const l = (await c.query("select sales_owner from kmc.leads where id = $1", [id])).rows[0];
       if (u.role === "sales" && l?.sales_owner !== u.userId) throw new AppError("FORBIDDEN", "Lead này không được giao cho bạn", 403);

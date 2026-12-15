@@ -7,14 +7,26 @@ import { assertLeadAccess, assertManager, type Viewer } from "./access";
 import { careSegment, careInterval, chooseChannel, SEGMENT_VI, MODE_VI, ZALO_VI, type CareMode, type CareSegment, type ZaloState } from "./care/policy";
 import { careSettings } from "./care/engine";
 import { STAGE_LABEL } from "@/core/leads";
+import { rescoreLeads } from "@/core/engine/engine";
 
 export const POTENTIAL_VI: Record<string, string> = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp" };
+/** Loại khách (leads.segment). 'nha_thau' = phân loại tự động chưa tách PCCC/M&E; Sales chọn lại cho đúng. */
+export const CUSTOMER_TYPE_VI: Record<string, string> = {
+  nha_thau_pccc: "Nhà thầu PCCC", nha_thau_me: "Nhà thầu M&E", nha_thau: "Nhà thầu (chưa rõ PCCC/M&E)", tu_van: "Tư vấn thiết kế",
+  chu_dau_tu: "Chủ đầu tư", dai_ly: "Đại lý", npp: "Nhà phân phối", khac: "Khác",
+};
+/** Chấm lại điểm 1 khách ngay sau khi Sales sửa (savepoint: lỗi chấm điểm không làm hỏng thao tác chính). */
+export async function rescoreOne(c: PoolClient, leadId: string) {
+  await c.query("savepoint rescore_one");
+  try { await rescoreLeads(c, { onlyId: leadId }); await c.query("release savepoint rescore_one"); }
+  catch (e) { await c.query("rollback to savepoint rescore_one"); console.error("[crm] rescore", (e as Error).message); }
+}
 const ev = (c: PoolClient, v: Viewer, leadId: string, type: string, note: string) =>
   c.query("insert into kmc.lead_events (org_id, lead_id, event_type, actor, note) values ($1,$2,$3,$4,$5)", [v.orgId, leadId, type, `user:${v.userId}`, note.slice(0, 1000)]);
 
 export interface ProfileInput {
   contact_name?: string; contact_title?: string; contact_phone?: string; contact_email?: string; province?: string; need?: string; product_interest?: string;
-  project_name?: string; qty_estimate?: string; need_by?: string; potential?: string; expected_value_vnd?: number | null;
+  project_name?: string; qty_estimate?: string; need_by?: string; potential?: string; expected_value_vnd?: number | null; segment?: string;
 }
 
 /** Sửa hồ sơ. Số điện thoại chuẩn hóa; trùng số với hồ sơ khác → cảnh báo (gộp do quản lý quyết, không tự gộp). */
@@ -25,12 +37,14 @@ export async function updateProfile(c: PoolClient, v: Viewer, leadId: string, x:
   if (x.contact_phone && x.contact_phone.trim() && !phone) throw new AppError("BAD_PHONE", "Số điện thoại không hợp lệ", 422);
   if (x.contact_email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.contact_email.trim())) throw new AppError("BAD_EMAIL", "Email không hợp lệ", 422);
   if (x.potential && !["cao", "trung_binh", "thap", ""].includes(x.potential)) throw new AppError("BAD", "Mức tiềm năng không hợp lệ", 422);
+  if (x.segment && !(x.segment in CUSTOMER_TYPE_VI)) throw new AppError("BAD", "Loại khách không hợp lệ", 422);
   const t = (s: string | undefined, max: number) => (s === undefined ? undefined : s.trim().slice(0, max) || null);
   const fields: Record<string, unknown> = {
     contact_name: t(x.contact_name, 120), contact_title: t(x.contact_title, 120), contact_phone: phone, contact_email: x.contact_email === undefined ? undefined : x.contact_email.trim().toLowerCase().slice(0, 160) || null,
     province: t(x.province, 80), need: t(x.need, 2000), product_interest: t(x.product_interest, 300), project_name: t(x.project_name, 300),
     qty_estimate: t(x.qty_estimate, 200), need_by: t(x.need_by, 100), potential: x.potential === undefined ? undefined : x.potential || null,
     expected_value_vnd: x.expected_value_vnd === undefined ? undefined : x.expected_value_vnd,
+    segment: x.segment === undefined ? undefined : x.segment || null,
   };
   const changed = Object.entries(fields).filter(([k, val]) => val !== undefined && String(val ?? "") !== String(cur[k] ?? ""));
   if (!changed.length) return { changed: [], duplicates: [] };
@@ -40,6 +54,7 @@ export async function updateProfile(c: PoolClient, v: Viewer, leadId: string, x:
   await c.query(`update kmc.leads set ${sets}${resetZalo ? ", zalo_state = 'unknown', zalo_consent_at = null, phone_verified_at = null, zalo_state_at = now()" : ""}, last_activity_at = now() where id = $1`,
     [leadId, ...changed.map(([, val]) => val)]);
   await ev(c, v, leadId, "note", `Cập nhật hồ sơ: ${changed.map(([k]) => k).join(", ")}`);
+  await rescoreOne(c, leadId);
   const duplicates = phone ? (await c.query(
     "select id from kmc.leads where contact_phone = $1 and id <> $2 and merged_into is null and coalesce(merged_into, id) <> $2", [phone, leadId])).rows.map((r) => r.id as string) : [];
   return { changed: changed.map(([k]) => k), duplicates };
@@ -83,6 +98,7 @@ export async function setZaloState(c: PoolClient, v: Viewer, leadId: string, to:
                   where lead_id = $1 and status = 'open'`, [leadId, `user:${v.userId}`]);
   await c.query("update kmc.leads set next_care_at = now() where id = $1 and care_mode <> 'paused'", [leadId]);
   await ev(c, v, leadId, to === "connected" || to === "invite_pending" ? "contact" : "note", `Zalo: ${ZALO_VI[to]}${note ? " — " + note : ""}`);
+  await rescoreOne(c, leadId);
 }
 
 export async function assignOwner(c: PoolClient, v: Viewer, leadId: string, ownerId: string) {

@@ -7,6 +7,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { withOrg } from "@/lib/db";
+import { rescoreLeads } from "@/core/engine/engine";
 import { AppError } from "@/lib/util";
 import { generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
 import { guardDraft } from "@/v41/guard";
@@ -361,13 +362,18 @@ export async function careTick(orgId: string, now = new Date(), opts: { mock?: (
     const st = await careSettings(c);
     const synced = await syncContactState(c);
     const closed = await syncTasks(c, now);
-    if (!st.enabled) return { st, synced, closed, init: 0, due: [] as string[] };
+    // Chấm điểm khách (lead-v2, 0 đ): hồ sơ vừa đổi/có tin mới, quy tắc cũ, hoặc quá 1 ngày. Lỗi chấm điểm không chặn chăm sóc.
+    let scored = 0;
+    await c.query("savepoint care_score");
+    try { scored = await rescoreLeads(c, { recentOnly: true }); await c.query("release savepoint care_score"); }
+    catch (e) { await c.query("rollback to savepoint care_score"); console.error("[careTick] score", (e as Error).message); }
+    if (!st.enabled) return { st, synced, closed, scored, init: 0, due: [] as string[] };
     const init = await initSchedules(c, st, now);
     const due = (await c.query(
       `select l.id from kmc.leads l where l.merged_into is null and l.care_mode <> 'paused' and l.next_care_at <= $1 and l.stage <> 'opted_out' and not l.is_test
           and not exists (select 1 from kmc.care_tasks t where t.lead_id = l.id and t.status = any($2))
         order by l.next_care_at limit $3`, [now, OPEN_TASK, st.maxPerTick])).rows.map((r) => r.id as string);
-    return { st, synced, closed, init, due };
+    return { st, synced, closed, scored, init, due };
   });
   if (!pre) return { skipped: "locked" };
   const results: CareOutcome[] = [];
@@ -387,7 +393,7 @@ export async function careTick(orgId: string, now = new Date(), opts: { mock?: (
           group by coalesce(t.assignee, u.id) on conflict do nothing`, [orgId, day]);
     });
   }
-  return { synced: pre.synced, closed: pre.closed, init: pre.init, due: pre.due.length, results };
+  return { synced: pre.synced, closed: pre.closed, scored: pre.scored, init: pre.init, due: pre.due.length, results };
 }
 
 /** Sales/quản lý đánh dấu đã xong / bỏ qua việc chăm sóc. Đã liên hệ → ghi lịch sử 'contact' và lên lịch lần sau. */
