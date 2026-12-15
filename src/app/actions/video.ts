@@ -5,6 +5,7 @@ import { createWorkflowRun, WORKFLOWS } from "@/core/workflows";
 import { VideoParams } from "@/video/a01";
 import { enqueueAnalyze } from "@/video/store";
 import { runAction, str } from "./run";
+import { signUpload } from "@/video/sign";
 
 /** Giao A01 làm video (Auto Mode, W30). Kịch bản do A01 viết; video chỉ đăng sau khi CEO duyệt. */
 export async function createVideoAction(f: FormData) {
@@ -47,4 +48,16 @@ export async function reanalyzeAssetAction(f: FormData) {
     const j = await db(u, (c) => enqueueAnalyze(c, u.orgId, `user:${u.userId}`, str(f, "id", 40), true));
     return j ? "Đã xếp phân tích lại" : "Tư liệu đang được phân tích";
   }, u);
+}
+
+/** Liên kết tải lên có chữ ký cho ô kéo thả (mỗi tệp một liên kết mới, hết hạn 30 phút). Byte tệp đi thẳng trình duyệt → worker, không qua Vercel. */
+export async function videoUploadUrlAction(input: { owned: boolean; tags: string; subject: string }): Promise<{ url?: string; error?: string }> {
+  const u = await requireAction("content.edit");
+  const token = process.env.VIDEO_WORKER_TOKEN ?? "";
+  const worker = await db(u, async (c) => (await c.query("select value->>'worker_public_url' url from kmc.org_settings where key = 'video_studio'")).rows[0]?.url as string | null);
+  if (!worker || token.length < 32) return { error: "Video Worker chưa mở HTTPS (worker_public_url) — chưa tải lên được" };
+  const tags = String(input.tags ?? "").toLowerCase().split(/[,\s]+/).filter((t) => /^[a-z0-9-]{2,30}$/.test(t)).slice(0, 15);
+  const subject = ["factory", "product", "test", "project", "people", "event", "brand", "other"].includes(input.subject) ? input.subject : null;
+  const rights = input.owned ? "owned" : "needs_review";
+  return { url: worker.replace(/\/$/, "") + signUpload(token, { rights, approved: input.owned, subject, tags, product_codes: [], source: "upload", source_ref: "KMC kéo thả", uploaded_by: u.userId }) };
 }

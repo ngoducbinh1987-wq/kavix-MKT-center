@@ -4,7 +4,8 @@ import { can } from "@/lib/rbac";
 import { PageHead, Empty, When } from "@/components/ui";
 import { TEMPLATES, SHOT_TAGS } from "@/video/templates";
 import { videoSettings } from "@/video/store";
-import { signGet, signUpload } from "@/video/sign";
+import { signGet } from "@/video/sign";
+import VideoUpload from "@/components/VideoUpload";
 import { createVideoAction, reviewAssetAction, reanalyzeAssetAction } from "@/app/actions/video";
 
 const RIGHTS: Record<string, string> = { owned: "Của Kavix/BMT", licensed: "Có giấy phép", needs_review: "Chờ xác nhận quyền", ai_generated: "AI tạo", forbidden: "Không được dùng" };
@@ -27,7 +28,6 @@ export default async function VideoStudioPage() {
   const token = process.env.VIDEO_WORKER_TOKEN ?? "";
   const base = d.worker && token.length >= 32 ? d.worker.replace(/\/$/, "") : null;
   const url = (rel: string | null) => (base && rel ? base + signGet(token, rel) : null);
-  const upload = (rights: "owned" | "needs_review") => base ? base + signUpload(token, { rights, approved: rights === "owned", tags: [], product_codes: [], source: "upload", uploaded_by: u.userId }) : null;
   return (
     <>
       <PageHead title="AI Video Studio" sub="Video marketing dựng từ cảnh quay thật của nhà máy BMT và sản phẩm KAVIX. Số liệu chỉ lấy từ claim đã duyệt và MES. Mọi video qua QA ≥ 90 điểm rồi CEO duyệt mới được đăng.">
@@ -37,7 +37,7 @@ export default async function VideoStudioPage() {
       <section className="card">
         <h2>Trạng thái</h2>
         <ul className="list">
-          <li>Video Worker (VPS): {base ? "đã cấu hình" : "chưa cấu hình (cần cài worker trên VPS và nhập địa chỉ)"}</li>
+          <li>Video Worker (VPS): {base ? "đã cấu hình" : "chưa mở HTTPS (chạy deploy/video/enable-https.sh trên VPS)"}</li>
           <li>Giọng đọc tiếng Việt (FPT.AI): {d.s.tts === "fpt" ? "bật" : "tắt — video không lời, chữ trên hình thay phụ đề"}</li>
           <li>Tối đa {d.s.daily_max_videos} video/ngày · trần {d.s.max_cost_vnd_per_video.toLocaleString("vi-VN")} đ/video · QA tối thiểu {d.s.qa_min_score}/100 · chế độ tự động: {d.s.auto_mode ? "bật" : "tắt"}</li>
         </ul>
@@ -84,9 +84,7 @@ export default async function VideoStudioPage() {
 
       <section className="card">
         <h2>Thư viện tư liệu</h2>
-        {edit && (base ? (
-          <p>Tải tư liệu lên worker (video MP4/MOV, ảnh JPG/PNG): <a className="btn small" href={`#upload`}>hướng dẫn bên dưới</a></p>
-        ) : <p className="muted">Tải tư liệu lên khi worker đã chạy.</p>)}
+        {edit && <VideoUpload ready={!!base} />}
         <p className="muted">Chỉ tư liệu "Của Kavix/BMT" hoặc "Có giấy phép" và đã tick "dùng trong video" mới được đưa vào video. Thẻ chuẩn: {SHOT_TAGS.join(", ")}.</p>
         {!d.assets.length ? <Empty>Chưa có tư liệu.</Empty> : (
           <div className="table-wrap"><table>
@@ -110,13 +108,6 @@ export default async function VideoStudioPage() {
                 </td>}
               </tr>))}</tbody>
           </table></div>
-        )}
-        {edit && base && (
-          <div id="upload">
-            <h3>Tải lên</h3>
-            <p className="muted">Lệnh (liên kết hết hạn sau 30 phút): <code>curl -X POST -H "content-type: video/mp4" -H "x-filename: ten-tep.mp4" --data-binary @ten-tep.mp4 "{upload("owned")}"</code></p>
-            <p className="muted">Tư liệu của Kavix/BMT (CEO đã xác nhận 14/12 kho "KAVIX - Kho ảnh Marketing") dùng liên kết trên; tư liệu khác: <code>{upload("needs_review")}</code></p>
-          </div>
         )}
       </section>
     </>

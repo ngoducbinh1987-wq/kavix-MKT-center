@@ -28,7 +28,11 @@ product · factory · testing · knowledge · sales_ad · brand. Mỗi template 
 ```
 curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/claude/project-thread-pvvdhe/deploy/video/install-video-worker.sh | sudo bash
 ```
-Dán `VIDEO_WORKER_TOKEN` in ra vào Vercel. Nhập tư liệu: chép vào `/var/lib/kmc-video/inbox` rồi `docker exec kmc-video-worker npx tsx src/video/worker/import.ts --owned --tags ...`. Xem/tải video trên KMC cần mở HTTPS cho worker (`worker_public_url`) — chưa làm, cần CEO quyết.
+Dán `VIDEO_WORKER_TOKEN` in ra vào Vercel. Nhập tư liệu: chép vào `/var/lib/kmc-video/inbox` rồi `docker exec kmc-video-worker npx tsx src/video/worker/import.ts --owned --tags ...`. Kéo thả tư liệu + xem video trên KMC: mở HTTPS cho worker bằng
+```
+curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/dev/deploy/video/enable-https.sh | sudo bash
+```
+(Caddy cổng 10443 → 127.0.0.1:8787, giữ khi chạy lại `kavix caddy`), rồi đặt `video_studio.worker_public_url` = địa chỉ in ra. Trình duyệt tải thẳng lên worker bằng liên kết KMC ký cho từng tệp (30 phút), không qua Vercel; tối đa 2 GB/tệp.
 
 ## Kiểm thử
 `npx vitest run tests/video_studio.test.ts` (18 ca: kịch bản, số liệu, ghép cảnh, dựng, QA, URL ký, luồng DB đầy đủ tới CEO duyệt). E2E thật: `VIDEO_E2E=1 VIDEO_RUNTIME_DIR=... HYPERFRAMES_BIN=... npx vitest run tests/video_e2e.test.ts` → `/tmp/ve2e/report.json` + mp4.
