@@ -83,7 +83,7 @@ export function execTools(orgId: string, db: <T>(fn: (c: PoolClient) => Promise<
       input_schema: S({ sop_id: { type: "string" } }, ["sop_id"]),
       run: (i) => db((c) => scoreSopCode(c, String(i.sop_id), toolNames())) },
 
-    { name: "xin_nghiem_thu_sop", description: "Xin A02 (kiểm soát độc lập) nghiệm thu một SOP: A02 đọc SOP, điểm chấm bằng code, nhiệm vụ đã chạy thật và nhật ký, chấm tiêu chí 8–10. Tốn khoảng 500 đ, trong trần A02 2.500 đ/ngày; chỉ xin khi cham_diem_sop đã đạt 70/70 và có lượt chạy thật.",
+    { name: "xin_nghiem_thu_sop", description: "Xin A02 (kiểm soát độc lập) nghiệm thu một SOP: A02 đọc SOP, điểm chấm bằng code, nhiệm vụ đã chạy thật và nhật ký, chấm tiêu chí 8–10. Tốn khoảng 500–1.100 đ, trong trần A02 ngày (CEO duyệt 15/12/2026: 10.000 đ/ngày); chỉ xin khi cham_diem_sop đã đạt 70/70 và có lượt chạy thật.",
       input_schema: S({ sop_id: { type: "string" } }, ["sop_id"]),
       run: async (i) => {
         const id = String(i.sop_id);
