@@ -98,6 +98,19 @@ export function toolCatalog(orgId: string) {
 // tao_nhiem_vu/chuyen_trang_thai đã có trong work_item_log.
 const NO_SNAPSHOT = new Set(["tao_nhiem_vu", "chuyen_trang_thai"]);
 
+/** Công cụ HÀNH ĐỘNG chỉ chạy khi lượt này có nhiệm vụ đang EXECUTING (A02 15/12/2026: SOP-02/08 gọi chạy lại việc, xin nghiệm thu khi
+ *  nhiệm vụ còn BACKLOG — vi phạm thứ tự). Nhiệm vụ của lượt = gắn cùng issue Paperclip, hoặc do chính lượt này tạo/chuyển trạng thái. */
+export const ACTION_TOOLS = new Set(["giao_viec", "chay_lai_viec", "dung_viec", "quang_cao", "giao_nguoi", "xu_ly_tin_hieu", "cap_nhat_lead", "xin_nghiem_thu_sop"]);
+async function executingItemOfRun(c: PoolClient, runId: string, issueId: string | null): Promise<number | null> {
+  const r = await c.query(
+    `select w.code from kmc.work_items w
+      where w.state = 'EXECUTING'
+        and ((w.paperclip_issue_id is not null and w.paperclip_issue_id = $2)
+             or exists (select 1 from kmc.audit_logs a where a.action = 'v4.a01.tool' and a.target_id = $1 and a.detail->>'wi_id' = w.id::text))
+      order by w.updated_at desc limit 1`, [runId, issueId]);
+  return r.rows[0]?.code ?? null;
+}
+
 export const ToolCall = z.object({ run_id: z.string().min(1).max(80), issue_id: z.string().max(80).nullish(), input: z.record(z.string(), z.unknown()).default({}) });
 
 export async function runTool(orgId: string, name: string, call: z.infer<typeof ToolCall>): Promise<{ ok: boolean; result?: unknown; error?: string; evidence: Evidence[] }> {
@@ -107,9 +120,18 @@ export async function runTool(orgId: string, name: string, call: z.infer<typeof 
     if (ks.active) return { stop: `Dừng khẩn cấp đang bật: ${ks.reason ?? ""}` };
     const n = Number((await c.query("select count(*) n from kmc.audit_logs where action = 'v4.a01.tool' and target_id = $1", [call.run_id])).rows[0].n);
     if (n >= MAX_TOOL_CALLS_PER_RUN) return { stop: `Quá ${MAX_TOOL_CALLS_PER_RUN} lượt công cụ trong một lượt chạy` };
-    return { session: await ensureSession(c, orgId, call.run_id, call.issue_id ?? null), seq: n + 1 };
+    let wiCode: number | null = null;
+    if (ACTION_TOOLS.has(name)) {
+      wiCode = await executingItemOfRun(c, call.run_id, call.issue_id ?? null);
+      if (wiCode === null) return { stop: `${name} là công cụ hành động: chỉ gọi khi nhiệm vụ của lượt này đã ở EXECUTING (tao_nhiem_vu → … → APPROVED → EXECUTING trước).`, gate: true };
+    }
+    return { session: await ensureSession(c, orgId, call.run_id, call.issue_id ?? null), seq: n + 1, wiCode };
   });
-  if ("stop" in pre) return { ok: false, error: pre.stop, evidence };
+  if ("stop" in pre) {
+    // Lệnh hành động bị cổng thứ tự từ chối: ghi nhật ký để A02 thấy cổng hoạt động.
+    if ("gate" in pre) await audit({ orgId, actor: ACTOR }, "v4.a01.tool", "paperclip_run", call.run_id, "error", { tool: name, issue_id: call.issue_id ?? null, error: pre.stop, cong_thu_tu: "tu_choi" });
+    return { ok: false, error: pre.stop, evidence };
+  }
   const tool = toolsFor(orgId, pre.session!, evidence).find((t) => t.name === name);
   if (!tool) return { ok: false, error: `Không có công cụ ${name}`, evidence };
   let out: { ok: boolean; result?: unknown; error?: string; evidence: Evidence[] };
@@ -119,8 +141,11 @@ export async function runTool(orgId: string, name: string, call: z.infer<typeof 
   // vì công cụ đọc không lưu kết quả). Công cụ đọc số liệu không chứa data khách: lưu kết quả rút gọn.
   const ma = `${call.run_id.slice(0, 12)}#${pre.seq}`;
   const snap = out.ok && !NO_SNAPSHOT.has(name) ? JSON.stringify(out.result ?? null).slice(0, 1500) : undefined;
+  // Nhiệm vụ do lượt này tạo/chuyển: ghi id để gắn bằng chứng và mở cổng công cụ hành động cho đúng lượt.
+  const res = out.result as { id?: unknown; code?: unknown } | undefined;
+  const wi = out.ok && (name === "tao_nhiem_vu" || name === "chuyen_trang_thai") && typeof res?.id === "string" ? { wi_id: res.id, wi_code: res.code ?? null } : pre.wiCode != null ? { wi_code: pre.wiCode } : {};
   await audit({ orgId, actor: ACTOR }, "v4.a01.tool", "paperclip_run", call.run_id, out.ok ? "ok" : "error",
-    { tool: name, ma, session_task: pre.session!.id, issue_id: call.issue_id ?? null, evidence, error: out.error ?? null, ...(snap ? { ket_qua_rut_gon: snap } : {}) });
+    { tool: name, ma, session_task: pre.session!.id, issue_id: call.issue_id ?? null, ...wi, evidence, error: out.error ?? null, ...(snap ? { ket_qua_rut_gon: snap } : {}) });
   return { ...out, ma_bang_chung: ma } as typeof out;
 }
 

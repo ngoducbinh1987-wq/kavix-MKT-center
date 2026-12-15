@@ -151,11 +151,11 @@ export async function auditSop(orgId: string, sopId: string, code: import("./sop
       `select a.created_at, a.result, a.detail->>'tool' tool, a.detail->>'ma' ma, a.detail->>'error' loi, left((a.detail->'evidence')::text, 600) bang_chung, a.detail->>'ket_qua_rut_gon' ket_qua, w.code nhiem_vu
          from kmc.audit_logs a
          join lateral (select w.code from kmc.work_items w where w.id = any($1)
-                         and (w.paperclip_issue_id = a.detail->>'issue_id'
+                         and (w.paperclip_issue_id = a.detail->>'issue_id' or w.code::text = a.detail->>'wi_code'
                               or (a.created_at between w.created_at - interval '5 minutes' and w.updated_at + interval '5 minutes'
                                   -- lượt gọi thuộc issue của nhiệm vụ khác (SOP khác chạy cùng giờ) thì không gắn theo giờ
                                   and not exists (select 1 from kmc.work_items o where o.paperclip_issue_id = a.detail->>'issue_id' and o.id <> all($1))))
-                        order by (w.paperclip_issue_id is not distinct from a.detail->>'issue_id') desc, w.created_at desc limit 1) w on true
+                        order by (w.code::text is not distinct from a.detail->>'wi_code') desc, (w.paperclip_issue_id is not distinct from a.detail->>'issue_id') desc, w.created_at desc limit 1) w on true
         where a.action = 'v4.a01.tool'
           and a.created_at >= (select min(created_at) - interval '1 day' from kmc.work_items where id = any($1))
         order by a.created_at desc limit 120`, [ids.slice(0, 4)])).rows.reverse() : [];

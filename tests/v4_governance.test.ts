@@ -223,6 +223,16 @@ describe("V4 công cụ thực thi A01 + nghiệm thu SOP", () => {
       `insert into kmc.market_signals (org_id, kind, title, summary, province, product_line, source_url, source_host, confidence, confidence_basis, action, route_agent, due_at, rule_version, status, hash)
        values ($1,'project','Dự án nhà xưởng KCN Yên Phong 2','Gói thầu PCCC nhà xưởng 20.000 m2, cần cáp tín hiệu chống cháy','Bắc Ninh','F120','https://vd.test/goi-thau-1','vd.test',0.8,'tin RSS','Đánh giá cơ hội cho Sales','A01',now() + interval '2 days','test','new','h-sig-1') returning id`, [orgId])).rows[0].id);
     const call = (name: string, input: Record<string, unknown>) => runTool(orgId, name, { run_id: "run-exec-1", issue_id: null, input });
+    // Cổng thứ tự: công cụ hành động bị từ chối khi lượt chưa có nhiệm vụ EXECUTING, và lần từ chối được ghi nhật ký.
+    const early = await call("xu_ly_tin_hieu", { id: sid, ket_luan: "co_hoi", ly_do: "x" });
+    expect(early.ok).toBe(false);
+    expect(early.error).toMatch(/EXECUTING/);
+    const gateLog = await as(A01, async (c) => (await c.query("select detail->>'cong_thu_tu' g from kmc.audit_logs where action = 'v4.a01.tool' and target_id = 'run-exec-1' and result = 'error'")).rows);
+    expect(gateLog).toEqual([{ g: "tu_choi" }]);
+    const wi = await call("tao_nhiem_vu", { ...item({ sop_id: "SOP-05", idempotency_key: "exec-gate-1", fast_track: true }), owner: undefined });
+    expect(wi.ok, wi.error).toBe(true);
+    const wid = (wi.result as { id: string }).id;
+    for (const st of ["READY", "PLANNING", "APPROVED", "EXECUTING"]) expect((await call("chuyen_trang_thai", { id: wid, trang_thai: st })).ok, st).toBe(true);
     const r = await call("xu_ly_tin_hieu", { id: sid, ket_luan: "co_hoi", ly_do: "Gói thầu PCCC nhà xưởng có hạng mục cáp tín hiệu", ten_du_an: "Nhà xưởng KCN Yên Phong 2" });
     expect(r.ok, r.error).toBe(true);
     const leadId = (r.result as { lead_id: string }).lead_id;
