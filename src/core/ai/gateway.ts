@@ -7,6 +7,8 @@ import { AppError, ictDate, sha256 } from "@/lib/util";
 import { estimateTokens } from "./context";
 import { checkBudgetAlerts } from "./budget";
 import { v3Config } from "@/v3/config";
+import { v42Flags } from "@/v42/settings";
+import { CORE_RULES } from "@/v42/core_rules";
 import { skillText, skillsFor } from "@/v3/skills";
 import { assertWorthSpending } from "@/v3/value";
 
@@ -336,6 +338,11 @@ export function salvageObjects(text: string): Record<string, unknown>[] {
   return plain.length || !text.includes('\\"') ? plain : scan(text.replace(/\\"/g, '"').replace(/\\n/g, " "));
 }
 
+/** "đường.dẫn~loại_lỗi" cho tối đa 2 lỗi schema đầu tiên (≤ 80 ký tự). Không chứa nội dung trả về của model. */
+export function schemaIssueDetail(issues: readonly { path: readonly PropertyKey[]; code?: string }[]): string {
+  return issues.slice(0, 2).map((x) => `${x.path.map(String).join(".") || "(gốc)"}${x.code ? `~${x.code}` : ""}`).join(",").slice(0, 80);
+}
+
 /** Repair harmless format slips before validation (each one otherwise throws away a paid answer): arrays/objects returned as a
  *  JSON string, null for an optional field, enum values in the wrong case. Never invents content. */
 export function coerceToSchema(v: unknown, schema: object): unknown {
@@ -350,6 +357,8 @@ export function coerceToSchema(v: unknown, schema: object): unknown {
   // Mảng dài hơn giới hạn schema → giữ phần đầu (lỗi thật benchmark #15: giám khảo trả 7 mục "problems" khi giới hạn 6).
   if (s.type === "array" && Array.isArray(v) && typeof (s as { maxItems?: number }).maxItems === "number" && v.length > (s as { maxItems: number }).maxItems)
     v = v.slice(0, (s as { maxItems: number }).maxItems);
+  // Danh sách chỉ có 1 mục nhưng model trả thẳng đối tượng (không bọc mảng) → bọc lại, không thêm/bớt nội dung (V4.2).
+  if (s.type === "array" && s.items?.type === "object" && v && typeof v === "object" && !Array.isArray(v)) v = [v];
   if (s.type === "array" && Array.isArray(v)) return s.items ? v.map((x) => coerceToSchema(x, s.items!)) : v;
   if (s.type === "object" && s.properties && v && typeof v === "object" && !Array.isArray(v)) {
     const outp: Record<string, unknown> = {};
@@ -466,9 +475,10 @@ async function batchEnabled(c: PoolClient): Promise<boolean> {
 }
 
 /** V2.3: nạp sẵn kiến thức ngành + hồ sơ chức danh cho mọi lượt gọi. V3: chỉ nạp kỹ năng của đúng bước việc (src/v3/skills.ts). */
-export function buildSystem(cfg: Pick<AgentConfigRow, "agent_id" | "system_prompt">, purpose: string, v3Skills: boolean): string {
-  if (v3Skills) return [PROFESSIONAL_STANDARD, ROLE_AUTONOMY[cfg.agent_id] ?? "", cfg.system_prompt, skillsFor(purpose).length ? skillText(purpose) : ROLE_EXPERTISE[cfg.agent_id] ?? "", INJECTION_GUARD].filter(Boolean).join("\n");
-  return [PROFESSIONAL_STANDARD, INDUSTRY_ROLES.has(cfg.agent_id) ? INDUSTRY_BASICS : "", ROLE_AUTONOMY[cfg.agent_id] ?? "", cfg.system_prompt, ROLE_EXPERTISE[cfg.agent_id] ?? "", INJECTION_GUARD].filter(Boolean).join("\n");
+export function buildSystem(cfg: Pick<AgentConfigRow, "agent_id" | "system_prompt">, purpose: string, v3Skills: boolean, coreRules = false): string {
+  const core = coreRules ? CORE_RULES : ""; // V4.2: cờ v42.core_rules (mặc định tắt)
+  if (v3Skills) return [PROFESSIONAL_STANDARD, core, ROLE_AUTONOMY[cfg.agent_id] ?? "", cfg.system_prompt, skillsFor(purpose).length ? skillText(purpose) : ROLE_EXPERTISE[cfg.agent_id] ?? "", INJECTION_GUARD].filter(Boolean).join("\n");
+  return [PROFESSIONAL_STANDARD, core, INDUSTRY_ROLES.has(cfg.agent_id) ? INDUSTRY_BASICS : "", ROLE_AUTONOMY[cfg.agent_id] ?? "", cfg.system_prompt, ROLE_EXPERTISE[cfg.agent_id] ?? "", INJECTION_GUARD].filter(Boolean).join("\n");
 }
 
 /** V3 — trần token đầu ra học từ 30 ngày gần nhất của đúng bước việc + model: từng bị cắt cụt → 1,8 lần số đã ra; chạy xong → 1,3 lần.
@@ -481,8 +491,8 @@ export async function learnedOutputCap(c: PoolClient, purpose: string, model: st
 }
 
 export async function generateStructured<T>(input: GenerateInput<T>): Promise<GenerateResult<T>> {
-  const v3 = await withOrg({ orgId: input.orgId, actor: `agent:${input.config.agent_id}`, role: "kmc_worker" }, (c) => v3Config(c));
-  const system = buildSystem(input.config, input.toolName, v3.skills);
+  const [v3, v42] = await withOrg({ orgId: input.orgId, actor: `agent:${input.config.agent_id}`, role: "kmc_worker" }, async (c) => [await v3Config(c), await v42Flags(c)] as const);
+  const system = buildSystem(input.config, input.toolName, v3.skills, v42.core_rules);
   const staticCtx = input.staticContext ?? "";
   const maxIn = Math.max(input.config.max_input_tokens ?? 6000, Math.min(30_000, input.maxInputTokens ?? 0));
   const fitted = fitContext(input, system, maxIn);
@@ -697,7 +707,8 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
             const parsed = input.schema.safeParse(coerceToSchema(rawJson, schemaJson));
             if (parsed.success) data = parsed.data;
             else {
-              detail = ":" + parsed.error.issues.slice(0, 2).map((x) => x.path.join(".") || "(gốc)").join(",").slice(0, 80);
+              // V4.2: kèm loại lỗi zod (invalid_type, too_small, invalid_value…) để chẩn đoán nguyên nhân gốc mà không lưu nội dung đầu ra.
+              detail = ":" + schemaIssueDetail(parsed.error.issues);
               error = new AppError("SCHEMA_INVALID", "Model trả về JSON không hợp schema: " + parsed.error.message.slice(0, 300));
             }
           } catch (e) {

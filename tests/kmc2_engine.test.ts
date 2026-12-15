@@ -208,7 +208,7 @@ describe("Tự cải tiến: bài học từ kết quả thật", () => {
   });
   it("lead thua có lý do → bài học theo nhóm khách (chưa áp dụng khi mới 1 trường hợp)", async () => {
     const { collectLessons } = await import("@/core/engine/learning");
-    await q(orgId, "insert into kmc.leads (org_id, lead_type, stage, source, lost_reason) values ($1,'rfq','lost','test','Giá cao hơn đối thủ')", [orgId]);
+    await q(orgId, "insert into kmc.leads (org_id, lead_type, stage, source, lost_reason) values ($1,'rfq','lost','website_form','Giá cao hơn đối thủ')", [orgId]); // V4.2: nguồn 'test' giờ là lead thử nghiệm (is_test) → không sinh bài học
     await withOrg(ctxOf(orgId), (c) => collectLessons(c, orgId));
     const l = (await q<{ status: string; lesson: string }>(orgId, "select status, lesson from kmc.lessons where scope = 'segment:rfq'"))[0];
     expect(l.lesson).toBe("Thua vì: giá cao hơn đối thủ");
