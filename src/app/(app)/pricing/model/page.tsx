@@ -178,8 +178,8 @@ export default async function ModelPage({ searchParams }: { searchParams: Promis
               const rows: [string, string, string][] = [
                 ["LSZH (vỏ)", "Hottion, SPL", f(S.lszh)],
                 ["Silicone (cách điện chịu lửa)", "Hottion, SPL", f(S.silicone)],
-                ["XLPO (cách điện, vỏ)", "Việt Hàn", `${f(S.lszh)} (hạt polyolefin, tính như LSZH: ${p.materials.lszh_usd_kg} USD/kg × tỷ giá; giả định file Excel, chờ kỹ thuật xác nhận)`],
-                ["Mica (băng chịu lửa)", "Việt Hàn", "không có chỉ số giá công khai → giữ giá trong báo giá"],
+                ["XLPO (cách điện, vỏ)", "Việt Hàn", `${f(S.lszh)} (hạt polyolefin, tính như LSZH: ${p.materials.lszh_usd_kg} USD/kg × tỷ giá; CEO xác nhận 15/12/2026)`],
+                ["Mica (băng chịu lửa)", "Việt Hàn", "giữ nguyên giá trong báo giá (CEO xác nhận 15/12/2026)"],
                 ["AL-PET (chống nhiễu)", "loại có chống nhiễu", f(S.alpet)],
                 ["Dây thoát TCCA", "loại có chống nhiễu", f(S.tcca)],
               ];
