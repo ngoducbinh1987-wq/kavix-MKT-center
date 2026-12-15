@@ -46,9 +46,11 @@ fi
 
 say "5/5 Chạy worker (giới hạn 3 GB RAM, 3 CPU, không đặc quyền, hệ thống tệp chỉ đọc)"
 docker rm -f kmc-video-worker >/dev/null 2>&1 || true
+# Bộ nhớ đệm HyperFrames (trình duyệt + khóa) phải ghi được trong container chỉ-đọc: volume riêng, khởi tạo lại từ ảnh mỗi lần cài
+docker volume rm kmc-video-cache >/dev/null 2>&1 || true
 MEM=3g; [ "$(free -g | awk '/Mem:/{print $7}')" -lt 3 ] && MEM=2g
 docker run -d --name kmc-video-worker --restart unless-stopped --env-file "$ETC/worker.env" \
-  -v "$DATA:/data" -p 127.0.0.1:8787:8787 \
+  -v "$DATA:/data" -v kmc-video-cache:/home/kmcvideo/.cache -p 127.0.0.1:8787:8787 \
   --memory "$MEM" --memory-swap "$MEM" --cpus 3 --pids-limit 512 --shm-size 1g \
   --read-only --tmpfs /tmp:size=2g --security-opt no-new-privileges --cap-drop ALL \
   kmc-video-worker:latest >/dev/null
