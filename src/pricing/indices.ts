@@ -17,7 +17,8 @@ export const SRC_VCB = "Vietcombank – tỷ giá bán USD (tự động)";
 export const SRC_LME = "LME Copper Cash-Settlement bình quân tháng – Westmetall (tự động)";
 export const FRED_BRENT_URL = (from: string) => `https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU&cosd=${from}`;
 export const SINA_LLDPE_URL = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_L0=/InnerFuturesNewService.getDailyKLine?symbol=L0";
-export const SRC_BRENT = "Dầu Brent giao ngay (Europe) theo ngày – FRED/EIA (tự động)";
+export const SINA_BRENT_URL = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_OIL=/GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=OIL";
+export const SRC_BRENT = "Dầu Brent theo ngày – Sina Finance (ICE Brent hợp đồng chính, giá đóng cửa); dự phòng FRED/EIA giao ngay (tự động)";
 export const SRC_LLDPE = "LLDPE Sàn Đại Liên (DCE, hợp đồng chính L0), giá thanh toán theo ngày – Sina Finance (tự động)";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -75,6 +76,15 @@ export function parseFredCsv(text: string): { date: string; value: number }[] {
     const m = /^(\d{4}-\d{2}-\d{2}),([0-9.]+)$/.exec(line.trim());
     if (!m) continue;
     const v = Number(m[2]);
+    if (v > 5 && v < 500) out.push({ date: m[1], value: v });
+  }
+  return out;
+}
+/** Sina JSONP hàng hóa quốc tế: var _OIL=([{"date":"2026-12-12","open":"..","close":"61.20",...},...]); lấy giá đóng cửa. */
+export function parseSinaGlobal(text: string): { date: string; value: number }[] {
+  const out: { date: string; value: number }[] = [];
+  for (const m of text.matchAll(/\{[^{}]*"date":"(\d{4}-\d{2}-\d{2})"[^{}]*\}/g)) {
+    const v = Number(/"close":"?([0-9.]+)"?/.exec(m[0])?.[1] ?? NaN);
     if (v > 5 && v < 500) out.push({ date: m[1], value: v });
   }
   return out;
@@ -187,7 +197,11 @@ export async function refreshIndices(c: PoolClient, orgId: string, today: string
   // Brent + LLDPE: phiên gần nhất <= mỗi ngày cần (mốc báo giá, hôm nay)
   const from = addDaysIso(spotDates[0] ?? today, -14);
   const daySeries: { series: string; unit: string; source: string; url: string; load: () => Promise<{ date: string; value: number }[]> }[] = [
-    { series: "brent", unit: "USD/bbl", source: SRC_BRENT, url: FRED_BRENT_URL(from), load: async () => parseFredCsv(await getText(f, FRED_BRENT_URL(from), { accept: "text/csv" })) },
+    { series: "brent", unit: "USD/bbl", source: SRC_BRENT, url: SINA_BRENT_URL, load: async () => {
+      // FRED từ máy chủ Vercel báo "fetch failed" (15/12/2026) → Sina trước, FRED dự phòng.
+      try { const r = parseSinaGlobal(await getText(f, SINA_BRENT_URL, { referer: "https://finance.sina.com.cn/" })); if (r.length) return r; } catch { /* thử FRED */ }
+      return parseFredCsv(await getText(f, FRED_BRENT_URL(from), { accept: "text/csv" }));
+    } },
     { series: "lldpe_dce", unit: "CNY/t", source: SRC_LLDPE, url: SINA_LLDPE_URL, load: async () => parseSinaKline(await getText(f, SINA_LLDPE_URL, { referer: "https://finance.sina.com.cn/" })) },
   ];
   const haveS = (await c.query("select series, to_char(as_of,'YYYY-MM-DD') as_of from kmc.market_indices where status = 'active' and series in ('brent','lldpe_dce')")).rows as { series: string; as_of: string }[];
