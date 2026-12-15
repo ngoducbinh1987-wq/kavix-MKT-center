@@ -4,6 +4,7 @@ import { AppError } from "@/lib/util";
 import { createWorkflowRun, WORKFLOWS } from "@/core/workflows";
 import { VideoParams } from "@/video/a01";
 import { enqueueAnalyze } from "@/video/store";
+import { normalizeTags } from "@/video/templates";
 import { runAction, str } from "./run";
 import { signUpload } from "@/video/sign";
 
@@ -22,23 +23,31 @@ export async function createVideoAction(f: FormData) {
   }, u);
 }
 
-/** Duyệt quyền dùng tư liệu (chỉ CEO/Marketing): owned/licensed + được dùng trong video. */
+/** Duyệt quyền dùng tư liệu (chỉ CEO/Marketing): owned/licensed + được dùng trong video.
+ *  Thẻ gõ tay được chuẩn hóa (bỏ dấu, khoảng trắng → "-") và luôn lưu đúng như ô nhập (ô trống = xóa thẻ); mã SP phải có trong MES. Báo rõ phần bị bỏ qua. */
 export async function reviewAssetAction(f: FormData) {
   const u = await requireAction("content.edit");
   return runAction("/content/video", async () => {
     const id = str(f, "id", 40);
     const rights = str(f, "rights", 20);
     if (!["owned", "licensed", "needs_review", "forbidden"].includes(rights)) throw new AppError("RIGHTS", "Quyền không hợp lệ");
-    const tags = str(f, "tags", 400).split(/[,\s]+/).filter((t) => /^[a-z0-9-]{2,30}$/.test(t)).slice(0, 15);
-    const codes = str(f, "product_codes", 200).split(/[,\s]+/).filter((t) => /^[A-Z0-9-]{3,40}$/.test(t)).slice(0, 10);
+    const t = normalizeTags(str(f, "tags", 400));
+    const wanted = [...new Set(str(f, "product_codes", 200).toUpperCase().split(/[,;\s]+/).filter(Boolean))].slice(0, 10);
+    const notes: string[] = [];
     await db(u, async (c) => {
-      await c.query(`update kmc.media_assets set rights = $2, approved = $3, rights_note = $4, tags = case when cardinality($5::text[]) > 0 then $5 else tags end,
-        product_codes = case when cardinality($6::text[]) > 0 then $6 else product_codes end where id = $1`,
-        [id, rights, rights === "owned" || rights === "licensed" ? f.get("approved") === "on" : false, str(f, "note", 300) || null, tags, codes]);
+      const known = wanted.length ? (await c.query("select code from kmc.mes_products where code = any($1::text[])", [wanted])).rows.map((r) => r.code as string) : [];
+      const badCodes = wanted.filter((w) => !known.includes(w));
+      if (badCodes.length) notes.push(`mã SP không có trong MES, chưa lưu: ${badCodes.join(", ")}`);
+      await c.query(`update kmc.media_assets set rights = $2, approved = $3, rights_note = coalesce($4, rights_note), tags = $5, product_codes = $6 where id = $1`,
+        [id, rights, rights === "owned" || rights === "licensed" ? f.get("approved") === "on" : false, str(f, "note", 300) || null, t.tags, known]);
       await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'media.review','media_asset',$3,$4)",
-        [u.orgId, `user:${u.userId}`, id, JSON.stringify({ rights, tags, codes })]);
+        [u.orgId, `user:${u.userId}`, id, JSON.stringify({ rights, tags: t.tags, codes: known, rejected_codes: badCodes, invalid_tags: t.invalid })]);
     });
-    return "Đã cập nhật tư liệu";
+    if (t.invalid.length) notes.push(`thẻ không hợp lệ, chưa lưu: ${t.invalid.join(", ")}`);
+    if (t.nonStandard.length) notes.push(`thẻ ngoài danh mục chuẩn (đã lưu nhưng không dùng để ghép cảnh): ${t.nonStandard.join(", ")}`);
+    const head = `Đã lưu: ${t.tags.length ? t.tags.join(", ") : "không có thẻ"}`;
+    if (notes.length) throw new AppError("MEDIA_REVIEW_PARTIAL", `${head}. Lưu ý: ${notes.join("; ")}`);
+    return head;
   }, u);
 }
 

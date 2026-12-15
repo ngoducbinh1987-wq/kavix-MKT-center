@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requirePage, db } from "@/lib/session";
 import { can } from "@/lib/rbac";
-import { PageHead, Empty, When } from "@/components/ui";
+import { PageHead, Empty, When, Flash } from "@/components/ui";
 import { TEMPLATES, SHOT_TAGS } from "@/video/templates";
 import { videoSettings } from "@/video/store";
 import { signGet } from "@/video/sign";
@@ -12,7 +12,8 @@ const RIGHTS: Record<string, string> = { owned: "Của Kavix/BMT", licensed: "C�
 const JOB: Record<string, string> = { queued: "Chờ", running: "Đang làm", succeeded: "Xong", failed: "Lỗi", cancelled: "Đã hủy" };
 
 /** AI Video Studio (CEO 14/12/2026): Thư viện tư liệu thật + giao A01 làm video + xem kết quả QA. Duyệt đăng ở trang Phê duyệt. */
-export default async function VideoStudioPage() {
+export default async function VideoStudioPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const sp = await searchParams;
   const u = await requirePage("content.read");
   const edit = can(u.role, "content.edit");
   const d = await db(u, async (c) => ({
@@ -34,6 +35,7 @@ export default async function VideoStudioPage() {
         <Link className="btn small" href="/content">← Content Studio</Link>
       </PageHead>
 
+      <Flash sp={sp} />
       <section className="card">
         <h2>Trạng thái</h2>
         <ul className="list">
@@ -94,14 +96,16 @@ export default async function VideoStudioPage() {
                 <td>{url(a.thumb) ? <img src={url(a.thumb)!} alt="" width={96} style={{ verticalAlign: "middle", marginRight: 8 }} /> : null}{a.title}<div className="muted">{a.kind}{a.width ? ` · ${a.width}×${a.height}` : ""}{a.duration_s ? ` · ${Number(a.duration_s).toFixed(1)} s` : ""}</div></td>
                 <td>{a.status === "ready" ? `${a.shots} cảnh dùng được` : a.status}{a.error ? <div className="muted">{a.error}</div> : null}{a.summary ? <div className="muted">{a.summary}</div> : null}</td>
                 <td>{RIGHTS[a.rights] ?? a.rights}{a.approved ? " · dùng được" : ""}</td>
-                <td>{(a.tags ?? []).join(", ") || "—"}<div className="muted">{(a.product_codes ?? []).join(", ")}</div></td>
+                <td>{(a.tags ?? []).length || (a.product_codes ?? []).length ? <strong>Đã khai báo</strong> : <span className="muted">Chưa khai báo</span>}
+                  <div>{(a.tags ?? []).map((t: string) => (SHOT_TAGS as readonly string[]).includes(t) ? t : `${t} (ngoài chuẩn)`).join(", ")}</div>
+                  <div className="muted">{(a.product_codes ?? []).join(", ")}</div></td>
                 {edit && <td>
-                  <form action={reviewAssetAction} className="form compact">
+                  <form key={`${a.id}:${(a.tags ?? []).join(",")}:${(a.product_codes ?? []).join(",")}:${a.rights}:${a.approved}`} action={reviewAssetAction} className="form compact">
                     <input type="hidden" name="id" value={a.id} />
                     <select name="rights" defaultValue={a.rights}>{["owned", "licensed", "needs_review", "forbidden"].map((r) => <option key={r} value={r}>{RIGHTS[r]}</option>)}</select>
                     <label className="inline"><input type="checkbox" name="approved" defaultChecked={a.approved} /> dùng trong video</label>
-                    <input name="tags" placeholder="thẻ, cách nhau dấu phẩy" defaultValue={(a.tags ?? []).join(", ")} />
-                    <input name="product_codes" placeholder="mã SP" defaultValue={(a.product_codes ?? []).join(", ")} />
+                    <input name="tags" placeholder="thẻ, vd: day-chuyen, may-keo (gõ có dấu cũng được)" defaultValue={(a.tags ?? []).join(", ")} />
+                    <input name="product_codes" placeholder="mã SP theo MES, vd F120-KV15S2LZ" defaultValue={(a.product_codes ?? []).join(", ")} />
                     <button className="btn small">Lưu</button>
                   </form>
                   <form action={reanalyzeAssetAction}><input type="hidden" name="id" value={a.id} /><button className="btn small ghost">Phân tích lại</button></form>
