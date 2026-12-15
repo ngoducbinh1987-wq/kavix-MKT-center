@@ -312,10 +312,11 @@ export async function finalizeVersion(c: PoolClient, orgId: string, versionId: s
   await c.query("update kmc.content_items set status = $2 where id = $1 and status in ('draft','qa_pass','qa_fail','blocked')", [v.content_item_id, verdict === "pass" ? "qa_pass" : "qa_fail"]);
   if (verdict !== "pass") return { verdict, approval: null };
   const cost = done.reduce((s, j) => s + Number(j.cost_vnd), 0);
+  const item = (await c.query("select channel from kmc.content_items where id = $1", [v.content_item_id])).rows[0] as { channel: string } | undefined;
   const ap = await requestApproval(c, {
     orgId, actionType: "publish_social", targetType: "content_item", targetId: v.content_item_id, hash: v.hash, requestedByAgent: "A01",
     scope: { kind: "video", renders: done.map((j) => ({ job_id: j.id, aspect: j.aspect, variant: j.variant, sha256: j.output_sha256, qa_score: j.qa_score })), cost_vnd: cost },
-    summary: `Video "${v.title}": ${done.length} bản (${done.map((j) => `${j.aspect}/${j.variant} ${j.qa_score}đ`).join(", ")}), chi phí ${cost} đ. Duyệt = cho phép xuất bản (tải về đăng tay).`,
+    summary: `Video "${v.title}": ${done.length} bản (${done.map((j) => `${j.aspect}/${j.variant} ${j.qa_score}đ`).join(", ")}), chi phí ${cost} đ. ${(await videoSettings(c)).publish_facebook && item?.channel === "facebook" ? "Duyệt = tự đăng bản điểm cao nhất lên Fanpage (kèm bản tải về)." : "Duyệt = cho phép xuất bản (tải về đăng tay)."}`,
   });
   return { verdict, approval: ap.id };
 }
@@ -334,7 +335,8 @@ export async function approveVideo(c: PoolClient, orgId: string, actor: string, 
   }
   const settings = await videoSettings(c);
   let scheduled = false;
-  const best = [...renders].sort((a, b) => b.qa_score - a.qa_score || (a.aspect === "9:16" ? -1 : 1))[0];
+  const pref = (a: string) => ["9:16", "1:1", "16:9"].indexOf(a);
+  const best = [...renders].sort((a, b) => b.qa_score - a.qa_score || pref(a.aspect) - pref(b.aspect) || a.variant.localeCompare(b.variant))[0];
   if (settings.publish_facebook && item.channel === "facebook" && best) {
     const key = `fbvideo:${ap.target_id}:${best.sha256.slice(0, 16)}`;
     await executeAction(c, orgId, actor, { action_type: "publish_social", target_id: ap.target_id, artifact_hash: v.hash, scope: { channel: "social", env: "production" },
