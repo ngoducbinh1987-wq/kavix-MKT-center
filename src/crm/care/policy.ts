@@ -184,9 +184,21 @@ export const isRepeat = (text: string, recent: string[]) => recent.some((r) => s
 /** Không thu thập/nhắc thông tin đời tư nhạy cảm (sức khỏe chi tiết, tài chính cá nhân, tôn giáo, chính trị, hôn nhân). */
 export const SENSITIVE_RE = /(bệnh gì|bị bệnh|chẩn đoán|thu nhập|lương bao nhiêu|nợ nần|tôn giáo|theo đạo|đảng viên|chính trị|ly hôn|ly thân|có thai|mang bầu|địa chỉ nhà riêng|số tài khoản|cmnd|cccd|căn cước)/iu;
 
+/** Cách xưng hô: tên đã có danh xưng ("Anh Tuấn", "Ks Long") thì dùng luôn, không thành "anh/chị Anh Tuấn"; bỏ phần trong ngoặc. */
+export function addressOf(name: string | null): string {
+  const n = (name ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  if (!n) return "anh/chị";
+  const m = n.match(/^(anh|chị|chi|cô|chú|bác|ông|bà|ks|kts|mr|ms)\.?\s+(.+)$/iu);
+  if (m) {
+    const h = m[1].toLowerCase();
+    return `${h === "chi" ? "chị" : h === "ks" ? "anh/chị" : h === "kts" ? "anh/chị" : h === "mr" ? "anh" : h === "ms" ? "chị" : h} ${m[2]}`;
+  }
+  return `anh/chị ${n}`;
+}
+
 /** Mẫu 0 đ (không gọi AI) — dùng cho chế độ nhắc lịch, hoặc khi AI tắt/hết ngân sách. Sales sửa trước khi gửi. */
 export function templateMessage(x: { kind: string; topic: Topic | null; name: string | null; product: string | null; salesName: string | null; occasion: string | null; askPhone: boolean }): string {
-  const xung = x.name ? `anh/chị ${x.name}` : "anh/chị";
+  const xung = addressOf(x.name);
   const sp = x.product ? ` về ${x.product}` : "";
   if (x.kind === "zalo_invite") return `Em chào ${xung}, em là ${x.salesName ?? "Sales"} phòng kinh doanh Kavix, đã trao đổi với ${xung}${sp}. Em kết bạn Zalo để tiện gửi tài liệu và báo giá cho ${xung} ạ.`;
   if (x.kind === "ask_consent") return `Dạ để tiện gửi tài liệu và trao đổi nhanh hơn, ${xung} cho phép bạn ${x.salesName ?? "Sales"} phụ trách bên em kết bạn Zalo theo số ${xung} đã để lại được không ạ?`;

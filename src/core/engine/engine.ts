@@ -55,24 +55,40 @@ export async function notifyOwner(c: PoolClient, orgId: string, roleIn: string, 
 
 // ---------------------------------------------------------------- 1. Hành động bằng code (không tạo việc, không AI)
 
-/** Chấm điểm lại lead khi dữ liệu đầu vào đổi (so input_hash) + điền sản phẩm phù hợp + hành động tiếp theo nếu trống. */
-export async function rescoreLeads(c: PoolClient): Promise<number> {
+/** Chấm điểm lại lead khi dữ liệu đầu vào đổi (so input_hash) + điền sản phẩm phù hợp + hành động tiếp theo nếu trống.
+ *  lead-v2 (15/12/2026): thêm dữ liệu CRM (loại khách, dự án, số lượng, giá trị, tin khách nhắn, Zalo, đánh giá Sales, đơn hàng).
+ *  Giữ các khóa khác trong score_breakdown (classify, flags). onlyId: chấm ngay 1 hồ sơ sau khi Sales sửa;
+ *  recentOnly: vòng chăm sóc mỗi phút chỉ chấm hồ sơ vừa đổi / quy tắc cũ / quá 1 ngày (điểm tương tác giảm theo thời gian). */
+export async function rescoreLeads(c: PoolClient, opts: { onlyId?: string; recentOnly?: boolean } = {}): Promise<number> {
   const targets = (await getScoreTargets(c)).primary;
   const rows = (await c.query(`
     select l.*, co.legal_name company_name, co.fit_score company_fit, co.category company_category,
-           greatest(l.created_at, (select max(e.created_at) from kmc.lead_events e where e.lead_id = l.id and e.event_type in ('stage_change','note','rfq','created'))) as last_act
+           greatest(l.created_at, (select max(e.created_at) from kmc.lead_events e where e.lead_id = l.id and e.event_type in ('stage_change','note','rfq','created'))) as last_act,
+           (select count(*)::int from kmc.sales_messages m join kmc.sales_conversations cv on cv.id = m.conversation_id
+             where m.direction = 'in' and cv.lead_id in (select l.id union all select ch.id from kmc.leads ch where ch.merged_into = l.id)) inbound_count,
+           exists (select 1 from kmc.sales_conversations cv where cv.lead_id = l.id and cv.opted_out) conv_opted_out,
+           (select count(*)::int from kmc.orders o where o.lead_id = l.id and o.status = 'confirmed') order_count
       from kmc.leads l left join kmc.companies co on co.id = l.company_id
-     where l.stage not in ('won','lost','opted_out') order by l.updated_at desc limit 300`)).rows;
+     where l.merged_into is null and ($1::uuid is null or l.id = $1)
+       and (not $2::boolean or l.updated_at > now() - interval '10 minutes' or coalesce(l.score_breakdown->>'rule_version', '') <> $3
+            or coalesce((l.score_breakdown->>'scored_at')::timestamptz, 'epoch') < now() - interval '1 day')
+     order by l.updated_at desc limit 1000`, [opts.onlyId ?? null, !!opts.recentOnly, LEAD_RULE_VERSION])).rows;
   let n = 0;
   for (const l of rows) {
-    const s = scoreLead({ ...l, last_activity_at: l.last_act }, targets);
+    const s = scoreLead({ ...l, last_activity_at: l.last_act, last_customer_at: l.last_customer_reply_at, zalo_connected: l.zalo_state === "connected",
+      orders: l.order_count, opted_out: l.conv_opted_out }, targets);
     const na = !l.next_action ? nextActionFor(l.stage, s.product_fit, !!l.contact_phone) : null;
-    if (l.score_breakdown?.input_hash === s.input_hash && !na) continue;
+    if (l.score_breakdown?.input_hash === s.input_hash && !na) {
+      // Điểm không đổi: chỉ đóng dấu ngày chấm (1 lần/ngày) để vòng mỗi phút không chấm lại mãi.
+      const at = l.score_breakdown?.scored_at ? new Date(l.score_breakdown.scored_at).getTime() : 0;
+      if (Date.now() - at > 86_400_000) await c.query("update kmc.leads set score_breakdown = jsonb_set(score_breakdown, '{scored_at}', to_jsonb(now()::text)) where id = $1", [l.id]);
+      continue;
+    }
     await c.query(
-      `update kmc.leads set lead_score = $2, score_breakdown = $3, product_fit = $4, last_activity_at = $5,
+      `update kmc.leads set lead_score = $2, score_breakdown = coalesce(score_breakdown, '{}'::jsonb) || $3::jsonb, product_fit = $4, last_activity_at = $5,
               next_action = coalesce(next_action, $6), next_action_at = coalesce(next_action_at, case when $6::text is null then null else now() + make_interval(hours => $7) end)
         where id = $1`,
-      [l.id, s.score, JSON.stringify({ parts: s.parts, band: s.band, input_hash: s.input_hash, rule_version: LEAD_RULE_VERSION, scored_at: new Date().toISOString() }),
+      [l.id, s.score, JSON.stringify({ parts: s.parts, band: s.band, grade: s.grade, missing: s.missing, input_hash: s.input_hash, rule_version: LEAD_RULE_VERSION, scored_at: new Date().toISOString() }),
         s.product_fit, l.last_act, na?.action ?? null, na?.dueHours ?? 0]);
     n++;
   }
