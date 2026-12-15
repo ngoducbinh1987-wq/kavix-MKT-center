@@ -133,14 +133,20 @@ describe("Giá Kavix đồng bộ cột KAVIX bán lẻ; Giám đốc duyệt tr
     expect((await web(binh, async (c) => syncRows(c, await latestRun(c), "2026-12-15"))).every((x) => x.state === "same")).toBe(true);
   });
 
-  it("duyệt lần hai trong cùng ngày: không lỗi trùng hiệu lực, bản mới hiệu lực từ hôm sau (lỗi prod 15/12/2026)", async () => {
+  it("duyệt lần hai trong cùng ngày: giá mới áp dụng ngay, bản cũ cùng ngày/hẹn sau chuyển retired (lỗi prod 15/12/2026)", async () => {
     const { createKavixDraft, setKavixStatus, kavixPriceAt } = await import("@/pricing/store");
     const V = { userId: binh, orgId, role: "ceo" };
-    const id = await web(binh, (c) => createKavixDraft(c, V, { sku: "F120-KV15S2LZ", price: 19910, effectiveFrom: "2026-12-15", note: "lần 2" }));
-    await web(binh, (c) => setKavixStatus(c, V, id, "pending", ""));
-    await web(binh, (c) => setKavixStatus(c, V, id, "approved", "ok"));
-    expect((await web(sales, (c) => kavixPriceAt(c, "F120-KV15S2LZ", "2026-12-15")))?.price).toBe(19900);
-    expect((await web(sales, (c) => kavixPriceAt(c, "F120-KV15S2LZ", "2026-12-16")))?.price).toBe(19910);
+    const mk = async (price: number, from: string) => {
+      const id = await web(binh, (c) => createKavixDraft(c, V, { sku: "F120-KV15S2LZ", price, effectiveFrom: from, note: "" }));
+      await web(binh, (c) => setKavixStatus(c, V, id, "pending", ""));
+      await web(binh, (c) => setKavixStatus(c, V, id, "approved", "ok"));
+    };
+    await mk(19950, "2026-12-17"); // bản hẹn sau
+    await mk(19910, "2026-12-15"); // ban hành lại hôm nay → thay cả bản 15/12 cũ và bản hẹn 17/12
+    expect((await web(sales, (c) => kavixPriceAt(c, "F120-KV15S2LZ", "2026-12-15")))?.price).toBe(19910);
+    expect((await web(sales, (c) => kavixPriceAt(c, "F120-KV15S2LZ", "2026-12-20")))?.price).toBe(19910);
+    const st = await asOwner(orgId, async (c) => (await c.query("select status, count(*)::int n from kmc.price_policies where sku = 'F120-KV15S2LZ' group by 1 order by 1")).rows);
+    expect(st).toEqual([{ status: "approved", n: 1 }, { status: "retired", n: 2 }]);
   });
 });
 

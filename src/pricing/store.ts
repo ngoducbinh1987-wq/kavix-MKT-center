@@ -82,12 +82,14 @@ export async function setKavixStatus(c: PoolClient, v: Viewer, id: string, to: "
   if (!p || p.kind !== "list_price") throw new AppError("NOT_FOUND", "Không thấy giá", 404);
   if (to === "approved" || to === "rejected") {
     if (!(await pricingAccess(c, v)).bod) throw new AppError("FORBIDDEN", "Chỉ BoD (CEO hoặc tài khoản được cấp quyền BoD) ban hành giá", 403, { audit: "pricing.kavix.approve", target: id });
-    // Đã có giá duyệt hiệu lực từ cùng ngày (hoặc sau) cho mã này → bản mới hiệu lực từ ngày kế tiếp, không trùng khoảng (CEO 15/12/2026).
-    await c.query(`update kmc.price_policies p set status = $2, approved_by = case when $2 = 'approved' then $3::uuid else approved_by end,
-                   approved_at = case when $2 = 'approved' then now() else approved_at end, decided_note = $4,
-                   effective_from = case when $2 = 'approved' then greatest(p.effective_from, coalesce((select max(o.effective_from) + 1 from kmc.price_policies o
-                     where o.code = p.code and o.org_id = p.org_id and o.status = 'approved' and o.id <> p.id), p.effective_from)) else p.effective_from end
-                   where p.id = $1`, [id, to, v.userId, note || null]);
+    if (to === "approved") {
+      // Ban hành thay thế (CEO 15/12/2026): giá duyệt mới có hiệu lực ngay từ ngày của nó. Bản đã duyệt cùng mã có ngày hiệu lực
+      // từ ngày đó trở đi (trùng ngày hoặc hẹn sau) bị thay thế → chuyển "retired" (giữ lịch sử, audit); bản cũ hơn tự đóng trong trigger DB.
+      await c.query(`update kmc.price_policies o set status = 'retired' from kmc.price_policies n
+                      where n.id = $1 and o.org_id = n.org_id and o.code = n.code and o.id <> n.id and o.status = 'approved' and o.effective_from >= n.effective_from`, [id]);
+    }
+    await c.query(`update kmc.price_policies set status = $2, approved_by = case when $2 = 'approved' then $3::uuid else approved_by end,
+                   approved_at = case when $2 = 'approved' then now() else approved_at end, decided_note = $4 where id = $1`, [id, to, v.userId, note || null]);
   } else if (to === "pending") {
     await c.query("update kmc.price_policies set status = 'pending', submitted_by = $2, submitted_at = now() where id = $1", [id, `user:${v.userId}`]);
   } else {
