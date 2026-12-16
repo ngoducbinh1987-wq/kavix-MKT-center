@@ -1,7 +1,14 @@
 /* Cờ tính năng + cài đặt Creative Studio (org_settings 'creative_studio'). Mặc định TẮT mọi thứ có chi phí (migration 0100). */
 import type { PoolClient } from "pg";
 
-export interface ImageProviderCfg { id: "openai" | "gemini"; enabled: boolean; model: string | null; price_vnd_per_image: number | null; price_verified_by: string | null; price_verified_at: string | null }
+export interface ImageProviderCfg { id: "openai" | "gemini"; enabled: boolean; model: string | null; price_vnd_per_image: number | null; price_verified_by: string | null; price_verified_at: string | null;
+  /** Trần lượt gọi/ngày (giờ VN). null/thiếu → mặc định theo nhà cung cấp (DEFAULT_DAILY_MAX). */
+  max_per_day?: number | null }
+/** CEO 16/12/2026: Gemini đắt — tối đa 3 lượt/ngày; còn lại ưu tiên Claude (thiết kế bằng code) và GPT. OpenAI: chỉ giới hạn bởi ngân sách. */
+export const DEFAULT_DAILY_MAX: Record<ImageProviderCfg["id"], number | null> = { gemini: 3, openai: null };
+export function providerDailyMax(p: Pick<ImageProviderCfg, "id" | "max_per_day">): number | null {
+  return typeof p.max_per_day === "number" && Number.isFinite(p.max_per_day) && p.max_per_day >= 0 ? Math.floor(p.max_per_day) : DEFAULT_DAILY_MAX[p.id] ?? null;
+}
 export interface CreativeSettings {
   enabled: boolean; ai_generation: boolean; ai_editing: boolean; gpt_review: boolean; batch: boolean; learning: boolean;
   storage: "auto" | "db" | "supabase"; db_storage_cap_mb: number;
@@ -49,8 +56,28 @@ export async function setFlag(c: PoolClient, orgId: string, actor: string, flag:
 }
 
 /** Provider tạo ảnh dùng được: bật + có model + giá/ảnh đã được NGƯỜI xác minh. Thiếu → không gọi (fail closed). */
-export function usableImageProvider(s: CreativeSettings, prefer?: string | null): ImageProviderCfg | null {
+export function usableImageProviders(s: CreativeSettings): ImageProviderCfg[] {
   const ok = (p: ImageProviderCfg) => p.enabled && !!p.model && typeof p.price_vnd_per_image === "number" && p.price_vnd_per_image > 0 && !!p.price_verified_by && !String(p.price_verified_by).startsWith("agent:");
-  const list = s.image_providers.filter(ok);
+  return s.image_providers.filter(ok);
+}
+export function usableImageProvider(s: CreativeSettings, prefer?: string | null): ImageProviderCfg | null {
+  const list = usableImageProviders(s);
   return list.find((p) => p.id === prefer) ?? list[0] ?? null;
+}
+
+/** Nhãn model thực tế của một agent (A13/A14) cho giao diện — cùng quy tắc với gateway.resolveRoutes:
+    provider+model riêng của agent áp cho bậc khởi đầu; còn lại theo kmc.model_routes (bậc cheap → strong). */
+export async function agentModelLabel(c: PoolClient, agentId: string): Promise<{ enabled: boolean; label: string | null }> {
+  const a = (await c.query("select enabled, provider, model, start_tier, max_tier from kmc.agent_configs where agent_id = $1 and is_current", [agentId])).rows[0];
+  if (!a) return { enabled: false, label: null };
+  const tiers = ["cheap", "strong"];
+  const base = Math.max(0, tiers.indexOf(a.start_tier ?? "cheap")), max = Math.max(base, tiers.indexOf(a.max_tier ?? a.start_tier ?? "cheap"));
+  const routes = (await c.query("select tier, provider, model from kmc.model_routes where enabled")).rows as { tier: string; provider: string; model: string }[];
+  const parts: string[] = [];
+  for (let t = base; t <= max; t++) {
+    const r = t === base && a.provider && a.model ? { provider: a.provider, model: a.model } : routes.find((x) => x.tier === tiers[t]);
+    if (r) parts.push(`${r.provider} ${r.model}`);
+    else if (t === base) break;
+  }
+  return { enabled: !!a.enabled, label: parts.length ? parts.join(" → ") : null };
 }
