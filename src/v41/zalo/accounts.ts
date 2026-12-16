@@ -1,6 +1,7 @@
 /* Zalo cá nhân — kết nối, xác minh, gián đoạn, thu hồi, bàn giao nick công việc của Sales.
-   Luồng: quản trị viên chọn Sales + số công ty cấp → "Kết nối Zalo" (dòng pending, hạn 10 phút) → Sales quét QR trong ứng dụng của
-   nhà cung cấp (ZaChat không cấp QR qua API) → KMC thấy nick mới → dùng chính nick đó tra số được cấp → uid trùng mới gán cho Sales.
+   Luồng: quản trị viên chọn Sales + số công ty cấp → "Kết nối Zalo" (dòng pending, hạn 10 phút) → Sales quét QR
+   (ZaChat: trong ứng dụng ZaChat; cầu nối tự host: QR hiện ngay trong KMC) → KMC thấy nick mới → dùng chính nick đó tra số được cấp
+   → uid trùng mới gán cho Sales.
    Quét nhầm nick (uid khác) → 'mismatch', không gán, không lưu dữ liệu của nick đó. Hết hạn → 'expired'.
    Mọi thay đổi trạng thái/bàn giao được DB ghi nhật ký (kmc.zalo_account_guard). */
 import type { PoolClient } from "pg";
@@ -33,7 +34,64 @@ export async function startLink(c: PoolClient, w: Admin, x: { userId: string; ph
   const r = (await c.query(
     `insert into kmc.zalo_accounts (org_id, user_id, phone, provider, link_expires_at) values ($1,$2,$3,$4, now() + make_interval(mins => $5)) returning id, link_expires_at`,
     [w.orgId, x.userId, phone, x.provider.name, LINK_TTL_MIN])).rows[0];
-  return { id: r.id as string, expiresAt: r.link_expires_at as Date, qr: null as string | null, qrViaApi: x.provider.qrLinkViaApi };
+  let qr: string | null = null;
+  if (x.provider.qrLinkViaApi && x.provider.startQrLink) {
+    // Cầu nối cấp QR cho đúng số được cấp; lỗi → lượt kết nối hết hạn ngay, không để treo.
+    await c.query("savepoint zl");
+    try {
+      const st = await x.provider.startQrLink(phone);
+      qr = st.qr;
+      await c.query("update kmc.zalo_accounts set link_session_id = $2, link_state = $3 where id = $1", [r.id, st.sessionId, st.state]);
+      await c.query("release savepoint zl");
+    } catch (e) {
+      await c.query("rollback to savepoint zl");
+      await c.query("update kmc.zalo_accounts set status = 'expired', link_expires_at = null, disconnect_reason = $2 where id = $1", [r.id, `Cầu nối không cấp được QR: ${(e as Error).message}`.slice(0, 300)]);
+      throw new AppError("ZALO_QR_FAILED", "Cầu nối Zalo không cấp được QR — kiểm tra cầu nối trên VPS rồi thử lại", 502);
+    }
+  }
+  return { id: r.id as string, expiresAt: r.link_expires_at as Date, qr, qrViaApi: x.provider.qrLinkViaApi };
+}
+
+/** Cầu nối có QR qua API: theo dõi lượt quét. Nick quét đúng số → xác minh lại bằng tra số rồi gán; sai nick/hết hạn → đóng lượt.
+    Trả QR hiện tại để giao diện hiển thị (không lưu ảnh QR). */
+export async function pollQrLink(c: PoolClient, w: Admin | null, linkId: string, p: ZaloProvider) {
+  if (w) assertAdmin(w);
+  const l = (await c.query("select * from kmc.zalo_accounts where id = $1", [linkId])).rows[0] as (ZaloAccountRow & { link_session_id: string | null; link_state: string | null }) | undefined;
+  if (!l) throw new AppError("NOT_FOUND", "Không thấy lượt kết nối", 404);
+  if (l.status !== "pending" || !l.link_session_id || !p.linkStatus) return { status: l.status, state: l.link_state, qr: null as string | null };
+  const st = await p.linkStatus(l.link_session_id);
+  if (st.state === "connected" && st.zaloUid) {
+    // Kiểm lại phía KMC: chính nick đó tra số được cấp phải ra đúng uid của nó.
+    const uid = await p.lookupPhone(st.sessionId, l.phone).catch(() => null);
+    if (uid && uid === st.zaloUid) {
+      await c.query(`update kmc.zalo_accounts set status = 'linked', provider_account_id = $2, zalo_uid = $3, display_name = coalesce($4, display_name),
+                       verify_method = 'provider_phone_lookup', linked_at = now(), link_expires_at = null, link_state = 'connected', last_event_at = now()
+                     where id = $1 and status = 'pending'`, [l.id, st.sessionId, st.zaloUid, st.displayName]);
+      return { status: "linked", state: "connected", qr: null };
+    }
+    if (uid) {
+      await failLink(c, l, "mismatch", st, "Nick vừa quét không phải số được cấp", p);
+      return { status: "mismatch", state: "mismatch", qr: null };
+    }
+    await c.query("update kmc.zalo_accounts set link_state = 'unverifiable' where id = $1", [l.id]);
+    return { status: "pending", state: "unverifiable", qr: null };
+  }
+  if (st.state === "mismatch") { await failLink(c, l, "mismatch", st, "Nick vừa quét không phải số được cấp", p); return { status: "mismatch", state: st.state, qr: null }; }
+  if (["expired", "declined", "failed"].includes(st.state)) {
+    await c.query("update kmc.zalo_accounts set status = 'expired', link_state = $2, link_expires_at = null, disconnect_reason = $3 where id = $1 and status = 'pending'",
+      [l.id, st.state, st.state === "declined" ? "Sales từ chối đăng nhập trên điện thoại" : st.state === "expired" ? "QR hết hạn" : "Đăng nhập Zalo lỗi"]);
+    return { status: "expired", state: st.state, qr: null };
+  }
+  if (st.state !== l.link_state) await c.query("update kmc.zalo_accounts set link_state = $2 where id = $1", [l.id, st.state]);
+  return { status: "pending", state: st.state, qr: st.qr, displayName: st.displayName };
+}
+
+async function failLink(c: PoolClient, l: ZaloAccountRow, status: "mismatch", st: { sessionId: string; zaloUid: string | null; displayName: string | null }, why: string, p: ZaloProvider) {
+  await c.query(`update kmc.zalo_accounts set status = $2, link_state = 'mismatch', zalo_uid = $3, display_name = $4, link_expires_at = null, disconnect_reason = $5
+                 where id = $1 and status = 'pending'`, [l.id, status, st.zaloUid, st.displayName, why]);
+  await p.logout?.(st.sessionId).catch(() => undefined);   // hủy phiên nick lạ bên cầu nối, không giữ dữ liệu của nick đó
+  await notifyRoles(c, l.org_id, ["ceo", "admin"], "zalo_link", "Quét nhầm nick Zalo",
+    `Nick "${st.displayName ?? "?"}" không phải số ${l.phone}. Đã hủy phiên nick đó; bấm "Kết nối Zalo" lại và quét bằng đúng nick.`, "/sales/zalo", `zalo-mismatch:${l.id}`);
 }
 
 export async function expireLinks(c: PoolClient) {
@@ -43,6 +101,16 @@ export async function expireLinks(c: PoolClient) {
 /** Ghép lượt kết nối đang chờ với nick mới xuất hiện bên nhà cung cấp, xác minh bằng tra số. Chạy mỗi phút và khi quản trị viên bấm "Kiểm tra". */
 export async function checkPendingLinks(c: PoolClient, p: ZaloProvider) {
   await expireLinks(c);
+  if (p.qrLinkViaApi && p.linkStatus) {
+    const out = { linked: 0, mismatch: 0, waiting: 0, unverifiable: 0, expired: 0 };
+    const rows = (await c.query("select id from kmc.zalo_accounts where status = 'pending' and provider = $1 and link_session_id is not null order by created_at", [p.name])).rows;
+    for (const r of rows) {
+      const x = await pollQrLink(c, null, r.id, p).catch(() => ({ status: "pending", state: "error" }));
+      if (x.status === "linked") out.linked++; else if (x.status === "mismatch") out.mismatch++; else if (x.status === "expired") out.expired++;
+      else if (x.state === "unverifiable") out.unverifiable++; else out.waiting++;
+    }
+    return out;
+  }
   const pend = (await c.query("select * from kmc.zalo_accounts where status = 'pending' and provider = $1 order by created_at", [p.name])).rows as ZaloAccountRow[];
   if (!pend.length) return { linked: 0, mismatch: 0, waiting: 0, unverifiable: 0 };
   const bound = new Set((await c.query("select provider_account_id from kmc.zalo_accounts where provider = $1 and status in ('linked','disconnected')", [p.name])).rows.map((r) => r.provider_account_id));
@@ -88,13 +156,17 @@ export async function manualVerify(c: PoolClient, w: Admin, linkId: string, prov
 }
 
 /** Thu hồi trong KMC: dừng nhận dữ liệu mới ngay (webhook/lấy bù bỏ qua nick này). Lịch sử đã lưu giữ nguyên. */
-export async function revoke(c: PoolClient, w: Admin, id: string, note: string) {
+export async function revoke(c: PoolClient, w: Admin, id: string, note: string, p?: ZaloProvider | null) {
   assertAdmin(w);
   if (!note.trim()) throw new AppError("NOTE_REQUIRED", "Ghi lý do thu hồi", 422);
   const r = await c.query(`update kmc.zalo_accounts set status = 'revoked', revoked_at = now(), revoked_by = $2, revoke_note = $3, link_expires_at = null
                             where id = $1 and status <> 'revoked'`, [id, `user:${w.userId}`, note.slice(0, 300)]);
   if (!r.rowCount) throw new AppError("NOT_FOUND", "Không thấy kết nối hoặc đã thu hồi", 404);
   await c.query("update kmc.zalo_gaps set status = 'failed', detail = detail || '{\"note\":\"Đã thu hồi — không lấy bù\"}' where account_id = $1 and status in ('open','pending_reconcile')", [id]);
+  // Cầu nối tự host: hủy luôn phiên Zalo bên cầu nối. Lỗi mạng không chặn thu hồi trong KMC (webhook của nick đã thu hồi bị bỏ qua).
+  const acc = (await c.query("select provider, provider_account_id, link_session_id from kmc.zalo_accounts where id = $1", [id])).rows[0];
+  const target = acc?.provider_account_id ?? acc?.link_session_id;
+  if (p?.logout && acc?.provider === p.name && target) await p.logout(target).catch(() => undefined);
 }
 
 /** Bàn giao nick cho Sales khác (nghỉ việc, đổi tuyến). Hội thoại đang mở chuyển người phụ trách; tin cũ vẫn ghi đúng người gửi lúc đó. */
