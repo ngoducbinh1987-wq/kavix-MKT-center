@@ -18,6 +18,7 @@ const I = {
   chat: "M4 5h16v11H8l-4 4V5z",
   megaphone: "M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM15 9a3 3 0 0 1 0 6M18 6a7 7 0 0 1 0 12",
   tag: "M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01",
+  image: "M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M15.5 9.5h.01",
   clip: "M9 4h6v3H9zM8 5H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2M9 13l2 2 4-4",
 };
 function Icon({ d }: { d: string }) {
@@ -33,6 +34,7 @@ export const NAV = [
   { href: "/pipeline", label: "Phễu khách hàng", short: "Khách", icon: I.crm },
   { href: "/approvals", label: "Phê duyệt", short: "Duyệt", icon: I.approve },
   { href: "/content", label: "Nội dung", icon: I.content },
+  { href: "/creative", label: "Creative Studio", short: "Ảnh", icon: I.image },
   { href: "/ads", label: "Quảng cáo", icon: I.megaphone },
   { href: "/pricing", label: "Bảng giá", icon: I.tag },
   { href: "/team", label: "Nhân sự AI", icon: I.team },
@@ -68,7 +70,7 @@ export function BottomNav({ pending }: { pending: number }) {
     <nav className="bottomnav" aria-label="Điều hướng">
       {items.map((n) => {
         const isMore = n.href === "/more";
-        const on = isMore ? ["/pipeline", "/goals", "/team", "/automation", "/quality", "/system", "/ceo-tasks", "/ads", "/dashboard", "/director", "/tasks", "/crm", "/content", "/analytics", "/knowledge", "/settings", "/more", "/notifications", "/pricing"].some((x) => active(p, x)) : active(p, n.href);
+        const on = isMore ? ["/pipeline", "/goals", "/team", "/automation", "/quality", "/system", "/ceo-tasks", "/ads", "/dashboard", "/director", "/tasks", "/crm", "/content", "/analytics", "/knowledge", "/settings", "/more", "/notifications", "/pricing", "/creative"].some((x) => active(p, x)) : active(p, n.href);
         return (
           <Link key={n.href} href={n.href} className={on ? "active" : ""}>
             <Icon d={n.icon} />
