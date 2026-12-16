@@ -15,7 +15,7 @@ Cập nhật: 16/12/2026. Branch `claude/project-thread-pwvp65`. KHÔNG deploy, 
 | P8 | Docs, PR | Xong khi PR mở |
 
 ## Kiểm thử (16/12)
-- Creative: 54/54 (render 18, studio 12, library 14, flow 8, benchmark 2). Toàn bộ `npm test`: 628 pass, 4 skip (sau khi sửa 1 test cũ đếm agent_configs = 11 → loại A12/A13/A14).
+- Creative: 54/54 (render 18, studio 12, library 14, flow 8, benchmark 2). Toàn bộ `npm test` (sau khi gộp dev có V4.2): 652 pass, 4 skip (sau khi sửa 1 test cũ đếm agent_configs = 11 → loại A12/A13/A14).
 - typecheck, lint, build: sạch. UI Playwright: 23/23.
 
 ## Việc tiếp theo (cần CEO)
