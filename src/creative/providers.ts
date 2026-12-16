@@ -7,6 +7,7 @@ import { withOrg } from "@/lib/db";
 import { AppError } from "@/lib/util";
 import type { CreativeSettings, ImageProviderCfg } from "./settings";
 import { usableImageProvider } from "./settings";
+import { gate, idemKey, linkReservation } from "@/rm/gate";
 
 export interface ImageRequest { prompt: string; width: number; height: number; image?: Buffer | null; mask?: Buffer | null }
 export interface ImageResult { png: Buffer; provider: string; model: string; cost_vnd: number; request_id: string | null; latency_ms: number }
@@ -83,7 +84,11 @@ export async function generateBackground(orgId: string, s: CreativeSettings, req
   if (!st.ready || !st.provider) throw new AppError("IMAGE_PROVIDER_UNAVAILABLE", st.reasons.join("; "));
   const p = st.provider, key = process.env[KEY_ENV[p.id]]!, price = Number(p.price_vnd_per_image);
   const ctx = { orgId, actor: "agent:A13", role: "kmc_worker" as const };
-  const rid: string = await withOrg(ctx, async (c) => (await c.query("select kmc.reserve_budget_v2($1, '{}', $2, null) id", [["ai:day", "ai:month", "ai:agent:A13:day"], Math.ceil(price)])).rows[0].id);
+  // AI Resource Manager: ảnh mới phải dự trù cả lượt GPT duyệt (A14). SHADOW chỉ ghi; ENFORCE hoãn/chặn trước khi giữ chỗ.
+  const rm = await gate({ orgId, agentId: "A13", purpose: o.purpose, taskId: o.taskId ?? null, provider: p.id, model: p.model ?? null, kind: "image", estCostVnd: price,
+    idempotencyKey: idemKey("img", o.taskId ?? null, o.purpose, req.prompt, String(req.width), String(req.height), req.image ? "edit" : "gen"), reviewEstVnd: s.gpt_review ? s.review_max_cost_vnd : 0 });
+  const rid: string = await withOrg(ctx, async (c) => (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) id", [["ai:day", "ai:month", "ai:agent:A13:day"], rm?.extraScopes ?? [], Math.ceil(price)])).rows[0].id);
+  await linkReservation(orgId, rm?.id, rid);
   const t0 = Date.now();
   const log = (c: import("pg").PoolClient, mode: string, cost: number, err: string | null, id: string | null) => c.query(
     `insert into kmc.llm_calls (org_id, task_id, agent_id, purpose, provider, model, tier, mode, escalated, request_hash, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_vnd, saved_vnd, latency_ms, quality_ok, error_code, web_searches)

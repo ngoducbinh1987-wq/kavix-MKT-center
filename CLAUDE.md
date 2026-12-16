@@ -23,6 +23,9 @@
 ## AI Creative Studio V4.3 (branch claude/project-thread-pwvp65)
 - Thiết kế, cấu hình, rollback: `docs/v43/README.md`; tiến độ `docs/v43/KMC_V4_3_CREATIVE_PROGRESS.md`; quyết định `docs/v43/DECISIONS.md`; benchmark `docs/v43/BENCHMARK.md`. Migration 0100. Code `src/creative/*`, trang `/creative`. A13 Designer (Claude), A14 Art Director (GPT); sản phẩm luôn là ảnh thật (Product Lock). Commit `V4.3 P<n>: ...`.
 
+## AI Resource Manager (branch claude/project-thread-ixq8xq)
+- Thiết kế, audit đường gọi, statusLine, rollback: `docs/rm/README.md`; baseline `docs/rm/BASELINE.md`; quyết định `docs/rm/DECISIONS.md`. Migration 0110. Code `src/rm/*`, trang `/ai-resources`. Cờ org_settings `resource_manager` (OFF/SHADOW/ENFORCE theo nhóm).
+
 ## Quy tắc bắt buộc
 - Trao đổi tiếng Việt, ngắn. Không bịa số liệu, thông số, chứng nhận; thiếu dữ liệu ghi "chưa xác định"/N/A, không thay bằng 0.
 - Không merge vào `dev`/production, không deploy, không phát sinh chi phí, không đổi kiến trúc đã chốt khi CEO chưa duyệt.
