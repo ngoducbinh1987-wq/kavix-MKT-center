@@ -30,7 +30,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
         ?? (await c.query("select code from kmc.mes_products where spec_status = 'RELEASED' order by code limit 1")).rows[0]?.code ?? null;
       const lc = await loadDesignContext(c, { request: "Xem trước template", mode: "ad_design", sku, settings: s });
       const x = lc.ok ? lc.ctx : null;
-      const kit = await loadBrandKit(c); const col = brandColors(kit);
+      const kit = await loadBrandKit(c); const col = brandColors(kit, sku);
       const doc = buildDoc(t.id, size.w, size.h, {
         headline: `Tiêu đề mẫu: ${t.name}`, subheadline: `Dòng phụ mẫu — ${t.use}`, features: ["Ý chính mẫu thứ nhất", "Ý chính mẫu thứ hai", "Ý chính mẫu thứ ba"],
         cta: "Liên hệ báo giá", hotline: x?.hotline ?? null, badge: t.id === "dealer-recruit" ? "Tuyển đại lý" : null,
