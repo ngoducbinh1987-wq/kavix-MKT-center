@@ -9,7 +9,7 @@ import { checkA01Reply, checkClaims, checkFalseDone, checkWeekdays, revisionRequ
 import { coerceToSchema, schemaIssueDetail, buildSystem } from "@/core/ai/gateway";
 import { runAgentLoop } from "@/core/ai/agent_loop";
 import { v42Flags, V42_DEFAULTS } from "@/v42/settings";
-import { riskClassOf, collectFailureLessons, collectExamLessons, collectRecentExamLessons, approvedLessonLines, runV42Learning, rejectTestLeadLessons, approveLesson, examPatternOf } from "@/v42/learning";
+import { riskClassOf, collectFailureLessons, closeQuietFailureLessons, collectExamLessons, collectRecentExamLessons, approvedLessonLines, runV42Learning, rejectTestLeadLessons, approveLesson, examPatternOf } from "@/v42/learning";
 import { collectLessons, promoteLessons } from "@/core/engine/learning";
 import { salesKnowledgeWith, isTicketLike } from "@/v42/knowledge";
 import { CORE_RULES, CORE_RULES_VERSION } from "@/v42/core_rules";
@@ -55,7 +55,24 @@ describe("gateway: chẩn đoán và chuẩn hóa schema", () => {
     const S = z.object({ shots: z.array(z.object({ idx: z.number() })) });
     const r = S.safeParse({ shots: "không phải mảng" });
     expect(r.success).toBe(false);
-    expect(schemaIssueDetail(r.success ? [] : r.error.issues)).toBe("shots~invalid_type");
+    expect(schemaIssueDetail(r.success ? [] : r.error.issues)).toBe("shots~invalid_type:string");
+    // thiếu trường và sai kiểu phân biệt được (16/12: giám khảo "nhan_xet~invalid_type" không biết là thiếu hay sai kiểu)
+    const J = z.object({ cham: z.array(z.object({ nhan_xet: z.string() })) });
+    const m = J.safeParse({ cham: [{}] });
+    expect(schemaIssueDetail(m.success ? [] : m.error.issues)).toBe("cham.0.nhan_xet~invalid_type:undefined");
+  });
+  it("chuẩn hóa an toàn 16/12: chữ↔danh sách chữ, null ở danh sách bắt buộc → []; không bịa nội dung", () => {
+    const S = z.object({ reply: z.string().min(1), facts_used: z.array(z.string().max(80)).max(10), nhan_xet: z.string().max(900),
+      tags: z.array(z.string()).min(1), kind: z.enum(["a", "b"]) });
+    const js = z.toJSONSchema(S, { io: "input" }) as object;
+    const fix = (v: object) => S.safeParse(coerceToSchema(v, js));
+    expect(fix({ reply: "Dạ em chào anh", facts_used: null, nhan_xet: "ok", tags: ["x"], kind: "a" })).toMatchObject({ success: true, data: { facts_used: [] } });
+    expect(fix({ reply: "Dạ", facts_used: "claim-12", nhan_xet: "ok", tags: ["x"], kind: "a" })).toMatchObject({ success: true, data: { facts_used: ["claim-12"] } });
+    expect(fix({ reply: "Dạ", facts_used: [], nhan_xet: ["Thiếu KPI", "Số không nguồn"], tags: ["x"], kind: "a" })).toMatchObject({ success: true, data: { nhan_xet: "Thiếu KPI; Số không nguồn" } });
+    // danh sách bắt buộc có tối thiểu 1 mục: null vẫn là lỗi (không bịa mục); thiếu trường vẫn là lỗi; enum không bị nối chữ
+    expect(fix({ reply: "Dạ", facts_used: [], nhan_xet: "ok", tags: null, kind: "a" }).success).toBe(false);
+    expect(fix({ reply: "Dạ", nhan_xet: "ok", tags: ["x"], kind: "a" }).success).toBe(false);
+    expect(fix({ reply: "Dạ", facts_used: [], nhan_xet: "ok", tags: ["x"], kind: ["a", "b"] }).success).toBe(false);
   });
   it("model trả 1 đối tượng thay vì mảng đối tượng → bọc lại; mảng chữ không bị đụng", () => {
     const schema = { type: "object", properties: { shots: { type: "array", items: { type: "object", properties: { idx: { type: "number" } } } }, tags: { type: "array", items: { type: "string" } } } };
@@ -244,6 +261,32 @@ describe("migration 0090 + learning loop", () => {
     expect((await q(org, "select status from kmc.lessons where source = 'failure'"))[0].status).toBe("candidate");
     const b = await withOrg(ctxOf(org), (c) => aiCallBaseline(c, "2000-01-01", "2100-01-01"));
     expect(b.totals).toMatchObject({ calls: 3, model_failures: 3, blocked: 1 });
+  });
+  it("cụm lỗi đã hết tái diễn (≥7 ngày, ≥10 lượt OK sau đó) → đóng; lỗi mới cùng loại → mở lại; cụm còn nóng giữ nguyên", async () => {
+    const ins = (purpose: string, code: string | null, daysAgo: number, n = 1) => asDefiner(async (c) => { for (let i = 0; i < n; i++) await c.query(
+      `insert into kmc.llm_calls (org_id, agent_id, purpose, provider, model, tier, mode, escalated, request_hash, input_tokens, output_tokens, cost_vnd, latency_ms, error_code, created_at)
+       values ($1,'A10','qa_old','anthropic','claude-haiku-5-5','cheap','real',false,'-',100,50,1,1000,$2, now() - make_interval(days => $3))`.replace("qa_old", purpose), [org, code, daysAgo]); });
+    await ins("qa_old", "SCHEMA_INVALID:x~invalid_type:null", 10, 3);
+    await ins("qa_old", null, 9, 10);
+    await ins("qa_hot", "OUTPUT_TRUNCATED", 1, 3);
+    await ins("qa_hot", null, 0, 20);
+    await withOrg(ctxOf(org, "agent:A10"), (c) => collectFailureLessons(c, org));
+    expect(await withOrg(ctxOf(org, "agent:A10"), (c) => closeQuietFailureLessons(c))).toBeGreaterThanOrEqual(1);
+    const st = async (p: string) => (await q(org, "select status, effect from kmc.lessons where source = 'failure' and scope = $1", [`job:A10:${p}`]))[0];
+    expect(await st("qa_old")).toMatchObject({ status: "retired", effect: { resolved: "no_recurrence", ok_since: 10 } });
+    expect((await st("qa_hot")).status).toBe("candidate");
+    await withOrg(ctxOf(org, "agent:A10"), (c) => collectFailureLessons(c, org)); // chạy lại, không có lỗi mới → vẫn đóng
+    expect((await st("qa_old")).status).toBe("retired");
+    await ins("qa_old", "SCHEMA_INVALID:x~invalid_type:null", 0);
+    await withOrg(ctxOf(org, "agent:A10"), (c) => collectFailureLessons(c, org));
+    expect((await st("qa_old")).status).toBe("candidate");
+  });
+  it("đợt thi holdout (batch 'holdout-…') chỉ để đo, không sinh bài học", async () => {
+    await asDefiner((c) => c.query(`insert into kmc.artifacts (org_id, kind, title, body, hash, created_by) values ($1,'exam_score','H01',$2,'hh1','agent:A10')`, [org,
+      JSON.stringify({ batch: "holdout-test", case_id: "H01", results: [{ who: "a01", total: 60, scores: {}, judge_critical: ["Câu 'cùng kết cấu' là claim chưa duyệt"], code_critical: [] }] })]));
+    const before = (await q(org, "select coalesce(sum(support),0)::int s from kmc.lessons where source = 'exam'"))[0].s;
+    await withOrg(ctxOf(org, "agent:A10"), (c) => collectRecentExamLessons(c, org));
+    expect((await q(org, "select coalesce(sum(support),0)::int s from kmc.lessons where source = 'exam'"))[0].s).toBe(before);
   });
   it("lỗi giám khảo trong bài thi → bài học A01 rủi ro trung bình; điểm thi đọc lại được", async () => {
     await asDefiner((c) => c.query(`insert into kmc.artifacts (org_id, kind, title, body, hash, created_by) values
