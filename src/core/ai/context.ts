@@ -56,6 +56,8 @@ export const TASK_DOMAINS: Record<string, string[]> = {
   sales: ["sales", "customer", "product", "competitor"],
   market: ["market", "competitor", "customer", "campaign"],
   strategy: ["market", "competitor", "campaign", "decision", "sales", "lesson"],
+  /** V4.2 Sales AI / chăm sóc CRM: KHÔNG có đối thủ (chỉ người trong pricing_access), không giá. */
+  sales_safe: ["technical", "product", "policy", "market"],
 };
 
 export async function retrieveKnowledge(c: PoolClient, query: string, sku: string | null, k = 3, maxCharsEach = 900, task: keyof typeof TASK_DOMAINS | null = null): Promise<KnowledgeChunk[]> {
