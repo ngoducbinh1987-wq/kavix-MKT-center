@@ -2,6 +2,8 @@
    Bổ sung sau nhận xét A02 ngày 13/12/2026 (SOP-05 85/100: thiếu kỳ kiểm, truy vấn đối soát, rollback chưa rõ ai/khi nào).
    SQL: chỉ SELECT một dòng, cột gia_tri (số đo) và dat (boolean). Chạy bằng quyền kmc_worker + RLS, như KPI. */
 
+import { overCapSql } from "./ads_cap_sql";
+
 export interface NghiemThu { tieu_chi: string; ky: string; sql: string; dat_khi: string }
 export interface Rollback { khi: string; ai: string; han: string; lam: string; bao: string }
 export interface ThuLai { loi: string; lan: number; cach_phut: number; bao_khi: string }
@@ -12,10 +14,8 @@ const D30 = "now() - interval '30 days'";
 const V4 = "'2026-12-13'::date"; // ngày V4 chạy thật (CEO duyệt production 13/12/2026)
 const ICT = "(now() at time zone 'Asia/Ho_Chi_Minh')::date";
 
-/** Số ngày chi vượt trần ngày của một nền tảng, từ ngày V4 chạy thật. */
-const overCap = (p: string) => `select count(*) gia_tri, count(*) = 0 dat from (select a.date, sum(a.spend_vnd) chi,
-  (select b.limit_amount from kmc.budgets b where b.scope = 'ads:${p}:day' and b.approved_by is not null and b.period_start <= a.date order by b.period_start desc limit 1) tran
-  from kmc.ad_daily a where a.platform = '${p}' and a.level = 'campaign' and a.date >= ${V4} and a.date <= ${ICT} group by a.date) x where tran is not null and chi > tran`;
+/** Vượt trần: Google theo ngày, Meta theo tuần trượt 7 ngày (CEO 16/12/2026, D-014). */
+const overCap = (p: "google" | "meta") => overCapSql(p, V4);
 
 /** Nhiệm vụ COMPLETED của SOP thiếu bằng chứng hoặc chưa đạt nghiệm thu (phải = 0). */
 const doneNoEvidence = (sop: string) => `select count(*) filter (where state = 'COMPLETED' and (jsonb_array_length(evidence) = 0 or not coalesce(acceptance_met, false))) gia_tri,
@@ -70,7 +70,7 @@ export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
         sql: `select count(*) filter (where coalesce(reason, '') = '') gia_tri, count(*) filter (where coalesce(reason, '') = '') = 0 dat from kmc.ad_actions where platform = 'meta' and created_at > ${D7}` },
       { tieu_chi: "Lead Messenger đều có Sales phụ trách", ky: "7 ngày", dat_khi: "0 lead chưa giao",
         sql: `select count(*) filter (where sales_owner is null) gia_tri, count(*) filter (where sales_owner is null) = 0 dat from kmc.leads where source = 'meta_messenger' and not is_test and created_at > ${D7}` },
-      { tieu_chi: "Không ngày nào chi Facebook vượt trần ngày CEO duyệt", ky: "từ 13/12/2026 (V4 chạy thật)", dat_khi: "0 ngày", sql: overCap("meta") },
+      { tieu_chi: "Không tuần 7 ngày nào chi Facebook vượt tổng trần ngày CEO duyệt (Meta phân bổ theo tuần)", ky: "mỗi cửa sổ 7 ngày kết thúc từ 13/12/2026 (V4 chạy thật)", dat_khi: "0 cửa sổ vượt", sql: overCap("meta") },
     ],
     rollback: [
       { khi: "Tạm dừng nhầm nhóm quảng cáo đang ra hội thoại", ai: "A01", han: "trong 24 giờ", lam: "Phiếu CEO bật lại (bật cần duyệt), ghi ad_actions", bao: "CEO" },

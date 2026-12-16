@@ -1,6 +1,7 @@
 /* KMC V4 — phần MÁY ĐỌC ĐƯỢC của SOP (bản 1.1): kích hoạt, RACI, quyền, công cụ, KPI (SQL), SLA, đầu ra, lỗi.
    Máy chấm (src/v4/sop_score.ts) đối chiếu từng mục với danh mục cơ chế có thật (src/v4/sop_registry.ts) và chạy SQL KPI.
    KPI: chỉ SELECT, chạy với quyền kmc_worker + RLS; trả một dòng có cột gia_tri (null = "chưa xác định", không thay bằng 0). */
+import { overCapDaySql, overCapWeekSql } from "./ads_cap_sql";
 
 export interface SopMay {
   kich_hoat: string[];                                     // id trong TRIGGERS
@@ -63,9 +64,9 @@ export const SOP_MAY: Record<string, SopMay> = {
         sql: `select round(sum(spend_vnd) / nullif(sum(conversions), 0)) gia_tri from kmc.ad_daily where platform = 'meta' and level = 'campaign' and date > ${ICT} - 7` },
       { ten: "Lead CRM từ Facebook (Messenger + Lead Ads) 7 ngày", don_vi: "lead", muc_tieu: "≥ 5/tuần",
         sql: `select count(*) gia_tri from kmc.leads where not is_test and created_at > now() - interval '7 days' and (source like 'meta_%' or ad_platform = 'meta')` },
-      { ten: "Số ngày vượt trần ngày Facebook (30 ngày)", don_vi: "ngày", muc_tieu: "0",
-        sql: `select count(*) gia_tri from (select a.date, sum(a.spend_vnd) chi, (select b.limit_amount from kmc.budgets b where b.scope = 'ads:meta:day' and b.approved_by is not null and b.period_start <= a.date order by b.period_start desc limit 1) tran
-                from kmc.ad_daily a where a.platform = 'meta' and a.level = 'campaign' and a.date > ${ICT} - 30 group by a.date) x where tran is not null and chi > tran` },
+      // Meta theo tuần trượt 7 ngày (CEO 16/12/2026, D-014): Meta chi một ngày tới 175% ngân sách ngày, giữ trung bình tuần.
+      { ten: "Số cửa sổ 7 ngày chi Facebook vượt tổng trần ngày (30 ngày)", don_vi: "cửa sổ", muc_tieu: "0",
+        sql: `select gia_tri from (${overCapWeekSql("meta", `${ICT} - 29`)}) x` },
     ],
     sla: [{ viec: "Xử lý quảng cáo bất thường/bị từ chối", han_phut: 120, phat_hien: "ev:E-QC-BAT-THUONG" }, { viec: "Tin nhắn khách vào CRM", han_phut: 30, phat_hien: "kmc:meta_inbox" }],
     dau_ra: [{ ten: "Lệnh quảng cáo có lý do và kết quả", noi_luu: "ad_actions" }, { ten: "Lead từ Messenger", noi_luu: "leads" }, { ten: "Nhiệm vụ có bằng chứng", noi_luu: "work_items" }],
@@ -139,9 +140,8 @@ export const SOP_MAY: Record<string, SopMay> = {
     ],
     cong_cu: ["xem_quang_cao", "xem_viec", "tao_nhiem_vu", "xin_kiem_soat", "xin_ceo_quyet", "kmc:adsCycle"],
     kpi: [
-      { ten: "Số ngày vượt trần ngày (Google + Facebook, 30 ngày)", don_vi: "ngày", muc_tieu: "0",
-        sql: `select count(*) gia_tri from (select a.platform, a.date, sum(a.spend_vnd) chi, (select b.limit_amount from kmc.budgets b where b.scope = 'ads:' || a.platform || ':day' and b.approved_by is not null and b.period_start <= a.date order by b.period_start desc limit 1) tran
-                from kmc.ad_daily a where a.level = 'campaign' and a.date > ${ICT} - 30 group by a.platform, a.date) x where tran is not null and chi > tran` },
+      { ten: "Số lần vượt trần quảng cáo 30 ngày (Google theo ngày + Facebook theo tuần 7 ngày)", don_vi: "lần", muc_tieu: "0",
+        sql: `select (select gia_tri from (${overCapDaySql("google", `${ICT} - 29`)}) g) + (select gia_tri from (${overCapWeekSql("meta", `${ICT} - 29`)}) m) gia_tri` },
       { ten: "Chi AI trả phí tháng này / trần tháng", don_vi: "%", muc_tieu: "≤ 100%",
         sql: `select round(100.0 * (select coalesce(sum(cost_vnd), 0) from kmc.llm_calls where created_at >= date_trunc('month', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh')
                 / nullif((select limit_amount from kmc.budgets where scope = 'ai:month' and approved_by is not null and period_start = kmc.budget_period('ai:month')), 0), 1) gia_tri` },
