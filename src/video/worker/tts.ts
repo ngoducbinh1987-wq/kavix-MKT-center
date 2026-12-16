@@ -1,6 +1,7 @@
-/* Giọng đọc tiếng Việt: FPT.AI TTS v5 (API chính thức, khóa FPT_TTS_API_KEY chỉ nằm trên VPS).
-   Fail closed: không có khóa / cài đặt tts = 'off' → video không lời (chữ trên hình thay phụ đề).
-   Chi phí theo ký tự: gói free 100.000 ký tự/tháng; worker đếm ký tự từng video và báo về KMC. */
+/* Giọng đọc tiếng Việt. Ưu tiên Azure AI Speech gói Free F0 (CEO chọn 16/12/2026: FPT.AI Console ngừng nhận đăng ký TTS từ 06/07/2026).
+   F0: 0,5 triệu ký tự/tháng, 20 lượt/60 giây; hết hạn mức Azure trả 429, không tính tiền. Worker còn tự đặt trần ký tự/tháng thấp hơn.
+   FPT.AI TTS v5 giữ làm đường cũ cho khóa đã có. Khóa chỉ nằm trên VPS (worker.env).
+   Fail closed: không có khóa → video không lời (chữ trên hình thay phụ đề). */
 import fs from "node:fs";
 import { run } from "./ff";
 
@@ -33,6 +34,52 @@ export async function fptTts(text: string, out: string, o: TtsOptions): Promise<
     }
   }
   throw new Error("FPT TTS: hết thời gian chờ tệp âm thanh");
+}
+
+export interface AzureTtsOptions { key: string; region: string; voice?: string; rate?: string }
+const xmlEsc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+export const azureSsml = (text: string, voice = "vi-VN-HoaiMyNeural", rate = "0%") =>
+  `<speak version='1.0' xml:lang='vi-VN'><voice name='${xmlEsc(voice)}'><prosody rate='${xmlEsc(rate)}'>${xmlEsc(text)}</prosody></voice></speak>`;
+
+/** Gói F0 cho 20 lượt/60 giây: giãn cách ≥ 3,2 giây giữa các lượt gọi trong tiến trình. */
+let lastAzure = 0;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Một câu → tệp mp3 (Azure Speech REST, khóa tài nguyên). 429 = quá nhịp hoặc hết hạn mức tháng → chờ, thử tối đa 3 lần rồi báo lỗi. */
+export async function azureTts(text: string, out: string, o: AzureTtsOptions, f: typeof fetch = fetch): Promise<{ chars: number }> {
+  if (!/^[a-z0-9]+$/.test(o.region)) throw new Error("AZURE_TTS_REGION không hợp lệ");
+  for (let i = 0; i < 3; i++) {
+    const wait = lastAzure + 3200 - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastAzure = Date.now();
+    let r: Response;
+    try {
+      r = await f(`https://${o.region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+        method: "POST", signal: AbortSignal.timeout(30_000), body: azureSsml(text, o.voice, o.rate),
+        headers: { "Ocp-Apim-Subscription-Key": o.key, "Content-Type": "application/ssml+xml", "X-Microsoft-OutputFormat": "audio-24khz-96kbitrate-mono-mp3", "User-Agent": "kmc-video-worker" },
+      });
+    } catch (e) { if (i === 2) throw e; await sleep(2000 * 2 ** i); continue; }
+    if (r.ok) {
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length < 1000) throw new Error("Azure TTS trả tệp rỗng");
+      fs.writeFileSync(out, buf);
+      return { chars: text.length };
+    }
+    if (r.status === 429 || r.status >= 500) { if (i < 2) { await sleep(Number(r.headers.get("retry-after") ?? 0) * 1000 || 10_000 * (i + 1)); continue; } }
+    throw new Error(`Azure TTS lỗi ${r.status}${r.status === 401 ? " (sai khóa hoặc vùng)" : r.status === 429 ? " (hết hạn mức F0 hoặc quá nhịp)" : ""}`);
+  }
+  throw new Error("Azure TTS: hết lượt thử");
+}
+
+/** Trần ký tự/tháng do worker tự đếm (tệp trong /data), để không chạm hạn mức miễn phí. Vượt trần → không gọi, video không lời. */
+export function monthlyBudget(file: string, cap: number, now = new Date()) {
+  const month = now.toISOString().slice(0, 7);
+  const read = (): number => { try { const j = JSON.parse(fs.readFileSync(file, "utf8")); return j.month === month ? Number(j.chars) || 0 : 0; } catch { return 0; } };
+  return {
+    used: read,
+    canSpend: (n: number) => read() + n <= cap,
+    add: (n: number) => { fs.writeFileSync(file, JSON.stringify({ month, chars: read() + n })); },
+  };
 }
 
 /** Ghép lời từng cảnh vào đúng thời điểm cảnh bắt đầu → một track giọng đọc. */
