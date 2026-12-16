@@ -3,9 +3,11 @@ import Link from "next/link";
 import { requirePage, db } from "@/lib/session";
 import { PageHead, Empty, When, Flash, Hidden, BackLink } from "@/components/ui";
 import { zaloProvider, zaloProviderStatus } from "@/v41/zalo/provider";
-import { LINK_TTL_MIN } from "@/v41/zalo/accounts";
+import { LINK_TTL_MIN, pollQrLink } from "@/v41/zalo/accounts";
+import { AutoRefresh } from "@/components/AutoRefresh";
 import { startZaloLink, checkZaloLinks, manualVerifyZalo, revokeZalo, handoverZalo } from "@/app/actions/zalo";
 
+const QR_ST: Record<string, string> = { starting: "Đang tạo QR…", waiting_scan: "Chờ Sales quét QR", scanned: "Đã quét, chờ xác nhận trên điện thoại", connected: "Đã đăng nhập, đang xác minh số", unverifiable: "Không tra được số để xác minh" };
 const ST: Record<string, string> = { pending: "Chờ quét QR", linked: "Đang kết nối", mismatch: "Quét nhầm nick", expired: "Hết hạn, chưa quét", disconnected: "Mất kết nối", revoked: "Đã thu hồi" };
 const GAP: Record<string, string> = { open: "Đang gián đoạn", pending_reconcile: "Đã nối lại, chờ đối soát", reconciled: "Đã lấy bù xong", failed: "Lấy bù lỗi" };
 
@@ -22,10 +24,20 @@ export default async function ZaloAccountsPage({ searchParams }: { searchParams:
     gaps: (await c.query(
       `select g.*, a.phone from kmc.zalo_gaps g join kmc.zalo_accounts a on a.id = g.account_id order by g.started_at desc limit 20`)).rows,
   }));
+  // Cầu nối tự host: QR lấy trực tiếp từ cầu nối mỗi lần trang cập nhật (không lưu ảnh QR); kết quả quét được ghi ngay.
+  const qrs: Record<string, { qr: string | null; state: string | null; error?: string }> = {};
+  if (p?.qrLinkViaApi) {
+    for (const a of d.accounts.filter((x) => x.status === "pending" && x.link_session_id)) {
+      try {
+        const r = await db(u, (c) => pollQrLink(c, { userId: u.userId, role: u.role, orgId: u.orgId }, a.id, p));
+        if (r.status !== "pending") { a.status = r.status; a.link_state = r.state; } else qrs[a.id] = { qr: r.qr, state: r.state };
+      } catch (e) { qrs[a.id] = { qr: null, state: a.link_state, error: (e as Error).message.slice(0, 160) }; }
+    }
+  }
   const pending = d.accounts.filter((a) => a.status === "pending");
   let free: { id: string; name: string | null; zaloUid: string }[] = [];
   let providerErr = "";
-  if (p && pending.length) {
+  if (p && !p.qrLinkViaApi && pending.length) {
     try {
       const bound = new Set(d.accounts.filter((a) => ["linked", "disconnected"].includes(a.status)).map((a) => a.provider_account_id));
       free = (await p.listAccounts()).filter((a) => !bound.has(a.id));
@@ -38,7 +50,9 @@ export default async function ZaloAccountsPage({ searchParams }: { searchParams:
       <Flash sp={sp} />
       {!st.configured ? (
         <div className="banner bad">Chưa cấu hình nhà cung cấp. Thiếu: {st.missing.join(", ")} (đặt trong biến môi trường của máy chủ, không nhập vào đây).</div>
-      ) : <p className="muted">Nhà cung cấp: {st.name === "zachat" ? "ZaChat (không chính thức từ Zalo; có rủi ro khóa nick)" : st.name}. Webhook: <code>/api/webhooks/zalo</code></p>}
+      ) : <p className="muted">Nhà cung cấp: {st.name === "zachat" ? "ZaChat (không chính thức từ Zalo; có rủi ro khóa nick)"
+          : st.name === "zalocrm" ? "Cầu nối Zalo tự host trên VPS Kavix (không chính thức từ Zalo; có rủi ro khóa nick; phiên Zalo được mã hóa trên cầu nối)" : st.name}. Webhook: <code>/api/webhooks/zalo</code></p>}
+      <AutoRefresh active={Object.keys(qrs).length > 0} everyMs={4000} />
 
       <section className="card" style={{ marginBottom: 12 }}>
         <h2>Kết nối Zalo cho nhân viên</h2>
@@ -47,8 +61,14 @@ export default async function ZaloAccountsPage({ searchParams }: { searchParams:
           <input name="phone" inputMode="tel" placeholder="Số điện thoại công ty cấp" required />
           <button className="primary" disabled={!st.configured}>Kết nối Zalo</button>
         </form>
-        <p className="muted">Sau khi bấm: Sales mở ứng dụng ZaChat → thêm nick Zalo cá nhân → quét mã QR <b>hiện trong ZaChat</b> bằng Zalo trên điện thoại công việc và xác nhận
-          (ZaChat không cấp mã QR qua API nên KMC không hiển thị QR). Trong {LINK_TTL_MIN} phút, KMC dùng chính nick vừa liên kết tra số được cấp; uid khớp mới gán cho Sales.</p>
+        {p?.qrLinkViaApi ? (
+          <p className="muted">Sau khi bấm: mã QR hiện ngay bên dưới, trong danh sách nick. Sales mở Zalo trên điện thoại công việc, vào Quét mã QR và quét mã này, rồi xác nhận đăng nhập.
+            Mã tự đổi khoảng 100 giây một lần, tối đa {LINK_TTL_MIN} phút. Cầu nối và KMC đều dùng chính nick vừa quét tra lại số được cấp. Chỉ khi uid khớp, nick mới được gán cho Sales.
+            Quét nhầm nick thì phiên đó bị hủy ngay, không lưu dữ liệu.</p>
+        ) : (
+          <p className="muted">Sau khi bấm: Sales mở ứng dụng ZaChat → thêm nick Zalo cá nhân → quét mã QR <b>hiện trong ZaChat</b> bằng Zalo trên điện thoại công việc và xác nhận
+            (ZaChat không cấp mã QR qua API nên KMC không hiển thị QR). Trong {LINK_TTL_MIN} phút, KMC dùng chính nick vừa liên kết tra số được cấp; uid khớp mới gán cho Sales.</p>
+        )}
         {pending.length > 0 && <form action={checkZaloLinks}><button className="small">Kiểm tra kết nối ngay</button></form>}
         {providerErr && <div className="banner bad">Nhà cung cấp lỗi: {providerErr}</div>}
       </section>
@@ -61,8 +81,14 @@ export default async function ZaloAccountsPage({ searchParams }: { searchParams:
               {a.verify_method === "manual_admin" ? " · xác minh thủ công" : a.verify_method ? " · xác minh tự động (tra số)" : ""}
               {a.status === "pending" && a.link_expires_at && <> · hạn <When d={a.link_expires_at} /></>}
               {a.disconnect_reason && ` · ${a.disconnect_reason}`}{a.revoke_note && ` · ${a.revoke_note}`}</div>
-              {a.status === "mismatch" && <div className="banner warn">Nick vừa quét không phải số {a.phone}. Không lưu dữ liệu nick này. Gỡ nick nhầm trong ZaChat rồi bấm Kết nối lại.</div>}
-              {a.status === "disconnected" && <div className="banner warn">Mất kết nối từ <When d={a.disconnected_at} />. Sales quét lại QR trong ZaChat; KMC sẽ lấy bù và đối soát.</div>}
+              {qrs[a.id] && (
+                <div style={{ marginTop: 8 }}>
+                  <div><b>{QR_ST[qrs[a.id].state ?? ""] ?? qrs[a.id].state}</b></div>
+                  {qrs[a.id].qr && <img src={qrs[a.id].qr!} alt={`Mã QR đăng nhập Zalo cho số ${a.phone}`} width={220} height={220} style={{ background: "#fff", padding: 8, borderRadius: 8 }} />}
+                  {qrs[a.id].error && <div className="banner bad">Cầu nối lỗi: {qrs[a.id].error}</div>}
+                </div>)}
+              {a.status === "mismatch" && <div className="banner warn">Nick vừa quét không phải số {a.phone}. Không lưu dữ liệu nick này.{a.provider === "zalocrm" ? " Phiên nick đó đã bị hủy." : " Gỡ nick nhầm trong ZaChat."} Bấm Kết nối lại và quét bằng đúng nick.</div>}
+              {a.status === "disconnected" && <div className="banner warn">Mất kết nối từ <When d={a.disconnected_at} />. {a.provider === "zalocrm" ? "Thu hồi rồi Kết nối Zalo lại để quét QR mới" : "Sales quét lại QR trong ZaChat"}; KMC sẽ lấy bù và đối soát.</div>}
             </td>
             <td>
               {a.status === "pending" && free.length > 0 && (

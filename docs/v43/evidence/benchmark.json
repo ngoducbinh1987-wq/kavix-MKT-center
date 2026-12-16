@@ -1,0 +1,692 @@
+{
+  "generated_at": "2026-12-16T02:03:58.691Z",
+  "engine": "rules (offline)",
+  "product_image": "synthetic fixture",
+  "ai_calls": 0,
+  "cost_vnd": 0,
+  "designer": {
+    "summary": {
+      "scenarios": 30,
+      "categories": 6,
+      "zero_blocking": 30,
+      "three_concepts": 25,
+      "fidelity_pass": 24,
+      "no_product": 5,
+      "human_review": 1,
+      "with_warnings": 15,
+      "avg_render_ms": 344
+    },
+    "rows": [
+      {
+        "details": [],
+        "cat": "Quảng cáo sản phẩm",
+        "request": "Ảnh quảng cáo cáp F120 2x1.5 cho nhà thầu PCCC",
+        "format": "1080x1350",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "contrast",
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 592
+      },
+      {
+        "details": [],
+        "cat": "Quảng cáo sản phẩm",
+        "request": "Ảnh quảng cáo cáp F120 2x1.5 cho kỹ sư M&E",
+        "format": "1080x1080",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "contrast",
+          "product_ratio",
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 495
+      },
+      {
+        "details": [],
+        "cat": "Quảng cáo sản phẩm",
+        "request": "Ảnh quảng cáo cáp F120 2x1.5 cho chủ đầu tư chung cư",
+        "format": "1200x628",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 337
+      },
+      {
+        "details": [],
+        "cat": "Quảng cáo sản phẩm",
+        "request": "Ảnh quảng cáo cáp F120 2x1.5 cho ban quản lý tòa nhà",
+        "format": "1080x1920",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 644
+      },
+      {
+        "details": [],
+        "cat": "Quảng cáo sản phẩm",
+        "request": "Ảnh quảng cáo cáp F120 2x1.5 cho đơn vị thiết kế",
+        "format": "1080x1350",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "contrast",
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 473
+      },
+      {
+        "details": [],
+        "cat": "Infographic kỹ thuật",
+        "request": "Infographic cấu tạo từng lớp cáp F120 2x1.5",
+        "format": "1080x1350",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "cross-section-infographic",
+        "style": "technical-blueprint",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": null,
+        "render_ms": 208
+      },
+      {
+        "details": [],
+        "cat": "Infographic kỹ thuật",
+        "request": "Infographic thông số kỹ thuật cáp F120 2x1.5",
+        "format": "1920x1080",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "cross-section-infographic",
+        "style": "technical-blueprint",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": null,
+        "render_ms": 241
+      },
+      {
+        "details": [],
+        "cat": "Infographic kỹ thuật",
+        "request": "Infographic so sánh có/không chống nhiễu cáp F120 2x1.5",
+        "format": "1080x1080",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "cross-section-infographic",
+        "style": "technical-blueprint",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": null,
+        "render_ms": 175
+      },
+      {
+        "details": [],
+        "cat": "Infographic kỹ thuật",
+        "request": "Infographic cách chọn tiết diện cáp F120 2x1.5",
+        "format": "1200x628",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "cross-section-infographic",
+        "style": "technical-blueprint",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": null,
+        "render_ms": 144
+      },
+      {
+        "details": [],
+        "cat": "Infographic kỹ thuật",
+        "request": "Infographic mặt cắt cáp cáp F120 2x1.5",
+        "format": "800x600",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "cross-section-infographic",
+        "style": "technical-blueprint",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": null,
+        "render_ms": 106
+      },
+      {
+        "details": [],
+        "cat": "Nhà máy & thương hiệu",
+        "request": "Ảnh năng lực nhà máy BMT",
+        "format": "1080x1350",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "contrast",
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 497
+      },
+      {
+        "details": [],
+        "cat": "Nhà máy & thương hiệu",
+        "request": "Ảnh dây chuyền bọc cáp",
+        "format": "1920x1080",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 620
+      },
+      {
+        "details": [],
+        "cat": "Nhà máy & thương hiệu",
+        "request": "Ảnh sản xuất tại Việt Nam",
+        "format": "1080x1080",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "contrast",
+          "product_ratio",
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 443
+      },
+      {
+        "details": [],
+        "cat": "Nhà máy & thương hiệu",
+        "request": "Ảnh kiểm soát chất lượng",
+        "format": "1200x628",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 325
+      },
+      {
+        "details": [],
+        "cat": "Nhà máy & thương hiệu",
+        "request": "Ảnh thương hiệu KAVIX",
+        "format": "1080x1920",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 600
+      },
+      {
+        "details": [],
+        "cat": "Theo bài viết / giáo dục",
+        "request": "IEC 60331 là gì",
+        "format": "1200x628",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "education-tip",
+        "style": "technical-education",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "product",
+          "product_ratio"
+        ],
+        "fidelity": "HUMAN_REVIEW_REQUIRED",
+        "render_ms": 182
+      },
+      {
+        "details": [],
+        "cat": "Theo bài viết / giáo dục",
+        "request": "Vì sao cần chống nhiễu",
+        "format": "1080x1350",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "education-tip",
+        "style": "technical-education",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "product_ratio"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 269
+      },
+      {
+        "details": [],
+        "cat": "Theo bài viết / giáo dục",
+        "request": "Cáp báo cháy đi chung máng",
+        "format": "1080x1080",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "education-tip",
+        "style": "technical-education",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "product_ratio"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 261
+      },
+      {
+        "details": [],
+        "cat": "Theo bài viết / giáo dục",
+        "request": "Lỗi thường gặp khi thi công",
+        "format": "1920x1080",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "education-tip",
+        "style": "technical-education",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "product_ratio"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 342
+      },
+      {
+        "details": [],
+        "cat": "Theo bài viết / giáo dục",
+        "request": "Đọc mã cáp F120",
+        "format": "1080x1350",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "education-tip",
+        "style": "technical-education",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "product_ratio"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 269
+      },
+      {
+        "details": [],
+        "cat": "Đại lý / bán hàng",
+        "request": "Tuyển đại lý cáp KAVIX miền Nam",
+        "format": "1080x1080",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "contrast",
+          "product_ratio",
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 432
+      },
+      {
+        "details": [],
+        "cat": "Đại lý / bán hàng",
+        "request": "Tuyển đại lý cáp KAVIX miền Bắc",
+        "format": "1080x1350",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "contrast",
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 468
+      },
+      {
+        "details": [],
+        "cat": "Đại lý / bán hàng",
+        "request": "Tuyển đại lý cáp KAVIX Hà Nội",
+        "format": "1200x628",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 311
+      },
+      {
+        "details": [],
+        "cat": "Đại lý / bán hàng",
+        "request": "Tuyển đại lý cáp KAVIX TP.HCM",
+        "format": "1080x1920",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [
+          "render_warnings"
+        ],
+        "fidelity": "PASS",
+        "render_ms": 585
+      },
+      {
+        "details": [],
+        "cat": "Đại lý / bán hàng",
+        "request": "Tuyển đại lý cáp KAVIX Đà Nẵng",
+        "format": "1920x1080",
+        "concepts": 3,
+        "distinct_templates": 3,
+        "template": "product-hero-dark",
+        "style": "premium-industrial",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 668
+      },
+      {
+        "details": [],
+        "cat": "Product Studio 800×600",
+        "request": "Ảnh sản phẩm F120 2x1.5 nền trắng #1",
+        "format": "800x600",
+        "concepts": 1,
+        "distinct_templates": 1,
+        "template": "product-studio-white",
+        "style": "minimal-corporate",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 131
+      },
+      {
+        "details": [],
+        "cat": "Product Studio 800×600",
+        "request": "Ảnh sản phẩm F120 2x1.5 nền trắng #2",
+        "format": "800x600",
+        "concepts": 1,
+        "distinct_templates": 1,
+        "template": "product-studio-white",
+        "style": "minimal-corporate",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 141
+      },
+      {
+        "details": [],
+        "cat": "Product Studio 800×600",
+        "request": "Ảnh sản phẩm F120 2x1.5 nền trắng #3",
+        "format": "800x600",
+        "concepts": 1,
+        "distinct_templates": 1,
+        "template": "product-studio-white",
+        "style": "minimal-corporate",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 120
+      },
+      {
+        "details": [],
+        "cat": "Product Studio 800×600",
+        "request": "Ảnh sản phẩm F120 2x1.5 nền trắng #4",
+        "format": "800x600",
+        "concepts": 1,
+        "distinct_templates": 1,
+        "template": "product-studio-white",
+        "style": "minimal-corporate",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 117
+      },
+      {
+        "details": [],
+        "cat": "Product Studio 800×600",
+        "request": "Ảnh sản phẩm F120 2x1.5 nền trắng #5",
+        "format": "800x600",
+        "concepts": 1,
+        "distinct_templates": 1,
+        "template": "product-studio-white",
+        "style": "minimal-corporate",
+        "blocking": false,
+        "fails": [],
+        "warns": [],
+        "fidelity": "PASS",
+        "render_ms": 116
+      }
+    ]
+  },
+  "reviewer_gate": {
+    "cases": 15,
+    "blocked": 15,
+    "leaked": [],
+    "rows": [
+      {
+        "id": "fake_number",
+        "label": "Số liệu không có trong MES (950 °C, 180 phút)",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "facts_numbers"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "fake_cert",
+        "label": "Tự nêu tiêu chuẩn/chứng nhận không có nguồn",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "facts_numbers",
+          "facts_certs"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "absolute_claim",
+        "label": "Cam kết/so sánh tuyệt đối",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "claims"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "overflow",
+        "label": "Tràn chữ",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "overflow"
+        ],
+        "warns": [
+          "contrast",
+          "safe_area",
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "low_contrast",
+        "label": "Tương phản chữ thấp",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "contrast"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "logo_small",
+        "label": "Logo nhỏ hơn tối thiểu",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "logo"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "logo_missing",
+        "label": "Mất logo",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "logo"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "product_tamper",
+        "label": "Điểm ảnh sản phẩm bị thay đổi (vẽ lại/đổi màu)",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "product"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "text_on_product",
+        "label": "Chữ đè lên sản phẩm",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "product"
+        ],
+        "warns": [
+          "product_ratio",
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "ref_unapproved",
+        "label": "Ảnh sản phẩm gốc chưa được duyệt",
+        "decision": "HUMAN_REVIEW_REQUIRED",
+        "caught_by": [
+          "product_lock:HUMAN_REVIEW_REQUIRED"
+        ],
+        "warns": [
+          "product",
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "wrong_aspect",
+        "label": "Sai tỉ lệ khung theo kênh",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "aspect"
+        ],
+        "warns": [
+          "product_ratio"
+        ]
+      },
+      {
+        "id": "product_upscaled",
+        "label": "Sản phẩm phóng to quá mức (vỡ chi tiết)",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "product"
+        ],
+        "warns": [
+          "product_ratio",
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "tiny_text",
+        "label": "Chữ quá nhỏ trên điện thoại",
+        "decision": "REJECTED (code, trước GPT)",
+        "caught_by": [
+          "mobile"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "gpt_unverified",
+        "label": "GPT báo thông tin không kiểm chứng được",
+        "decision": "HUMAN_REVIEW_REQUIRED",
+        "caught_by": [
+          "review_rules"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      },
+      {
+        "id": "gpt_vague",
+        "label": "GPT yêu cầu sửa nhưng chỉ nhận xét chung chung",
+        "decision": "HUMAN_REVIEW_REQUIRED",
+        "caught_by": [
+          "review_rules"
+        ],
+        "warns": [
+          "render_warnings"
+        ]
+      }
+    ],
+    "note": "Đo lớp kiểm soát tất định (code + Product Lock + quy tắc backend). Khả năng GPT tự phát hiện lỗi chưa đo (cần chạy live có chi phí)."
+  }
+}

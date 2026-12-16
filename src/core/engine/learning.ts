@@ -5,6 +5,7 @@
    4. Bài học đang áp dụng được đưa vào nhiệm vụ tiếp theo đúng phạm vi (vd A04 viết bài tránh lỗi QA hay gặp). */
 import type { PoolClient } from "pg";
 import { SUITES, runSuite, PASS_MARK } from "@/core/evals/suites";
+import { riskClassOf } from "@/v42/learning";
 
 export const MIN_SUPPORT = 3;
 
@@ -12,11 +13,11 @@ interface Obs { scope: string; lesson: string; source: string; ref: string }
 
 async function upsert(c: PoolClient, orgId: string, o: Obs): Promise<boolean> {
   const r = await c.query(
-    `insert into kmc.lessons (org_id, scope, lesson, source, evidence, support, created_by) values ($1,$2,$3,$4,jsonb_build_array($5::text),1,'agent:A10')
+    `insert into kmc.lessons (org_id, scope, lesson, source, evidence, support, created_by, risk_class) values ($1,$2,$3,$4,jsonb_build_array($5::text),1,'agent:A10',$6)
      on conflict (org_id, scope, lesson) do update set
        evidence = case when kmc.lessons.evidence ? $5 then kmc.lessons.evidence else kmc.lessons.evidence || jsonb_build_array($5::text) end,
        support = case when kmc.lessons.evidence ? $5 then kmc.lessons.support else kmc.lessons.support + 1 end, updated_at = now()
-     returning (xmax = 0) inserted`, [orgId, o.scope, o.lesson.slice(0, 300), o.source, o.ref]);
+     returning (xmax = 0) inserted`, [orgId, o.scope, o.lesson.slice(0, 300), o.source, o.ref, riskClassOf(o.source, o.scope)]);
   return !!r.rowCount;
 }
 
@@ -24,7 +25,8 @@ async function upsert(c: PoolClient, orgId: string, o: Obs): Promise<boolean> {
 export async function collectLessons(c: PoolClient, orgId: string): Promise<number> {
   const obs: Obs[] = [];
   for (const r of (await c.query(`select l.id, l.stage, l.lost_reason, coalesce(co.category, l.lead_type) seg from kmc.leads l left join kmc.companies co on co.id = l.company_id
-                                   where l.stage in ('won','lost') and l.updated_at > now() - interval '60 days'`)).rows) {
+                                   where l.stage in ('won','lost') and l.updated_at > now() - interval '60 days'
+                                     and not coalesce(l.is_test, false) and l.merged_into is null`)).rows) { // V4.2: lead thử nghiệm/đã gộp không phải kết quả bán hàng
     if (r.stage === "lost" && r.lost_reason) obs.push({ scope: `segment:${r.seg}`, lesson: `Thua vì: ${String(r.lost_reason).trim().toLowerCase()}`, source: "lost", ref: `lead:${r.id}` });
     if (r.stage === "won") obs.push({ scope: `segment:${r.seg}`, lesson: "Nhóm khách này đã chốt được đơn — ưu tiên liên hệ nhóm tương tự", source: "won", ref: `lead:${r.id}` });
   }
@@ -53,9 +55,12 @@ const QA_LESSON: Record<string, string> = {
   AI_REVIEW: "Mọi thông số kỹ thuật của KAVIX phải lấy từ claim/tài liệu đã duyệt, không suy rộng sang mã khác",
 };
 
-/** Ứng viên đủ bằng chứng → kiểm thử (bộ năng lực phải còn đạt) → áp dụng. Trả về số bài học mới áp dụng. */
+/** Ứng viên đủ bằng chứng → kiểm thử (bộ năng lực phải còn đạt) → áp dụng. Trả về số bài học mới áp dụng.
+ *  V4.2: chỉ bài học RỦI RO THẤP được tự áp dụng. Rủi ro cao (giá, nhóm khách, sản phẩm, chiến lược) → 'proposal' chờ người có thẩm quyền duyệt;
+ *  rủi ro trung bình (hành vi Agent từ bài thi) → giữ 'candidate' chờ A10/A12 nghiệm thu. */
 export async function promoteLessons(c: PoolClient, orgId: string): Promise<number> {
-  const cand = (await c.query("select id, scope, lesson, support from kmc.lessons where status = 'candidate' and support >= $1", [MIN_SUPPORT])).rows;
+  await c.query("update kmc.lessons set status = 'proposal', updated_at = now() where status = 'candidate' and risk_class = 'high' and support >= $1", [MIN_SUPPORT]);
+  const cand = (await c.query("select id, scope, lesson, support from kmc.lessons where status = 'candidate' and risk_class = 'low' and source <> 'failure' and support >= $1", [MIN_SUPPORT])).rows;
   if (!cand.length) return 0;
   const results = Object.keys(SUITES).map(runSuite);
   const worst = Math.min(...results.map((r) => r.score));

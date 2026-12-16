@@ -131,6 +131,32 @@ describe("vòng gọi công cụ gốc (API Anthropic giả lập)", () => {
   });
 });
 
+describe("vòng gọi công cụ: lượt bị cắt cụt không có chữ (lỗi R04 16/12)", () => {
+  it("max_tokens + rỗng → 1 lượt cứu chỉ chữ, không suy nghĩ mở rộng; không trả câu rỗng", async () => {
+    const seen: { tool_choice?: unknown; thinking?: unknown; last: string }[] = [];
+    const llm = await fakeServer((_req, body, res, hit) => {
+      const b = JSON.parse(body);
+      seen.push({ tool_choice: b.tool_choice, thinking: b.thinking, last: b.messages.at(-1).role });
+      res.setHeader("content-type", "application/json");
+      if (hit === 1) res.end(JSON.stringify({ id: "t1", stop_reason: "max_tokens", content: [{ type: "thinking", thinking: "…", signature: "x" }], usage: { input_tokens: 4000, output_tokens: 12000 } }));
+      else res.end(JSON.stringify({ id: "t2", stop_reason: "end_turn", content: [{ type: "text", text: "Kế hoạch tăng truy cập: 3 việc." }], usage: { input_tokens: 4000, output_tokens: 300 } }));
+    });
+    process.env.AI_MODE = "real"; process.env.ANTHROPIC_API_BASE = llm.url; process.env.ANTHROPIC_API_KEY = "test-key";
+    await asDefiner((c) => c.query(`insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, cache_read_usd_per_mtok, cache_write_usd_per_mtok, source_ref, verified_by) values ($1,'anthropic','claude-sonnet-5-5',2,10,26500,0.1,2.5,'test','test') on conflict do nothing`, [org]));
+    try {
+      const t = await W10("loop-trunc");
+      const r = await runAgentLoop({ orgId: org, taskId: t.rootId, agentId: "A01", purpose: "a01_native_assign", provider: "anthropic", model: "claude-sonnet-5-5", deep: true, system: "sys", context: "ctx", request: "Tăng truy cập web", tools: toolsFor(t.rootId, []), maxCostVnd: 30000, maxTurns: 1 });
+      expect(r.text).toBe("Kế hoạch tăng truy cập: 3 việc.");
+      expect(r.turns).toBe(2);
+      expect(seen[1].tool_choice).toEqual({ type: "none" });
+      expect((seen[1].thinking as { type?: string } | undefined)?.type).not.toBe("enabled");
+      expect(seen[1].last).toBe("user"); // khối bị cắt không được gửi lại
+    } finally {
+      process.env.AI_MODE = "mock"; delete process.env.ANTHROPIC_API_KEY; delete process.env.ANTHROPIC_API_BASE; await llm.close();
+    }
+  });
+});
+
 describe("A01 nhận việc (W10) bằng Claude nguyên bản", () => {
   it("bật bộ não: không mở bài SEO cho yêu cầu quảng cáo; báo cáo nhận việc gửi CEO; lưu nhật ký công cụ", async () => {
     await asDefiner((c) => c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'a01_brain','{"enabled":true}','approved','test') on conflict (org_id, key) do update set value = excluded.value`, [org]));

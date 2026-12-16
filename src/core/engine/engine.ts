@@ -372,6 +372,7 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     res.actions_code += await rescoreLeads(c);
     res.actions_code += await enrichCompanies(c);
     res.actions_code += await collectLessons(c, orgId);
+    // V4.2: vòng học (lỗi gọi AI, bài thi, lead thử nghiệm) chạy ở bước tick riêng `v42_learning` (src/v42/learning.ts runV42Learning).
     // 14/12/2026: bài học từ số liệu từng bài đăng (web + Facebook); áp dụng qua promoteLessons như bài học khác.
     const perf = await analyzePerformance(c, orgId);
     res.actions_code += perf.candidates;

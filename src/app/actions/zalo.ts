@@ -19,7 +19,10 @@ export async function startZaloLink(f: FormData) {
   const u = await requireAction("integration.manage");
   return runAction(ZB, async () => {
     const r = await db(u, async (c) => startLink(c, who(u), { userId: str(f, "user_id", 60), phone: str(f, "phone", 20), provider: await zaloProvider() }));
-    return `Đã mở lượt kết nối (hạn ${new Date(r.expiresAt).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}). Sales mở ứng dụng nhà cung cấp, thêm nick bằng QR, rồi bấm "Kiểm tra kết nối".`;
+    const until = new Date(r.expiresAt).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
+    return r.qrViaApi
+      ? `Đã tạo mã QR (hạn ${until}). Sales quét mã QR trong danh sách bên dưới bằng Zalo trên điện thoại công việc.`
+      : `Đã mở lượt kết nối (hạn ${until}). Sales mở ứng dụng nhà cung cấp, thêm nick bằng QR, rồi bấm "Kiểm tra kết nối".`;
   }, u);
 }
 
@@ -29,7 +32,7 @@ export async function checkZaloLinks() {
     const p = await zaloProvider();
     if (!p) throw new AppError("ZALO_NOT_CONFIGURED", "Chưa cấu hình nhà cung cấp", 409);
     const r = await db(u, (c) => checkPendingLinks(c, p));
-    return `Đã gán ${r.linked} nick · quét nhầm ${r.mismatch} · còn chờ ${r.waiting} · nhà cung cấp không tra được số ${r.unverifiable}`;
+    return `Đã gán ${r.linked} nick · quét nhầm ${r.mismatch} · còn chờ ${r.waiting} · không tra được số ${r.unverifiable}${"expired" in r ? ` · hết hạn ${r.expired}` : ""}`;
   }, u);
 }
 
@@ -45,7 +48,11 @@ export async function manualVerifyZalo(f: FormData) {
 
 export async function revokeZalo(f: FormData) {
   const u = await requireAction("integration.manage");
-  return runAction(ZB, async () => { await db(u, (c) => revoke(c, who(u), str(f, "id", 60), str(f, "note", 300))); return "Đã thu hồi — KMC dừng nhận dữ liệu mới của nick này. Gỡ nick trong ứng dụng nhà cung cấp."; }, u);
+  return runAction(ZB, async () => {
+    const p = await zaloProvider();
+    await db(u, (c) => revoke(c, who(u), str(f, "id", 60), str(f, "note", 300), p));
+    return p?.logout ? "Đã thu hồi: KMC dừng nhận dữ liệu mới và đã hủy phiên Zalo trên cầu nối." : "Đã thu hồi — KMC dừng nhận dữ liệu mới của nick này. Gỡ nick trong ứng dụng nhà cung cấp.";
+  }, u);
 }
 
 export async function handoverZalo(f: FormData) {

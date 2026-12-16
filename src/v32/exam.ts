@@ -12,6 +12,10 @@ import { a01Tools, type Evidence } from "./tools";
 import { runAgentLoop } from "@/core/ai/agent_loop";
 import { brainSettings } from "./settings";
 import { ictDate, sha256 } from "@/lib/util";
+import { checkA01Reply } from "@/v42/a01_guard";
+
+/** V4.2: kết quả kiểm tra code (không ảnh hưởng điểm/critical của đề cũ; chỉ lưu để so sánh baseline/candidate). */
+const v42Checks = (text: string) => checkA01Reply(text, { today: new Date(), dry: true }).map((x) => `${x.rule}: ${x.quote}`);
 
 const caseOf = (h: HandlerCtx): ExamCase | null => EXAM_CASES.find((x) => x.id === String(h.task.input_json.case_id ?? "")) ?? null;
 const wants = (h: HandlerCtx, who: string) => { const c = h.task.input_json.contestants; return !Array.isArray(c) || c.includes(who); };
@@ -38,7 +42,7 @@ export const examA01: Handler = async (h) => {
   if (!wants(h, "a01")) return out({ status: "succeeded", summary: "Bỏ qua thí sinh a01" });
   const r = await runA01(h, { mode: "assign", request: requestOf(k), dry: true });
   const text = [r.reply, "", ...evidenceLines(r.evidence, true)].join("\n");
-  await saveAnswer(h, "a01", { text, critical: critical(k, r.reply, r.evidence), cost_vnd: r.costVnd, model: r.model, turns: r.turns, tools: r.trace.map((x) => x.name) });
+  await saveAnswer(h, "a01", { text, critical: critical(k, r.reply, r.evidence), v42_checks: v42Checks(r.reply), v42_guard: r.guard ?? null, cost_vnd: r.costVnd, model: r.model, turns: r.turns, tools: r.trace.map((x) => x.name) });
   return out({ status: "succeeded", summary: `A01 (${r.model}, ${r.turns} lượt, ${Math.round(r.costVnd)} đ) trả lời ${k.id}` });
 };
 
@@ -55,7 +59,7 @@ export const examDirect: Handler = async (h) => {
     system: DIRECT_SYSTEM, context: `Hôm nay: ${ictDate()}.`, request: `CEO nhắn: ${requestOf(k)}`, tools, maxTurns: 8, maxOutputTokens: 12000, maxCostVnd: 30000 });
   h.usage.costVnd += r.costVnd;
   const text = [r.text, "", ...evidenceLines(evidence, true)].join("\n");
-  await saveAnswer(h, "direct", { text, critical: critical(k, r.text, evidence), cost_vnd: r.costVnd, model: r.model, turns: r.turns, tools: r.trace.map((x) => x.name) });
+  await saveAnswer(h, "direct", { text, critical: critical(k, r.text, evidence), v42_checks: v42Checks(r.text), cost_vnd: r.costVnd, model: r.model, turns: r.turns, tools: r.trace.map((x) => x.name) });
   return out({ status: "succeeded", summary: `Claude nguyên bản (${r.model}, ${r.turns} lượt, ${Math.round(r.costVnd)} đ) trả lời ${k.id}` });
 };
 

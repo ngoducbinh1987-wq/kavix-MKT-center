@@ -13,6 +13,7 @@ import { generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
 import { guardDraft } from "@/v41/guard";
 import { submitDraft, queueSend } from "@/v41/inbox";
 import { approvedFacts, SALES_AGENT, SALES_ROUTES } from "@/v41/sales_ai";
+import { salesKnowledge, knowledgeForPrompt } from "@/v42/knowledge";
 import {
   careSegment, careInterval, chooseChannel, shouldAskPhone, occasionNear, pickTopic, templateMessage, isRepeat, SENSITIVE_RE, MAX_SILENT_TOUCHES,
   TOPIC_VI, SEGMENT_VI, type CareMode, type CareSegment, type ZaloState, type Topic, type CareAction,
@@ -216,6 +217,7 @@ const TITLE: Record<string, string> = {
 async function aiCompose(orgId: string, p: Plan, mock?: () => CareOut): Promise<{ out: CareOut; cost: number; model: string | null } | { error: string }> {
   const l = p.lead;
   const facts = p.topic === "thong_tin_huu_ich" ? await approvedFacts(orgId, String(l.product_interest ?? l.need ?? ""), ["ky_thuat"]) : [];
+  const kb = p.topic === "thong_tin_huu_ich" ? await salesKnowledge(orgId, String(l.product_interest ?? l.need ?? ""), 2) : []; // V4.2, cờ tắt → []
   const quotes = await withOrg({ orgId, actor: `agent:${SALES_AGENT}`, role: "kmc_worker" }, async (c) => (await c.query(
     "select quote_ref, status, sent_at from kmc.quotes where lead_id = $1 order by created_at desc limit 3", [l.id])).rows);
   try {
@@ -228,7 +230,7 @@ async function aiCompose(orgId: string, p: Plan, mock?: () => CareOut): Promise<
         ho_so: { ten: l.contact_name, chuc_vu: l.contact_title, cong_ty_du_an: l.project_name, san_pham: l.product_interest, nhu_cau: l.need, so_luong: l.qty_estimate,
           giai_doan: l.stage, tom_tat_truoc: l.ai_summary ?? null },
         bao_gia: quotes.map((q) => ({ so: q.quote_ref, trang_thai: q.status, gui_luc: q.sent_at ? vn(q.sent_at) : null })),
-        da_gui_gan_day: p.recentCare.slice(0, 6), du_lieu_da_duyet: facts.slice(0, 8).map((f) => f.text),
+        da_gui_gan_day: p.recentCare.slice(0, 6), du_lieu_da_duyet: facts.slice(0, 8).map((f) => f.text), ...(kb.length ? { tri_thuc_noi_bo: knowledgeForPrompt(kb) } : {}),
       },
       untrusted: [{ source: "lich_su_trao_doi", text: p.history.map((h) => `[${vn(h.platform_at)}] ${h.direction === "in" ? "KHÁCH" : "KAVIX"} (${h.channel}): ${h.body}`).join("\n").slice(-6000) || "(chưa có tin nhắn)" }],
       schema: CareOut, toolName: "care_message", mock, timeoutMs: 45_000,
