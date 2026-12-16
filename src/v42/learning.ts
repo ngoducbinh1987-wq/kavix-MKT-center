@@ -8,6 +8,7 @@
    Phân loại rủi ro quyết định ai được duyệt: thấp = tự áp dụng theo luật cũ (≥3 bằng chứng + bộ kiểm tra đạt);
    trung bình = A10/A12 nghiệm thu; cao (giá, nhóm khách, sản phẩm, chiến lược, quyền) = chỉ đề xuất, người có thẩm quyền duyệt. */
 import type { PoolClient } from "pg";
+import { v42Flags } from "./settings";
 import { classifyFailure, isModelFailure, type FailureClass } from "./failures";
 
 export type RiskClass = "low" | "medium" | "high";
@@ -143,6 +144,17 @@ export async function collectRecentExamLessons(c: PoolClient, orgId: string, day
   let n = 0;
   for (const b of batches) n += await collectExamLessons(c, orgId, b);
   return n;
+}
+
+/** Vòng học V4.2 (cờ lesson_pipeline): chạy ở tick riêng, KHÔNG phụ thuộc engine (engine chỉ chạy khi Paperclip không điều phối,
+ *  có ngày không chạy lần nào). Tối đa 1 lần/6 giờ; 0 đ, không gọi AI. Trả null nếu chưa đến lượt hoặc cờ tắt. */
+export async function runV42Learning(c: PoolClient, orgId: string, everyHours = 6): Promise<{ failure: number; rejected: number; exam: number } | null> {
+  if (!(await v42Flags(c)).lesson_pipeline) return null;
+  const recent = (await c.query("select 1 from kmc.audit_logs where action = 'v42.learning' and created_at > now() - make_interval(hours => $1) limit 1", [everyHours])).rowCount;
+  if (recent) return null;
+  const r = { failure: await collectFailureLessons(c, orgId), rejected: await rejectTestLeadLessons(c), exam: await collectRecentExamLessons(c, orgId) };
+  await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:v42','v42.learning','org',$2,$3)", [orgId, orgId, JSON.stringify(r)]);
+  return r;
 }
 
 /** Bài học đang áp dụng (đã duyệt) cho một phạm vi, dạng dòng ngắn "bài học → cách làm đúng" để nạp vào ngữ cảnh. */
