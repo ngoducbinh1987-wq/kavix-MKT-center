@@ -30,3 +30,8 @@ Cập nhật: 16/12/2026. Branch `claude/project-thread-pwvp65`. KHÔNG deploy, 
 - Chạy thử 1 ảnh F120-KV15S2LZ: A13 Haiku 56 đ; nền chọn trúng trang catalog có chữ → D43-16. Nhãn Designer hiển thị sai "A13 chưa chọn model" (A13 đi theo tuyến bậc model_routes) → sửa, dùng `agentModelLabel`.
 - Trần Gemini 3 lượt/ngày (D43-15), ô "lượt/ngày" + "hôm nay x/3" ở tab Tài nguyên thương hiệu.
 - Test: 705 pass / 4 skip; thêm 4 test (trần Gemini trên DB, chọn GPT trước, quy tắc nền, kiểm nền A13).
+
+## P11 (16/12 23:50) — ảnh Studio cho bài Facebook
+- `src/creative/social.ts`: creativePhotoForArticle → startDesign(from_article, SKU) → submitForReview (A14) → meta `kind: creative`; outbox + trang duyệt + /api/content/versions/[vid]/photo đọc ảnh Studio.
+- Cờ mới `social_posts` (mặc định tắt). Test 706 pass.
+- Website/Zalo/TikTok: xem D43-18.

@@ -127,7 +127,10 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
           try {
             hotline = (await withOrg(ctx, (c) => c.query("select value->>'hotline' h from kmc.org_settings where key = 'video_studio'"))).rows[0]?.h as string | undefined;
             if (!hotline) throw new Error("Chưa cài hotline");
-            jpeg = await (await import("@/social/photo")).rebuildApproved(v.meta.photo, hotline);
+            // Ảnh Creative Studio (CEO 16/12 23:38): đọc đúng tệp A14 đã duyệt (kiểm sha256); ảnh bài kavix.vn: dựng lại + đối chiếu mã băm.
+            jpeg = v.meta.photo.kind === "creative"
+              ? await withOrg(ctx, async (c) => (await import("@/creative/social")).creativePhotoJpeg(c, v.meta.photo))
+              : await (await import("@/social/photo")).rebuildApproved(v.meta.photo, hotline);
           } catch (e) {
             await withOrg(ctx, (c) => blockSocial(c, orgId, o, `Không đăng: ${(e as Error).message}`.slice(0, 500)));
             continue;

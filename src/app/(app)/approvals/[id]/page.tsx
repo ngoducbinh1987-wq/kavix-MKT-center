@@ -75,7 +75,9 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
             {a.action_type === "publish_social" && d.v.meta?.photo && (
               <div style={{ marginBottom: 12 }}>
                 <img src={`/api/content/versions/${d.v.id}/photo`} alt="Ảnh đăng kèm bài (đã chỉnh, logo + hotline)" style={{ maxWidth: 360, width: "100%", borderRadius: 8 }} />
-                <div className="muted">Ảnh đăng kèm: khung 4:5, đã cân sáng, logo + hotline. AI kiểm: {d.v.meta.photo.ai ? (d.v.meta.photo.ai.ok ? "đạt" : `chưa đạt (${(d.v.meta.photo.ai.issues ?? []).join("; ")})`) : "chưa kiểm"}. Ảnh gốc: <a href={d.v.meta.photo.src_url} target="_blank" rel="noreferrer">kavix.vn</a></div>
+                {d.v.meta.photo.kind === "creative"
+                  ? <div className="muted">Ảnh Creative Studio dựng từ ảnh gốc {d.v.meta.photo.sku} (sản phẩm thật, Product Lock). {d.v.meta.photo.ai?.description ?? ""}. <Link href={`/creative?tab=edit&doc=${d.v.meta.photo.doc_id}`}>Xem thiết kế</Link></div>
+                  : <div className="muted">Ảnh đăng kèm: khung 4:5, đã cân sáng, logo + hotline. AI kiểm: {d.v.meta.photo.ai ? (d.v.meta.photo.ai.ok ? "đạt" : `chưa đạt (${(d.v.meta.photo.ai.issues ?? []).join("; ")})`) : "chưa kiểm"}. Ảnh gốc: <a href={d.v.meta.photo.src_url} target="_blank" rel="noreferrer">kavix.vn</a></div>}
               </div>
             )}
             {a.action_type === "publish_social" ? <div className="preview" style={{ whiteSpace: "pre-wrap" }}>{d.v.body}</div> : <div className="preview" dangerouslySetInnerHTML={{ __html: renderMarkdownToHtml(d.v.body) }} />}
