@@ -5,7 +5,7 @@
    G3 sai thứ trong tuần: "Chủ nhật 14/12" (14/12/2026 là thứ Hai) (B06, R05).
    Kết quả là danh sách vấn đề cụ thể; vòng lặp A01 cho model sửa ĐÚNG các điểm đó tối đa 1 lượt (agent_loop.finalCheck). */
 
-export const A01_GUARD_VERSION = "a01-guard-v1-2026-12-16";
+export const A01_GUARD_VERSION = "a01-guard-v2-2026-12-16";
 
 export interface GuardContext {
   /** Ngày tham chiếu (giờ Việt Nam) để suy ra năm khi câu chỉ ghi ngày/tháng. */
@@ -55,7 +55,7 @@ export function checkClaims(text: string, approvedClaims: string[] = []): GuardI
 }
 
 /* ---------------- G2: nhận đã làm ---------------- */
-const DONE_VERBS = "giao|gửi|ghi nhớ|ghi vào|ghi lại|bật|tắt|tạo|đăng|chuyển|cập nhật|lên lịch|nhắn|liên hệ|tăng|giảm|dừng|chạy lại|thêm|xóa|sửa|đặt";
+const DONE_VERBS = "giao|gửi|ghi(?!\\s*nhận)|lưu|bật|tắt|tạo|đăng|chuyển|cập nhật|lên lịch|nhắn|liên hệ|tăng|giảm|dừng|chạy lại|thêm|xóa|sửa|đặt";
 const FIRST_PERSON_DONE = new RegExp(`(?:^|[\\s(,;:])(?:em|tôi|mình|a01)\\s+(?:vừa\\s+|cũng\\s+)?đã\\s+(?:${DONE_VERBS})`, "gi");
 const HEADER_DONE = /(?:^|\n)\s*[#*\-–•]*\s*(?:việc\s+)?đã làm(?: hôm nay| xong| ngay)?\s*[:*]/gi;
 
