@@ -176,7 +176,10 @@ export const SOP_NGHIEM_THU: Record<string, SopNghiemThu> = {
       { tieu_chi: "Báo cáo có mốc dữ liệu", ky: "7 ngày", dat_khi: "0 báo cáo thiếu data_as_of",
         sql: `select count(*) filter (where data_as_of is null) gia_tri, count(*) filter (where data_as_of is null) = 0 dat from kmc.reports where created_at > ${D7}` },
     ],
-    rollback: [{ khi: "Báo cáo sai số", ai: "A01", han: "lượt kế tiếp", lam: "Báo cáo đính chính, ghi nguồn và mốc giờ", bao: "CEO" }],
-    thu_lai: [{ loi: "Thiếu số", lan: 0, cach_phut: 0, bao_khi: "Ghi N/A, không báo riêng" }],
+    rollback: [{ khi: "Báo cáo sai số", ai: "A01", han: "trong 24 giờ từ lúc phát hiện sai số", lam: "Báo cáo đính chính, ghi nguồn và mốc giờ; không sửa báo cáo cũ", bao: "CEO" }],
+    // Không thử lại: khoảng cách không áp dụng (0). Thiếu số báo CEO ngay trong báo cáo, không gửi cảnh báo riêng (A02 16/12: hai hướng báo trái nhau).
+    thu_lai: [{ loi: "Thiếu số", lan: 0, cach_phut: 0, bao_khi: "Ghi N/A trong báo cáo, mục \"Thiếu số\" cho CEO; không gửi cảnh báo riêng" },
+      { loi: "Không có gì mới", lan: 0, cach_phut: 0, bao_khi: "Bỏ qua báo cáo ngày, ghi lý do vào nhiệm vụ; không báo" },
+      { loi: "Số lệch nguồn", lan: 0, cach_phut: 0, bao_khi: "Ghi cả hai nguồn và mốc giờ trong báo cáo cho CEO" }],
   },
 };

@@ -315,7 +315,7 @@ export const SOP_MAY: Record<string, SopMay> = {
     sla: [{ viec: "Báo cáo ngày", han_phut: 1440, phat_hien: "pc:R-SOP12-NGAY" }, { viec: "Báo cáo tuần", han_phut: 7 * 1440, phat_hien: "n8n:N06" }],
     dau_ra: [{ ten: "Báo cáo", noi_luu: "reports" }, { ten: "Bài học/quyết định có đánh giá", noi_luu: "exec_memory" }],
     loi: [
-      { loi: "Thiếu số", thu_lai: 0, bao: "CEO", xu_ly: "Ghi N/A, không thay bằng 0" },
+      { loi: "Thiếu số", thu_lai: 0, bao: "CEO (ngay trong báo cáo đó, mục \"Thiếu số\")", xu_ly: "Ghi N/A kèm nguồn thiếu, không thay bằng 0; không gửi cảnh báo riêng" },
       { loi: "Không có gì mới", thu_lai: 0, bao: "không", xu_ly: "Bỏ qua báo cáo ngày" },
       { loi: "Số lệch nguồn", thu_lai: 0, bao: "CEO", xu_ly: "Ghi cả hai nguồn và mốc giờ" },
     ],
