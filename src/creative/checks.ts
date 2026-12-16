@@ -17,6 +17,10 @@ export interface CheckResult { sha256: string; phash: string; width: number; hei
 const FORBIDDEN_CLAIMS = [/tốt nhất/i, /số\s*1\b/i, /duy nhất/i, /rẻ nhất/i, /\b100\s*%/i, /cam kết/i, /trọn đời/i, /hàng đầu/i, /an toàn tuyệt đối/i];
 /** Từ khóa chứng nhận/tiêu chuẩn: chỉ được xuất hiện khi có trong dữ kiện đã duyệt (MES/claim). */
 const CERT_WORDS = /\b(IEC|TCVN|QCVN|UL|BS|EN|ISO|CE|RoHS|chứng nhận|kiểm định|đạt chuẩn|quatest)\b/gi;
+/** Tiêu chuẩn/chứng nhận nêu trong chữ nhưng không có trong dữ kiện duyệt (dùng chung cho kiểm tra ảnh và làm sạch chữ của Designer). */
+export function certsNotInFacts(text: string, facts: string): string[] {
+  return [...new Set((text.match(CERT_WORDS) ?? []).map((x) => x.toLowerCase()))].filter((w) => !facts.toLowerCase().includes(w));
+}
 
 export interface CheckInput {
   png: Buffer; doc: DesignDoc; report: RenderReport; fidelity: FidelityResult[];
@@ -75,7 +79,7 @@ export async function runCodeChecks(i: CheckInput): Promise<CheckResult> {
   add("safe_area", "Vùng an toàn mép ảnh", outSafe.length ? "warn" : "pass", outSafe.length ? `Chữ sát mép: ${outSafe.map((t) => t.role).join(", ")}` : `Chữ cách mép ≥ ${sa} px`);
   // 8. Đọc được trên điện thoại (ảnh hiển thị ~360 px)
   const tiny = i.report.texts.filter((t) => (t.role === "headline" && t.mobile_px < 14) || (t.role !== "caption" && t.role !== "table" && t.mobile_px < 9));
-  add("mobile", "Đọc được trên điện thoại", tiny.length ? "warn" : "pass", tiny.length ? tiny.map((t) => `${t.role} ≈${t.mobile_px}px`).join(", ") : "Cỡ chữ hiển thị ≥ 9 px (tiêu đề ≥ 14 px) khi ảnh rộng 360 px");
+  add("mobile", "Đọc được trên điện thoại", tiny.length ? "fail" : "pass", tiny.length ? tiny.map((t) => `${t.role} ≈${t.mobile_px}px`).join(", ") : "Cỡ chữ hiển thị ≥ 9 px (tiêu đề ≥ 14 px) khi ảnh rộng 360 px");
   // 9. Sản phẩm: chồng lấn + tỉ lệ diện tích + đối chiếu điểm ảnh
   const prods = i.report.products;
   if (!prods.length) add("product", "Sản phẩm (Product Lock)", "na", "Ảnh không có lớp sản phẩm");
@@ -95,7 +99,7 @@ export async function runCodeChecks(i: CheckInput): Promise<CheckResult> {
     const facts = `${i.facts}\n${(i.allowedNumbers ?? []).join(" ")}`;
     const bad = numbersNotInFacts(allText, facts);
     add("facts_numbers", "Số liệu khớp MES/dữ kiện duyệt", bad.length ? "fail" : "pass", bad.length ? `Số không có nguồn: ${bad.join(", ")}` : "Mọi số trên ảnh có trong MES/claim đã duyệt");
-    const certs = [...new Set((allText.match(CERT_WORDS) ?? []).map((x) => x.toLowerCase()))].filter((w) => !facts.toLowerCase().includes(w));
+    const certs = certsNotInFacts(allText, facts);
     add("facts_certs", "Tiêu chuẩn/chứng nhận có nguồn", certs.length ? "fail" : "pass", certs.length ? `Nêu tiêu chuẩn/chứng nhận không có trong dữ kiện duyệt: ${certs.join(", ")}` : "Không có chứng nhận tự đặt");
   } else {
     const nums = (allText.match(/\d+(?:[.,]\d+)+|\b\d{2,}\b/g) ?? []).filter((n) => !(i.allowedNumbers ?? []).join(" ").includes(n));

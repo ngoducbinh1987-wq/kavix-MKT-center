@@ -7,6 +7,7 @@ import type { PoolClient } from "pg";
 import { generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
 import { withOrg } from "@/lib/db";
 import { findProducts, mesFacts, numbersNotInFacts, type MesProduct } from "@/agents/technical";
+import { certsNotInFacts } from "./checks";
 import { specRows } from "@/video/planner";
 import { TEMPLATES, TEMPLATE_BY_ID, eligibleTemplates, type DiagramSpec, type TemplateContent } from "./templates";
 import { STYLES, STYLE_BY_ID } from "./styles";
@@ -164,15 +165,22 @@ export function ruleBasedDesign(ctx: DesignContext): DesignerOutT {
 export function validateDesign(out: DesignerOutT, ctx: DesignContext): { out: DesignerOutT; problems: string[] } {
   const problems: string[] = [];
   const facts = `${ctx.facts_text}\n${ctx.hotline ?? ""}`;
-  const clean = (t: string, where: string) => { const bad = numbersNotInFacts(t, facts); if (bad.length) { problems.push(`${where}: số không có nguồn (${bad.join(", ")}) — đã bỏ`); return ""; } return t; };
+  const clean = (t: string, where: string) => {
+    const bad = numbersNotInFacts(t, facts), certs = certsNotInFacts(t, facts);
+    if (bad.length || certs.length) { problems.push(`${where}: ${[bad.length ? `số không có nguồn (${bad.join(", ")})` : "", certs.length ? `tiêu chuẩn/chứng nhận không có nguồn (${certs.join(", ")})` : ""].filter(Boolean).join("; ")} — đã bỏ`); return ""; }
+    return t;
+  };
+  // Tiêu đề dự phòng cũng phải sạch (vd. yêu cầu "IEC 60331 là gì" không được chép lên ảnh khi chưa có dữ kiện duyệt).
+  const p = ctx.product;
+  const safeHeadline = clean(ruleBasedDesign(ctx).brief.headline, "Tiêu đề dự phòng") || (p ? (p.sales_name ?? p.description ?? p.code) : "Cáp tín hiệu KAVIX");
   const eligible = new Set(eligibleTemplates(haveFor(ctx)).map((t) => t.id));
   const fallback = ruleBasedDesign(ctx);
   const concepts = out.concepts.map((cpt, i) => {
     let template_id = cpt.template_id;
     if (!eligible.has(template_id)) { problems.push(`Concept ${i + 1}: template ${template_id} thiếu dữ liệu (${TEMPLATE_BY_ID[template_id]?.needs.join(", ")}) — đổi sang ${fallback.concepts[i % fallback.concepts.length].template_id}`); template_id = fallback.concepts[i % fallback.concepts.length].template_id; }
-    return { ...cpt, template_id, headline: clean(cpt.headline, `Concept ${i + 1} tiêu đề`) || fallback.brief.headline, subheadline: clean(cpt.subheadline, `Concept ${i + 1} phụ đề`), features: cpt.features.map((f, j) => clean(f, `Concept ${i + 1} ý ${j + 1}`)).filter(Boolean) };
+    return { ...cpt, template_id, headline: clean(cpt.headline, `Concept ${i + 1} tiêu đề`) || safeHeadline, subheadline: clean(cpt.subheadline, `Concept ${i + 1} phụ đề`), features: cpt.features.map((f, j) => clean(f, `Concept ${i + 1} ý ${j + 1}`)).filter(Boolean) };
   });
-  const brief = { ...out.brief, headline: clean(out.brief.headline, "Brief tiêu đề") || fallback.brief.headline, features: out.brief.features.map((f) => clean(f, "Brief ý")).filter(Boolean) };
+  const brief = { ...out.brief, headline: clean(out.brief.headline, "Brief tiêu đề") || safeHeadline, features: out.brief.features.map((f) => clean(f, "Brief ý")).filter(Boolean) };
   const sig = new Set<string>();
   const uniq = concepts.filter((x) => { const k = `${x.template_id}|${x.style_id}`; if (sig.has(k)) { problems.push(`Concept trùng template+phong cách (${k}) — đã loại`); return false; } sig.add(k); return true; });
   return { out: { ...out, brief, concepts: uniq.length ? uniq : fallback.concepts, chosen: Math.min(out.chosen, Math.max(0, uniq.length - 1)) }, problems };

@@ -4,12 +4,14 @@
 import { withOrg } from "@/lib/db";
 import { AppError } from "@/lib/util";
 import { creativeSettings, type CreativeSettings } from "./settings";
-import { loadDesignContext, runDesigner, type DesignResult } from "./designer";
-import { createDesign } from "./store";
+import { loadDesignContext, runDesigner, Brief, Concept, type DesignResult } from "./designer";
+import { createDesign, saveVersion } from "./store";
 import { putBytes } from "./storage";
 import { generateBackground, imageProviderStatus } from "./providers";
 import { styleOf } from "./styles";
-import { FORMATS, type Mode } from "./types";
+import { FORMATS, DesignDoc, type Mode } from "./types";
+import { buildDoc } from "./templates";
+import { loadBrandKit, brandColors } from "./brand";
 
 type Ctx = { orgId: string; actor: string; role: "kmc_web" | "kmc_worker" };
 
@@ -71,7 +73,7 @@ export async function startDesign(ctx: Ctx, i: StartInput, o: { settings?: Creat
           const ex = (await c.query("select id from kmc.media_assets where sha256 = $1", [stored.sha256])).rows[0]?.id as string | undefined;
           const id = ex ?? ((await c.query(
             `insert into kmc.media_assets (org_id, kind, title, sha256, mime_type, size_bytes, storage, storage_path, source, rights, approved, subject, width, height, status, category, origin, provider, model, review_status, description)
-             values ($1,'image',$2,$3,$4,$5,$6,$7,'ai','ai_generated',false,'background',$8,$9,'ready','product_creative','ai_simulated',$10,$11,'none',$12) returning id`,
+             values ($1,'image',$2,$3,$4,$5,$6,$7,'ai','ai_generated',false,'other',$8,$9,'ready','product_creative','ai_simulated',$10,$11,'none',$12) returning id`,
             [ctx.orgId, `Nền AI ${styleOf(first.style_id).name}`.slice(0, 80), stored.sha256, stored.mime_type, stored.size_bytes, stored.storage, stored.storage_path, size.w, size.h, img.provider, img.model,
              "Nền mô phỏng do AI tạo (không có sản phẩm/chữ). Chỉ dùng làm nền cho ảnh ghép sản phẩm thật."])).rows[0].id as string);
           return { asset_id: id, provider: img.provider, model: img.model };
@@ -129,4 +131,45 @@ export async function processBatch(ctx: Ctx, batchId: string, o: { maxItems?: nu
   }
   const remaining = await withOrg(ctx, async (c) => Number((await c.query("select count(*) n from kmc.creative_jobs where batch_id = $1 and status in ('queued','running')", [batchId])).rows[0].n));
   return { done, failed, needs_input: needs, remaining };
+}
+
+/** Tạo biến thể: dùng lại brief + concept đã lưu (KHÔNG gọi lại AI) → dựng ở khổ khác hoặc concept khác. Bối cảnh (MES, ảnh gốc) nạp lại để đảm bảo dữ liệu mới nhất. */
+export async function variantsFromDoc(ctx: Ctx, docId: string, o: { formats: string[]; concept?: number | null }): Promise<{ doc_id: string; version: number; format: string }[]> {
+  const sizes = o.formats.slice(0, 6).map((f) => ({ f, ...parseFormat(f) }));
+  if (!sizes.length) throw new AppError("BAD_INPUT", "Chọn ít nhất 1 khổ ảnh");
+  const s = await withOrg(ctx, creativeSettings);
+  if (!s.enabled) throw new AppError("CREATIVE_OFF", "Creative Studio đang tắt");
+  return withOrg(ctx, async (c) => {
+    const d = (await c.query(
+      `select d.brief_id, d.sku, d.channel, d.batch_id, b.mode, b.request, b.brief, b.concepts, b.chosen_concept from kmc.creative_docs d join kmc.creative_briefs b on b.id = d.brief_id where d.id = $1`, [docId])).rows[0];
+    if (!d) throw new AppError("DOC_NOT_FOUND", "Thiết kế không có brief (tạo từ tab Tạo ảnh để dùng biến thể)");
+    const loaded = await loadDesignContext(c, { request: d.request, mode: d.mode === "batch" ? "ad_design" : d.mode, sku: d.sku, channel: d.channel, settings: s });
+    if (!loaded.ok) throw new AppError("NEEDS_INPUT", loaded.needs_input.reason);
+    const brief = Brief.parse(d.brief), concepts = (d.concepts as unknown[]).map((x) => Concept.parse(x));
+    const k = Math.min(Math.max(0, o.concept ?? d.chosen_concept ?? 0), concepts.length - 1);
+    const out: { doc_id: string; version: number; format: string }[] = [];
+    for (const z of sizes) {
+      const r = await createDesign(c, ctx.orgId, { ctx: loaded.ctx, brief, concept: concepts[k], conceptIndex: k, briefId: d.brief_id, width: z.w, height: z.h, skills: Object.fromEntries(loaded.ctx.skills.map((x) => [x.id, x.version])) });
+      out.push({ doc_id: r.doc_id, version: r.version, format: z.f });
+    }
+    return out;
+  });
+}
+
+/** Mode 02 — chỉnh sửa ảnh có sẵn: tạo tài liệu lớp từ ảnh thư viện (ảnh gốc KHÔNG bị ghi đè; mọi chỉnh sửa là phiên bản mới). */
+export async function docFromAsset(ctx: Ctx, assetId: string, o: { headline?: string | null; cta?: string | null; maxEdge?: number } = {}): Promise<{ doc_id: string; version: number }> {
+  const s = await withOrg(ctx, creativeSettings);
+  if (!s.enabled) throw new AppError("CREATIVE_OFF", "Creative Studio đang tắt");
+  return withOrg(ctx, async (c) => {
+    const a = (await c.query("select id, title, width, height, source, product_codes from kmc.media_assets where id = $1 and kind = 'image' and status <> 'archived'", [assetId])).rows[0];
+    if (!a || !a.width || !a.height) throw new AppError("NOT_FOUND", "Không tìm thấy ảnh");
+    const k = Math.min(1, (o.maxEdge ?? 2048) / Math.max(a.width, a.height));
+    const W = Math.max(320, Math.round(a.width * k)), H = Math.max(320, Math.round(a.height * k));
+    const col = brandColors(await loadBrandKit(c));
+    const doc = DesignDoc.parse(buildDoc("photo-edit", W, H, { headline: o.headline ?? "", cta: o.cta ?? null, background_asset_id: a.id }, { brand: { dark: col.dark, accent: col.accent }, sku: a.product_codes?.[0] ?? null }));
+    const docId = (await c.query("insert into kmc.creative_docs (org_id, title, template_id, style_id, sku, width, height, source_asset_id) values ($1,$2,'photo-edit',$3,$4,$5,$6,$7) returning id",
+      [ctx.orgId, `Sửa: ${a.title}`.slice(0, 80), doc.style_id, a.product_codes?.[0] ?? null, W, H, a.id])).rows[0].id as string;
+    const v = await saveVersion(c, ctx.orgId, docId, doc, { note: `Tạo từ ảnh thư viện "${a.title}"`.slice(0, 200), skills: { "creative-image-processing": "1.0.0", "kavix-brand-design": "1.0.0" } });
+    return { doc_id: docId, version: v.version };
+  });
 }

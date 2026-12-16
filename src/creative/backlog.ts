@@ -103,6 +103,28 @@ export async function confirmBatch(c: PoolClient, orgId: string, actor: string, 
   return { batch_id: batchId, jobs: n };
 }
 
+/** Bước 1 của lô trên giao diện: lưu các mục hợp lệ ở trạng thái 'needs_confirmation' (chưa chạy) để người dùng xem lại số lượng + chi phí. */
+export async function stageBatch(c: PoolClient, orgId: string, items: BatchItem[], preview: BatchPreview): Promise<string> {
+  if (!preview.items.some((x) => x.ok)) throw new AppError("BATCH_EMPTY", "Lô không có mục hợp lệ");
+  const batchId = (await c.query("select gen_random_uuid() id")).rows[0].id as string;
+  for (const it of preview.items.filter((x) => x.ok)) {
+    const per = preview.estimated_cost_vnd === null ? null : preview.count ? preview.estimated_cost_vnd / preview.count : 0;
+    await c.query(
+      `insert into kmc.creative_jobs (org_id, job_type, priority, required_provider, required_skill, expected_outputs, status, estimated_cost_vnd, params, batch_id, reason)
+       values ($1,'batch_item',5,$2,'creative-canvas-design',$3,'needs_confirmation',$4,$5,$6,$7)`,
+      [orgId, preview.ai_calls ? "anthropic" : "none", JSON.stringify([{ format: it.format, channel: it.channel ?? null }]), per, JSON.stringify({ ...items[it.index], index: it.index }), batchId, `Lô ${batchId.slice(0, 8)} mục ${it.index + 1}`]);
+  }
+  return batchId;
+}
+/** Bước 2: người xác nhận → 'queued'. Chi phí chưa xác định → không cho chạy. */
+export async function confirmStagedBatch(c: PoolClient, batchId: string, actor: string): Promise<number> {
+  if (actor.startsWith("agent:")) throw new AppError("FORBIDDEN", "AI không tự xác nhận lô");
+  const unknown = (await c.query("select count(*)::int n from kmc.creative_jobs where batch_id = $1 and status = 'needs_confirmation' and estimated_cost_vnd is null", [batchId])).rows[0].n;
+  if (unknown) throw new AppError("BATCH_COST_UNKNOWN", "Chi phí chưa xác định — không chạy lô có gọi AI khi chưa có giá đã xác minh");
+  const r = await c.query("update kmc.creative_jobs set status = 'queued', confirmed_by = $2 where batch_id = $1 and status = 'needs_confirmation'", [batchId, actor]);
+  return r.rowCount ?? 0;
+}
+
 /** Giao diện cho Resource Manager tương lai: nhận 1 việc (khóa SKIP LOCKED, tôn trọng dừng khẩn cấp + phụ thuộc). */
 export async function claimCreativeJob(c: PoolClient, worker: string, types: string[], leaseSeconds = 300) {
   return (await c.query("select * from kmc.creative_claim_job($1, $2, $3)", [worker, leaseSeconds, types])).rows[0] ?? null;

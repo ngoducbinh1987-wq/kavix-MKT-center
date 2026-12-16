@@ -27,7 +27,7 @@ export const MODE_LABEL: Record<Mode, string> = {
   ad_design: "05 · Thiết kế quảng cáo", infographic: "06 · Infographic kỹ thuật", from_article: "07 · Thiết kế theo bài viết", batch: "08 · Sản xuất hàng loạt",
 };
 
-/** Kích thước chuẩn (§VIII). Custom: nhập tay 200–4096. */
+/** Kích thước chuẩn (§VIII). Custom: nhập tay 320–4096, tỉ lệ ≤ 4. */
 export const FORMATS = {
   "1080x1080": { w: 1080, h: 1080, label: "Vuông 1:1 (Facebook/Zalo)" },
   "1080x1350": { w: 1080, h: 1350, label: "Dọc 4:5 (bảng tin)" },

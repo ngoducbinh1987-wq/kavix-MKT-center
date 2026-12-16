@@ -10,6 +10,21 @@ KAVIX AI Marketing Center — thành phần của bên thứ ba
 3) n8n — https://github.com/n8n-io/n8n (bản 2.50.8)
    Sustainable Use License: chỉ dùng nội bộ doanh nghiệp, không bán lại/cho bên ngoài dùng như dịch vụ. Chạy riêng; không nhúng mã nguồn.
 
+4) anthropics/skills — canvas-design — https://github.com/anthropics/skills (commit c82f95bc9d46711013adb11f692bcd915f559ce0)
+   Giấy phép Apache-2.0. Dùng: phương pháp thiết kế (triết lý → thể hiện → tinh chỉnh), viết lại cho B2B trong src/creative/skills.ts. Không chép tệp.
+
+5) fal-ai-community/skills — commercial — https://github.com/fal-ai-community/skills (commit e3419a0ee8942cdd178dcb3aebee9b24e5f34a3f)
+   Giấy phép MIT. Dùng: phương pháp ảnh sản phẩm thương mại; không dùng genmedia CLI/fal.
+
+6) MarkusBitterman/claude-imagemagick-plugin — https://github.com/MarkusBitterman/claude-imagemagick-plugin (commit 6aff72d014ac1268c7ecbfbcbc393485dda8c412)
+   Giấy phép Apache-2.0. Dùng: nguyên tắc xử lý ảnh an toàn, cài đặt bằng sharp; không cài plugin/hook/script.
+
+7) JimLiu/baoyu-skills — baoyu-image-gen v2.2.0 — https://github.com/JimLiu/baoyu-skills (commit bf1ff076e25f8da4a339eb1c8cf03361fea5ea4c)
+   Giấy phép MIT. Dùng chọn lọc: quy tắc kích thước, endpoint chính thức OpenAI Images/Gemini; bỏ đăng nhập không chính thức.
+
+8) Be Vietnam Pro (phông chữ) — https://github.com/bettergui/BeVietnamPro
+   SIL Open Font License 1.1 (public/creative/fonts/OFL.txt). Dùng để dựng chữ trên ảnh.
+
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"),
 to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
 and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:

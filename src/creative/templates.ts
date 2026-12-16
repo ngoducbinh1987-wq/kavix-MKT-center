@@ -22,7 +22,9 @@ type Orient = "land" | "square" | "port";
 const orient = (W: number, H: number): Orient => (W / H >= 1.3 ? "land" : W / H <= 0.85 ? "port" : "square");
 let seq = 0;
 /** Bề rộng logo: ≥ 140 px (tối thiểu nhận diện), ~20% cạnh tham chiếu. */
-const logoW = (W: number, H: number) => Math.max(140, Math.round(Math.min(W, H) * 0.2));
+/** Rộng tối thiểu của logo theo brand kit mặc định (brand.ts spec.logo.min_width_px). */
+const LOGO_MIN_W = 140;
+const logoW = (W: number, H: number) => Math.max(LOGO_MIN_W, Math.round(Math.min(W, H) * 0.2));
 const id = (p: string) => `${p}${++seq}`;
 const M = (W: number, H: number) => Math.round(Math.min(W, H) * 0.06);
 /** Cỡ chữ theo "cạnh tham chiếu": khung ngang dùng cạnh lớn hơn cạnh ngắn (ảnh ngang hiển thị trên điện thoại rộng ~360 px → chữ phải lớn hơn tương đối). */
@@ -56,18 +58,24 @@ const rect = (b: { x: number; y: number; w: number; h: number }, fill: string, r
 
 /** Khối thương hiệu chung: logo góc trên trái (theo template), CTA + hotline dưới. */
 function brandBlock(W: number, H: number, s: CreativeStyle, brand: { accent: string }, c: TemplateContent, o: { logoRight?: boolean; ctaAlign?: "left" | "center"; ctaY?: number; ctaX?: number; ctaW?: number } = {}): Layer[] {
-  const m = M(W, H), lw = Math.max(140, Math.round(Math.min(W, H) * 0.2));
+  const m = M(W, H), lw = Math.max(LOGO_MIN_W, Math.round(Math.min(W, H) * 0.2));
   const out: Layer[] = [logo(o.logoRight ? W - m - lw : m, m, lw, s.palette.dark)];
   if (c.cta) {
     const size = fs(W, H, 0.032), h = Math.round(size * 2.3);
-    const y = o.ctaY ?? H - m - h, x = o.ctaX ?? m, w = o.ctaW ?? Math.min(W - 2 * m, Math.round(base(W, H) * 0.66));
-    out.push(text("cta", c.hotline ? `${c.cta} · ${c.hotline}` : c.cta, { x, y, w, h }, size, onFill(brand.accent), { weight: "Bold", align: o.ctaAlign ?? "left", bg: { color: brand.accent, radius: Math.round(h / 2), pad: Math.round(size * 0.6), opacity: 1 } }));
+    const label = c.hotline ? `${c.cta} · ${c.hotline}` : c.cta;
+    // Ước lượng bề rộng để CTA giữ đủ cỡ chữ đọc được trên điện thoại (không bị co nhỏ khi khung hẹp).
+    const est = Math.round(label.length * size * 0.64 + size * 2.4);
+    const y = o.ctaY ?? H - m - h, x = o.ctaX ?? m, w = Math.min(W - x - m, Math.max(o.ctaW ?? Math.round(base(W, H) * 0.66), est));
+    out.push(text("cta", label, { x, y, w, h }, size, onFill(brand.accent), { weight: "Bold", align: o.ctaAlign ?? "left", bg: { color: brand.accent, radius: Math.round(h / 2), pad: Math.round(size * 0.45), opacity: 1 } }));
   }
   return out;
 }
 function features(list: string[] | undefined, b: { x: number; y: number; w: number; h: number }, size: number, s: CreativeStyle, accent: string, max = 3): Layer[] {
   const items = (list ?? []).filter(Boolean).slice(0, max);
   if (!items.length) return [];
+  // Mỗi ý cần chỗ cho 2 dòng ở cỡ chữ yêu cầu; thiếu chỗ thì bớt ý thay vì co chữ (đọc được trên điện thoại).
+  const fit = Math.max(1, Math.min(items.length, Math.floor(b.h / (size * 2.7))));
+  items.length = fit;
   const rowH = b.h / items.length;
   return items.flatMap((t, i) => [
     rect({ x: b.x, y: b.y + i * rowH + rowH * 0.5 - size * 0.18, w: size * 0.36, h: size * 0.36 }, accent, size * 0.18),
@@ -79,13 +87,17 @@ function features(list: string[] | undefined, b: { x: number; y: number; w: numb
 function heroLayout(W: number, H: number, c: TemplateContent, s: CreativeStyle, brand: { dark: string; accent: string }, productSide: "left" | "right" = "right"): Layer[] {
   const m = M(W, H), o = orient(W, H), top = m + Math.round(Math.min(W, H) * 0.2 * LOGO_RATIO) + Math.round(m * 0.8);
   const L: Layer[] = [];
-  const hs = fs(W, H, o === "land" ? 0.085 : 0.075), ss = fs(W, H, 0.034), fz = fs(W, H, 0.03);
+  const hs = fs(W, H, o === "land" ? 0.075 : 0.075), ss = fs(W, H, 0.034), fz = fs(W, H, 0.03);
+  const ctaH = c.cta ? Math.round(fs(W, H, 0.032) * 2.3) + Math.round(m * 0.5) : 0;
   if (o === "land") {
     const tw = Math.round(W * 0.46), tx = productSide === "right" ? m : W - m - tw, px = productSide === "right" ? m + tw + m : m;
-    L.push(text("headline", c.headline, { x: tx, y: top, w: tw, h: H * 0.3 }, hs, s.palette.ink));
-    if (c.subheadline) L.push(text("subheadline", c.subheadline, { x: tx, y: top + H * 0.31, w: tw, h: H * 0.12 }, ss, s.palette.muted));
-    L.push(...features(c.features, { x: tx, y: top + H * 0.44, w: tw, h: H * 0.2 }, fz, s, brand.accent));
-    if (c.product) L.push(fitProduct(c.product, { x: px, y: m, w: W - tw - 3 * m, h: H - 2 * m }));
+    const hh = Math.round(hs * 1.2 * 2 + hs * 0.2), sh = c.subheadline ? Math.round(ss * 1.3) : 0;
+    L.push(text("headline", c.headline, { x: tx, y: top, w: tw, h: hh }, hs, s.palette.ink));
+    if (c.subheadline) L.push(text("subheadline", c.subheadline, { x: tx, y: top + hh + m * 0.2, w: tw, h: sh }, ss, s.palette.muted));
+    const fy = top + hh + sh + m * 0.5;
+    L.push(...features(c.features, { x: tx, y: fy, w: tw, h: Math.max(0, H - m - ctaH - fy - m * 0.3) }, fz, s, brand.accent));
+    // CTA có thể rộng hơn cột chữ → vùng sản phẩm chừa hàng CTA.
+    if (c.product) L.push(fitProduct(c.product, { x: px, y: m, w: W - tw - 3 * m, h: H - 2 * m - ctaH }));
     L.push(...brandBlock(W, H, s, brand, c, { ctaX: tx, ctaW: tw }));
   } else {
     const th = o === "port" ? 0.36 : 0.4;
@@ -93,10 +105,10 @@ function heroLayout(W: number, H: number, c: TemplateContent, s: CreativeStyle, 
     if (c.subheadline) L.push(text("subheadline", c.subheadline, { x: m, y: top + H * (o === "port" ? 0.165 : 0.185), w: W - 2 * m, h: H * 0.075 }, ss, s.palette.muted));
     const fy = top + H * (o === "port" ? 0.245 : 0.27);
     const fw = o === "port" ? W - 2 * m : W * 0.42;
-    L.push(...features(c.features, { x: m, y: fy, w: fw, h: H * (o === "port" ? 0.1 : 0.2) }, fz, s, brand.accent, o === "port" ? 2 : 3));
-    const ctaH = Math.round(fs(W, H, 0.032) * 2.3) + m;
+    L.push(...features(c.features, { x: m, y: fy, w: fw, h: H * (o === "port" ? 0.1 : 0.26) }, fz, s, brand.accent, o === "port" ? 2 : 3));
+    const cH = Math.round(fs(W, H, 0.032) * 2.3) + m;
     if (c.product) {
-      const zone = o === "port" ? { x: m, y: H * th + m, w: W - 2 * m, h: H * (1 - th) - 2 * m - ctaH } : { x: W * 0.46, y: H * 0.45, w: W * 0.54 - m, h: H * 0.55 - m - ctaH * 0.4 };
+      const zone = o === "port" ? { x: m, y: H * th + m, w: W - 2 * m, h: H * (1 - th) - 2 * m - cH } : { x: W * 0.46, y: H * 0.45, w: W * 0.54 - m, h: H * 0.55 - m - cH - m * 0.3 };
       L.push(fitProduct(c.product, zone, "bottom"));
     }
     L.push(...brandBlock(W, H, s, brand, c));
@@ -106,12 +118,12 @@ function heroLayout(W: number, H: number, c: TemplateContent, s: CreativeStyle, 
 
 export const TEMPLATES: TemplateDef[] = [
   { id: "product-hero-dark", name: "Sản phẩm nổi bật — nền tối", use: "Facebook Ads, giới thiệu sản phẩm", default_style: "premium-industrial", modes: ["text_to_image", "ad_design", "variant"], needs: ["product"],
-    build: (W, H, c, s, b) => [c.background_asset_id ? bgPhoto(c.background_asset_id, s, "full", 0.35, c.background_is_ai) : bgFlat(s), ...heroLayout(W, H, c, s, b)] },
+    build: (W, H, c, s, b) => [c.background_asset_id ? bgPhoto(c.background_asset_id, s, "full", 0.5, c.background_is_ai) : bgFlat(s), ...heroLayout(W, H, c, s, b)] },
   { id: "product-hero-light", name: "Sản phẩm nổi bật — nền sáng", use: "Website, catalogue, Zalo", default_style: "minimal-corporate", modes: ["text_to_image", "ad_design", "variant"], needs: ["product"],
     build: (W, H, c, s, b) => [bgFlat(s), ...heroLayout(W, H, c, s, b, "right")] },
   { id: "product-studio-white", name: "Product Studio — nền trắng 800×600", use: "Ảnh sản phẩm website (Mode 04)", default_style: "minimal-corporate", modes: ["product_studio"], needs: ["product"],
     build: (W, H, c) => {
-      const m = M(W, H), lw = Math.max(120, Math.round(W * 0.16));
+      const m = M(W, H), lw = Math.max(LOGO_MIN_W, Math.round(W * 0.18));
       const L: Layer[] = [{ id: id("bg"), type: "background", name: "Nền trắng", kind: "color", color: "#ffffff", locked: false, visible: true, rotate: 0, opacity: 1, blur: 0, origin: "flat" }];
       L.push(logo(m, m, lw, false));
       if (c.product) L.push(fitProduct(c.product, { x: m * 1.5, y: m * 2 + lw * LOGO_RATIO, w: W - 3 * m, h: H - m * 3.5 - lw * LOGO_RATIO }));
@@ -140,7 +152,7 @@ export const TEMPLATES: TemplateDef[] = [
       const dz = o === "land" ? { x: m, y: top + H * 0.14, w: W - 2 * m, h: H - top - H * 0.14 - m * 2.5 } : { x: m, y: top + H * 0.13, w: W - 2 * m, h: H * 0.62 };
       if (c.diagram) L.push({ id: id("diagram"), type: "diagram", kind: "cable_cross_section", name: "Mặt cắt cáp", ...round(dz), spec: c.diagram, labels: true, label_color: s.palette.ink, label_size: fs(W, H, 0.024), locked: true, visible: true, rotate: 0, opacity: 1 });
       if (c.diagram?.source) L.push(text("caption", `Nguồn: ${c.diagram.source}`, { x: m, y: H - m - fs(W, H, 0.02) * 2.2, w: W * 0.6, h: fs(W, H, 0.02) * 2 }, fs(W, H, 0.018), s.palette.muted));
-      L.push(logo(W - m - Math.max(140, Math.round(Math.min(W, H) * 0.2)), m, Math.max(140, Math.round(Math.min(W, H) * 0.2)), s.palette.dark));
+      L.push(logo(W - m - Math.max(LOGO_MIN_W, Math.round(Math.min(W, H) * 0.2)), m, Math.max(LOGO_MIN_W, Math.round(Math.min(W, H) * 0.2)), s.palette.dark));
       void b;
       return L;
     } },
@@ -279,12 +291,20 @@ export const TEMPLATES: TemplateDef[] = [
     build: (W, H, c, s, b) => {
       const m = M(W, H), o = orient(W, H), L: Layer[] = [bgFlat(s)];
       L.push(rect({ x: 0, y: 0, w: Math.max(6, Math.round(W * 0.008)), h: H }, b.accent));
-      const lw = Math.max(140, Math.round(Math.min(W, H) * 0.22));
+      const lw = Math.max(LOGO_MIN_W, Math.round(Math.min(W, H) * 0.22));
       L.push(logo(m, m, lw, s.palette.dark));
       const tx = o === "land" ? m : m, ty = m * 2 + lw * LOGO_RATIO, tw = o === "land" ? (c.product ? W * 0.5 : W * 0.7) : W - 2 * m;
       L.push(text("headline", c.headline, { x: tx, y: ty, w: tw, h: H * (o === "land" ? 0.36 : 0.2) }, fs(W, H, o === "land" ? 0.085 : 0.075), s.palette.ink));
       if (c.product) L.push(fitProduct(c.product, o === "land" ? { x: W * 0.56, y: m, w: W * 0.44 - m, h: H - 2 * m } : { x: m, y: H * 0.42, w: W - 2 * m, h: H * 0.36 }));
       if (c.cta) { const size = fs(W, H, o === "land" ? 0.045 : 0.034), h = size * 2.2; L.push(text("cta", c.cta, { x: tx, y: H - m - h, w: Math.min(tw, W * 0.45), h }, size, onFill(b.accent), { weight: "Bold", align: "center", bg: { color: b.accent, radius: Math.round(h / 2), pad: Math.round(size * 0.5), opacity: 1 } })); }
+      return L;
+    } },
+  { id: "photo-edit", name: "Chỉnh sửa ảnh có sẵn (ảnh gốc + logo + chú thích)", use: "Mode 02: giữ nguyên ảnh thật, thêm logo/chú thích", default_style: "minimal-corporate", modes: ["edit"], needs: ["background_photo"],
+    build: (W, H, c, s, b) => {
+      const m = M(W, H), lw = logoW(W, H);
+      const L: Layer[] = [c.background_asset_id ? ({ ...bgPhoto(c.background_asset_id, s, "bottom", 0, c.background_is_ai), scrim: undefined } as Layer) : bgFlat(s), logo(m, m, lw, true)];
+      if (c.headline) { const size = fs(W, H, 0.05), h = Math.round(size * 2.6); L.push(text("headline", c.headline, { x: m, y: H - m - h, w: W - 2 * m, h }, size, "#ffffff", { weight: "Bold", bg: { color: "#101315", radius: Math.round(size * 0.4), pad: Math.round(size * 0.5), opacity: 0.72 } })); }
+      if (c.cta) L.push(...brandBlock(W, H, s, b, c).filter((l) => l.type === "text").map((l) => ({ ...l, y: (l as { y: number }).y - (c.headline ? Math.round(fs(W, H, 0.05) * 3) : 0) }) as Layer));
       return L;
     } },
 ];

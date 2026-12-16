@@ -87,7 +87,8 @@ export async function searchLibrary(c: PoolClient, f: SearchFilters, limit = 60)
   if (f.minScore) add("gpt_score >= $?", f.minScore);
   if (f.maxScore) add("gpt_score <= $?", f.maxScore);
   if (f.category) add("category = $?", f.category);
-  if (f.status) add("review_status = $?", f.status);
+  if (f.status === "approved") w.push("(review_status = 'approved' or (approved and source not in ('creative','ai')))");
+  else if (f.status) add("review_status = $?", f.status);
   if (f.approvedOnly) w.push("approved");
   if (f.notApproved) w.push("not approved");
   if (f.origin) add("origin = $?", f.origin);

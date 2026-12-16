@@ -13,6 +13,7 @@ import { verifyProducts, overallFidelity, type FidelityResult } from "./fidelity
 import { runCodeChecks, type CheckResult } from "./checks";
 import { dhash, exportImage } from "./imaging";
 import { getBytes, putBytes } from "./storage";
+import sharp from "sharp";
 import { brandBrief, brandColors, loadBrandKit } from "./brand";
 import { creativeSettings, type CreativeSettings } from "./settings";
 import { SKILL_BY_ID } from "./skills";
@@ -24,6 +25,7 @@ import { diversityCheck } from "./diversity";
 const strip = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 
 export const TEMPLATE_CATEGORY: Record<string, string> = {
+  "photo-edit": "original",
   "product-hero-dark": "product_creative", "product-hero-light": "product_creative", "product-studio-white": "product", "tech-spec-card": "technical",
   "cross-section-infographic": "technical", "feature-trio": "campaign", "comparison-table": "technical", "dealer-recruit": "sales", "brand-statement": "branding",
   "factory-photo-band": "branding", "application-inset": "application", "education-tip": "education", "selection-guide": "technical", "promo-approved": "campaign", "cta-banner": "campaign",
@@ -127,14 +129,15 @@ export async function latest(c: PoolClient, docId: string) {
   return r;
 }
 
-/** Sửa theo lệnh tiếng Việt / thao tác có cấu trúc → phiên bản mới. Lệnh không hiểu được trả về để người dùng diễn đạt lại (hoặc AI dự phòng ở tầng gọi). */
-export async function editDesign(c: PoolClient, orgId: string, docId: string, i: { command?: string; ops?: EditOpT[]; selection?: { x: number; y: number; w: number; h: number } | null; actorNote?: string }) {
-  const cur = await latest(c, docId);
-  const parsed = i.command ? parseVietnameseCommand(i.command) : { ops: i.ops ?? [], understood: [], unknown: [], needs_selection: false, selection_only: false };
+type EditInput = { command?: string; ops?: EditOpT[]; selection?: { x: number; y: number; w: number; h: number } | null; actorNote?: string };
+
+/** Lập kế hoạch sửa (không lưu): hiểu lệnh, áp thao tác (PRODUCT LOCK), tìm ảnh nền thật trong thư viện nếu cần. */
+async function planEdit(c: PoolClient, cur: { doc: unknown }, i: EditInput) {
+  const parsed = i.command ? parseVietnameseCommand(i.command) : { ops: i.ops ?? [], understood: [] as string[], unknown: [] as string[], needs_selection: false, selection_only: false };
   if (parsed.selection_only && !i.selection) throw new AppError("NEEDS_SELECTION", "Lệnh 'chỉ sửa vùng đã chọn' cần chọn vùng trên ảnh trước");
   const kit = await loadBrandKit(c);
   const ops = [...parsed.ops, ...(i.command ? i.ops ?? [] : [])];
-  if (!ops.length) return { ok: false as const, parsed, reason: parsed.unknown.length ? `Chưa hiểu lệnh: ${parsed.unknown.join(" | ")}` : "Không có thay đổi" };
+  if (!ops.length) return { ok: false as const, parsed, reason: parsed.unknown.length ? `Chưa hiểu lệnh: ${parsed.unknown.join(" | ")}` : "Không có thay đổi", refused: [] as string[] };
   const res = applyOps(DesignDoc.parse(cur.doc), ops, { selection: i.selection ?? null, minLogoPx: kit?.spec.logo.min_width_px ?? 140,
     resolveStyle: (styleId, d) => ({ ...d, style_id: styleId, layers: restyle(d, styleId) }) });
   let doc = res.doc;
@@ -147,9 +150,27 @@ export async function editDesign(c: PoolClient, orgId: string, docId: string, i:
   }
   if (res.ai_prompt) res.refused.push("Nền AI: dùng nút 'Tạo nền AI' (cần cờ Tạo ảnh AI + ngân sách) — chưa áp dụng");
   if (!res.applied.length || JSON.stringify(doc) === JSON.stringify(cur.doc)) return { ok: false as const, parsed, reason: res.refused.join("; ") || "Không có thay đổi", refused: res.refused };
-  const note = `${i.actorNote ?? "Sửa"}: ${[...parsed.understood, ...res.applied].join("; ")}`.slice(0, 500);
-  const v = await saveVersion(c, orgId, docId, doc, { note, parent: cur.version, skills: { ...(cur.skill_versions ?? {}), "creative-image-processing": SKILL_BY_ID["creative-image-processing"].version } });
-  return { ok: true as const, parsed, applied: res.applied, refused: res.refused, ...v };
+  return { ok: true as const, parsed, doc, applied: res.applied, refused: res.refused };
+}
+
+/** Sửa theo lệnh tiếng Việt / thao tác có cấu trúc → phiên bản mới. Lệnh không hiểu được trả về để người dùng diễn đạt lại (hoặc AI dự phòng ở tầng gọi). */
+export async function editDesign(c: PoolClient, orgId: string, docId: string, i: EditInput) {
+  const cur = await latest(c, docId);
+  const p = await planEdit(c, cur, i);
+  if (!p.ok) return p;
+  const note = `${i.actorNote ?? "Sửa"}: ${[...p.parsed.understood, ...p.applied].join("; ")}`.slice(0, 500);
+  const v = await saveVersion(c, orgId, docId, p.doc, { note, parent: cur.version, skills: { ...(cur.skill_versions ?? {}), "creative-image-processing": SKILL_BY_ID["creative-image-processing"].version } });
+  return { ok: true as const, parsed: p.parsed, applied: p.applied, refused: p.refused, ...v };
+}
+
+/** Xem trước bản sửa (không lưu, không tạo phiên bản): ảnh WebP nhẹ + báo cáo kiểm tra nhanh. */
+export async function previewEdit(c: PoolClient, docId: string, i: EditInput): Promise<{ ok: boolean; image: Buffer | null; applied: string[]; refused: string[]; reason?: string; warnings: string[]; doc: DesignDoc | null }> {
+  const cur = await latest(c, docId);
+  const p = await planEdit(c, cur, i);
+  if (!p.ok) return { ok: false, image: null, applied: [], refused: p.refused, reason: p.reason, warnings: [], doc: null };
+  const r = await renderDoc(p.doc, loaderFor(c));
+  const image = await sharp(r.png).webp({ quality: 82 }).toBuffer();
+  return { ok: true, image, applied: p.applied, refused: p.refused, warnings: r.report.warnings, doc: p.doc };
 }
 
 /** Đổi phong cách: giữ nội dung (chữ, sản phẩm, vị trí), đổi màu nền/chữ theo bảng màu phong cách mới. */
@@ -297,7 +318,7 @@ async function autoRevise(orgId: string, actor: string, docId: string, instructi
 }
 
 /** Người (Marketing/CEO) quyết định. Duyệt chỉ được khi GPT ≥ 90 trên đúng tệp (trigger DB kiểm). */
-export async function humanDecision(c: PoolClient, orgId: string, docId: string, decision: "APPROVED" | "REJECTED" | "REVISION_REQUIRED", note: string) {
+export async function humanDecision(c: PoolClient, orgId: string, docId: string, decision: "APPROVED" | "REJECTED" | "REVISION_REQUIRED", note: string, source: "ceo" | "marketing" = "ceo") {
   const cur = await latest(c, docId);
   const s = await creativeSettings(c);
   const kit = await loadBrandKit(c);
@@ -309,15 +330,16 @@ export async function humanDecision(c: PoolClient, orgId: string, docId: string,
   await c.query("update kmc.media_assets set review_status = $2, approved = $3 where id = $1", [cur.render_asset_id, m.media, decision === "APPROVED"]);
   await c.query("update kmc.creative_docs set status = $2 where id = $1", [docId, m.doc]);
   await c.query(`insert into kmc.creative_feedback (org_id, source, pattern_type, asset_id, version_id, style_id, template_id, concept_id, note, data_confidence)
-     values ($1,'ceo',$2,$3,$4,$5,$6,$7,$8,'medium')`,
-    [orgId, decision === "APPROVED" ? "successful" : "human", cur.render_asset_id, cur.id, cur.doc?.style_id ?? null, cur.doc?.template_id ?? null, cur.doc?.meta?.concept_id ?? null, `${decision}: ${note || "(không ghi chú)"}`.slice(0, 900)]);
+     values ($1,$9,$2,$3,$4,$5,$6,$7,$8,'medium')`,
+    [orgId, decision === "APPROVED" ? "successful" : "human", cur.render_asset_id, cur.id, cur.doc?.style_id ?? null, cur.doc?.template_id ?? null, cur.doc?.meta?.concept_id ?? null, `${decision}: ${note || "(không ghi chú)"}`.slice(0, 900), source]);
 }
 
 /** Dùng ảnh cho bài viết: CHỈ ảnh đã duyệt (GPT ≥ 90 [+ người]) mới được gắn vào bài/đăng tự động. Không đổi quyền đăng hiện có. */
 export async function useForContent(c: PoolClient, orgId: string, assetId: string, contentItemId: string | null, channel: string) {
-  const a = (await c.query("select id, review_status, approved, title, template_id, concept_id from kmc.media_assets where id = $1", [assetId])).rows[0];
+  const a = (await c.query("select id, review_status, approved, title, template_id, concept_id, source, rights from kmc.media_assets where id = $1", [assetId])).rows[0];
   if (!a) throw new AppError("ASSET_NOT_FOUND", "Không tìm thấy ảnh");
-  if (a.review_status !== "approved" || !a.approved) throw new AppError("ASSET_NOT_APPROVED", "Ảnh chưa được duyệt (GPT ≥ 90 điểm và người duyệt khi cần) — không dùng cho bài đăng");
+  const realOk = ["upload", "drive", "repo", "brand_asset"].includes(a.source) && ["owned", "licensed"].includes(a.rights);   // ảnh thật: người xác nhận quyền + duyệt
+  if (!a.approved || (a.review_status !== "approved" && !realOk)) throw new AppError("ASSET_NOT_APPROVED", "Ảnh chưa được duyệt (GPT ≥ 90 điểm và người duyệt khi cần) — không dùng cho bài đăng");
   const dv = await diversityCheck(c, await creativeSettings(c), { assetId, channel });
   if (!dv.ok) throw new AppError("DIVERSITY", `Không dùng ảnh này: ${dv.violations.join("; ")}`);
   await c.query(`insert into kmc.creative_asset_links (org_id, asset_id, content_item_id, channel, purpose, headline, template_id, concept_id) values ($1,$2,$3,$4,'post',$5,$6,$7)`,
@@ -329,7 +351,8 @@ export async function useForContent(c: PoolClient, orgId: string, assetId: strin
 export async function approvedImagesForPublishing(c: PoolClient, o: { sku?: string | null; category?: string | null; limit?: number } = {}) {
   return (await c.query(
     `select id, title, sha256, storage, storage_path, width, height, category, template_id, concept_id, gpt_score, usage_count, last_used_at from kmc.media_assets
-      where kind = 'image' and approved and review_status in ('approved') and status <> 'archived' and rights in ('owned','licensed','ai_generated')
+      where kind = 'image' and approved and status <> 'archived' and rights in ('owned','licensed','ai_generated')
+        and (review_status = 'approved' or (source in ('upload','drive','repo','brand_asset') and rights in ('owned','licensed')))
         and ($1::text is null or $1 = any(product_codes)) and ($2::text is null or category = $2)
       order by usage_count, last_used_at nulls first limit $3`, [o.sku ?? null, o.category ?? null, o.limit ?? 20])).rows;
 }
