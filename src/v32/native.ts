@@ -83,9 +83,9 @@ export async function runA01(h: HandlerCtx, inp: NativeInput): Promise<NativeRes
     ? (await c.query("select statement from kmc.claims where status = 'approved' and (valid_until is null or valid_until >= current_date)")).rows.map((r) => String(r.statement))
     : null);
   const tools = a01Tools({ orgId: h.orgId, taskId: h.task.id, ownerUserId: h.task.owner_user_id, actor: "agent:A01", threadId: inp.threadId ?? null, dry: inp.dry, db: h.db, evidence, claimGuard: guard });
-  // V4.2 (cờ v42.lesson_pipeline): bài học đã được người có thẩm quyền duyệt cho A01 (scope agent:A01) — tối đa 6, ngắn.
+  // V4.2 (cờ v42.lesson_pipeline): bài học đã được người có thẩm quyền duyệt cho A01 (scope agent:A01) — tối đa 10, ngắn.
   const lessons = await h.db(async (c) => (await v42Flags(c)).lesson_pipeline
-    ? approvedLessonLines(c, "agent:A01") : []);
+    ? approvedLessonLines(c, "agent:A01", 10) : []); // 16/12: CEO duyệt 9 bài học, nạp đủ (mỗi dòng ~80 token)
   const context = [`HÔM NAY: ${ictDate()} (giờ Việt Nam).`, ...(lessons.length ? [`BÀI HỌC ĐÃ DUYỆT (từ lỗi thật của chính A01, bắt buộc áp dụng):\n${lessons.join("\n")}`] : []),
     `DỮ LIỆU HỆ THỐNG NẠP SẴN (số thật):\n${JSON.stringify(data)}`,
     ...(inp.extra ? [`THÔNG TIN THÊM:\n${JSON.stringify(inp.extra)}`] : []),
