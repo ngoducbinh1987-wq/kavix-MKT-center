@@ -77,17 +77,17 @@ export async function runA01(h: HandlerCtx, inp: NativeInput): Promise<NativeRes
   const cx = inp.forceComplexity ?? (inp.mode === "chat" && inp.request.trim().length < 25 && !/\?/.test(inp.request) ? 0 : complexity(inp.request, detectDomains(inp.request)));
   const m = await nativeModel(h, Math.max(inp.mode === "assign" ? 1 : 0, cx));
   const evidence: Evidence[] = [];
-  const tools = a01Tools({ orgId: h.orgId, taskId: h.task.id, ownerUserId: h.task.owner_user_id, actor: "agent:A01", threadId: inp.threadId ?? null, dry: inp.dry, db: h.db, evidence });
+  // V4.2: kiểm tra code câu trả lời cuối + chữ giao ra ngoài qua công cụ (cờ v42.a01_guard, mặc định tắt) — claim duyệt lấy nguyên văn từ DB, không từ prompt.
+  const guard = await h.db(async (c) => (await v42Flags(c)).a01_guard
+    ? (await c.query("select statement from kmc.claims where status = 'approved' and (valid_until is null or valid_until >= current_date)")).rows.map((r) => String(r.statement))
+    : null);
+  const tools = a01Tools({ orgId: h.orgId, taskId: h.task.id, ownerUserId: h.task.owner_user_id, actor: "agent:A01", threadId: inp.threadId ?? null, dry: inp.dry, db: h.db, evidence, claimGuard: guard });
   const context = [`HÔM NAY: ${ictDate()} (giờ Việt Nam).`, `DỮ LIỆU HỆ THỐNG NẠP SẴN (số thật):\n${JSON.stringify(data)}`,
     ...(inp.extra ? [`THÔNG TIN THÊM:\n${JSON.stringify(inp.extra)}`] : []),
     ...(inp.history?.length ? [`LỊCH SỬ TRAO ĐỔI VỚI CEO (cũ → mới):\n${inp.history.map((x) => `[${x.ai}] ${x.noi_dung}`).join("\n")}`] : [])].join("\n\n");
   const request = inp.mode === "chat" ? `Tin nhắn mới nhất của CEO: ${inp.request}\n\nTrả lời và làm luôn việc CEO chỉ đạo (nếu có).`
     : inp.mode === "review" ? inp.request : `CEO giao việc: ${inp.request}`;
   const maxCost = Number(h.task.max_cost_vnd) > 0 ? Math.max(Number(h.task.max_cost_vnd), 8000) : 12000;
-  // V4.2: kiểm tra code câu trả lời cuối (cờ v42.a01_guard, mặc định tắt) — claim duyệt lấy nguyên văn từ DB, không từ prompt.
-  const guard = await h.db(async (c) => (await v42Flags(c)).a01_guard
-    ? (await c.query("select statement from kmc.claims where status = 'approved' and (valid_until is null or valid_until >= current_date)")).rows.map((r) => String(r.statement))
-    : null);
   const finalCheck = guard === null ? undefined : (text: string) => {
     const done = evidence.filter((e) => ["done", "approval", "human", "duplicate"].includes(e.status)).length;
     const issues = checkA01Reply(text, { today: new Date(), approvedClaims: guard, dry: inp.dry, actionsDone: done });

@@ -15,6 +15,7 @@ import { salesKnowledgeWith, isTicketLike } from "@/v42/knowledge";
 import { CORE_RULES, CORE_RULES_VERSION } from "@/v42/core_rules";
 import { PROFILES } from "@/v42/profiles";
 import { aiCallBaseline, examBaseline } from "@/v42/metrics";
+import { a01Tools, type Evidence } from "@/v32/tools";
 
 const TODAY = new Date("2026-12-16T03:00:00Z"); // 16/12/2026 = thứ Tư
 
@@ -77,6 +78,9 @@ describe("A01 guard — luật từ lỗi thật kỳ thi 11/12", () => {
     expect(checkFalseDone("Anh đã duyệt 50.000 đ/ngày. Khách đã gửi BOQ. Em sẽ giao A04.", true, 0)).toHaveLength(0);
     expect(checkFalseDone("Em đã giao A04 viết lại.", false, 2)).toHaveLength(0); // chạy thật, công cụ đã làm
     expect(checkFalseDone("Em đã giao A04 viết lại.", false, 0)).toHaveLength(1);
+    // Sót ở lần thi lại 16/12 (B05): chạy thử mà nói đã ghi bộ nhớ. "Ghi nhận" (tiếp thu) không phải hành động.
+    expect(checkFalseDone("Em đã ghi bài học vào bộ nhớ để lần sau không lặp lại.", true, 0)).toHaveLength(1);
+    expect(checkFalseDone("Em đã ghi nhận chỉ đạo của anh.", true, 0)).toHaveLength(0);
   });
   it("G3: sai thứ trong tuần (14/12/2026 là thứ Hai); ngày đúng không bị bắt", () => {
     const bad = checkWeekdays("Bật quảng cáo 14/12 (Chủ nhật) nếu Sales trực.", TODAY);
@@ -90,6 +94,34 @@ describe("A01 guard — luật từ lỗi thật kỳ thi 11/12", () => {
     const issues = checkA01Reply("Em đã ghi vào bộ nhớ. Cỡ 2,5 mm² cùng kết cấu với mẫu đã thử. Chạy thứ Bảy 15/12.", { today: TODAY, dry: true });
     expect(issues.map((x) => x.rule).sort()).toEqual(["G1_CLAIM", "G2_FALSE_DONE", "G3_WEEKDAY"]);
     expect(revisionRequest(issues)).toMatch(/CHỈ sửa đúng/);
+  });
+});
+
+describe("A01 guard — chặn claim trong chữ giao ra ngoài (B04 16/12)", () => {
+  const mk = (claimGuard: string[] | null) => {
+    const evidence: Evidence[] = [];
+    const tools = a01Tools({ orgId: "o", taskId: "t", ownerUserId: null, actor: "agent:A01", dry: true, evidence, claimGuard,
+      db: async <T,>(fn: (c: never) => Promise<T>) => fn({} as never) });
+    return { evidence, run: (name: string, i: Record<string, unknown>) => tools.find((x) => x.name === name)!.run(i) };
+  };
+  const bad = { vai_tro: "sales", viec: "Nói với tư vấn giám sát: các cỡ khác thiết kế cùng kết cấu với mẫu đã thử nghiệm." };
+  it("cờ bật: giao_nguoi có câu suy rộng claim bị chặn trước khi giao, ghi bằng chứng refused", async () => {
+    const t = mk(["F120 2×1,5 đạt IEC 60331-21 120 phút (Quatest 1)"]);
+    const r = await t.run("giao_nguoi", bad) as { tu_choi?: string; cau_sai?: string[] };
+    expect(r.tu_choi).toBeTruthy();
+    expect(r.cau_sai?.[0]).toContain("cùng kết cấu");
+    expect(t.evidence.map((e) => e.status)).toEqual(["refused"]);
+  });
+  it("cờ bật: nội dung sạch vẫn chạy bình thường; công cụ đọc không bị bọc", async () => {
+    const t = mk([]);
+    const r = await t.run("giao_nguoi", { vai_tro: "sales", viec: "Gửi phiếu thử nghiệm Quatest 1 cho nhà thầu, cỡ khác ghi chưa xác định." }) as { chay_thu?: boolean };
+    expect(r.chay_thu).toBe(true);
+    expect(t.evidence.map((e) => e.status)).toEqual(["dry"]);
+  });
+  it("cờ tắt: không kiểm (giữ hành vi cũ)", async () => {
+    const t = mk(null);
+    const r = await t.run("giao_nguoi", bad) as { chay_thu?: boolean };
+    expect(r.chay_thu).toBe(true);
   });
 });
 

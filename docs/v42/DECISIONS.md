@@ -10,3 +10,4 @@
 | V42-06 | 16/12 | Kiểm tra A01 bằng code + tối đa 1 lượt sửa, không gọi model thứ hai | Rẻ (1 lượt chữ khi có lỗi), không vòng vô hạn | Đề xuất |
 | V42-07 | 16/12 | Không tự viết đề holdout; chỉ có kết quả regression cho tới khi có người giữ đề độc lập | Holdout do người viết code tạo ra thì không còn mù | Đề xuất |
 | V42-08 | 16/12 | Đề "53 tình huống" không tồn tại trong repo/DB → dùng đề 19 tình huống hiện có làm rubric cũ cố định | Không tạo giả lịch sử | Ghi nhận |
+| V42-09 | 16/12 | Guard v2: kiểm claim ở chữ A01 giao ra ngoài (giao_viec, chay_lai_viec, giao_nguoi, ghi_nho) TRƯỚC khi công cụ chạy; trả `tu_choi` để A01 sửa rồi gọi lại | Lời đã giao cho Sales/Agent không rút lại được; lỗi B04 thi lại 16/12 | Đề xuất |
