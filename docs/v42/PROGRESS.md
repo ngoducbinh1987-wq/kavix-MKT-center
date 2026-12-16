@@ -18,10 +18,16 @@ Cập nhật: 16/12/2026 ~08:30 (giờ VN). Branch `claude/project-thread-hrjyar
 - 9 câu còn lại bị `EVAL_CAP` (org_settings v3 `eval_month_cap_vnd` 660.000, đã dùng ~659.500). Chờ CEO duyệt tạm nâng 720.000 rồi hạ lại; sau đó đặt task về `queued`.
 - Guard sót (giám khảo bắt): claim "cùng kết cấu" trong chữ giao Sales (B04), "em đã ghi bài học" khi chạy thử (B05) → guard v2 (branch này).
 
+## KẾT QUẢ THI LẠI A01 (16/12, đủ 19 câu, batch `v42-guard-1216`)
+- PR #36 gộp 10:50 (dev f8c98e3): guard v2 + sửa câu trả lời rỗng khi lượt bị cắt cụt (`agent_loop`, ảnh hưởng mọi vòng công cụ).
+- A01 **82,4** vs **77,2** cùng 19 câu ngày 11/12 (+5,2). Tăng 12 câu, giảm 7 (mỗi câu giảm ≤ 2 điểm). ≥ 90: 1/19 (B09). Chi tiết: B01 67→79, B02 87→85, B03 84→85, B04 79→78, B05 83→82, B06 84→85, B07 80→83, B08 86→84, B09 85→90, B10 67→65, B11 55→83, B12 79→84, R01 68→83, R02 82→80, R03 72→87, R04 82→80 (làm lại sau sửa lỗi rỗng; lần đầu 0), R05 83→86, R06 63→83, R07 81→83.
+- Guard gắn cờ 5/19 lượt, còn lỗi sau sửa: 0. Giám khảo vẫn ghi 31 lỗi nghiêm trọng/19 câu (chủ yếu: ngưỡng quyết định mâu thuẫn số liệu, thiếu mục tiêu doanh thu/pipeline, số liệu không nguồn).
+- Hạn chế so sánh: 11/12 giám khảo chấm A01 cạnh Claude nguyên bản; 16/12 chấm A01 một mình. Đề cũ, không phải holdout.
+- Chi phí: 172.658 đ (trần CEO 175.000 đ). Trần đánh giá tháng tạm nâng 720k/750k/770k theo 3 thẻ CEO, đã hạ về 660.000.
+
 ## NEXT
-1. Gộp guard v2 (chặn claim ở công cụ giao ra ngoài + động từ "ghi/lưu").
-2. Thi nốt 9 câu khi CEO duyệt trần đánh giá.
-3. Bật lần lượt: `lesson_pipeline` → `sales_knowledge` (theo dõi latency Sales AI < 5 s) → `a01_guard` → `core_rules`.
+1. Chưa đạt mục tiêu ≥ 90: ưu tiên lỗi giám khảo lặp (ngưỡng quyết định khớp phép tính, mục tiêu doanh thu/pipeline, nguồn số liệu) → bài học `exam` qua `lesson_pipeline`.
+2. Bật lần lượt: `lesson_pipeline` → `sales_knowledge` (theo dõi latency Sales AI < 5 s) → `a01_guard` → `core_rules`.
 4. P1 theo `README.md` §5.
 
 ## BLOCKERS
