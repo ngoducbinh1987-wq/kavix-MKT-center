@@ -4,7 +4,7 @@
 import { When, Hidden } from "@/components/ui";
 import { approveSalesMessage, rejectSalesMessage, sendHumanReply } from "@/app/actions/sales";
 
-export interface ChatMsg { id: string; direction: string; author_kind: string; body: string; status: string; platform_at: string | Date; block_reason: string | null; original_body: string | null }
+export interface ChatMsg { id: string; direction: string; author_kind: string; author_ref?: string | null; body: string; status: string; platform_at: string | Date; block_reason: string | null; original_body: string | null }
 export interface ChatConv { id: string; channel: string; mode: string; opted_out: boolean; last_inbound_at: string | Date | null; display_name: string | null }
 /** Tệp đính kèm (Zalo…): version_check = verified | name_only | mismatch | none. */
 export interface ChatFile { id: string; message_id: string; kind: string; file_name: string | null; fetch_status: string; version_check: string; quote_ref: string | null }
@@ -35,7 +35,7 @@ export function SalesChat({ conv, msgs, back, canSend: canSendIn, files = [] }: 
               {f.kind === "pdf" && f.version_check !== "none" && <b> · {VCHECK[f.version_check]}{f.quote_ref ? ` (${f.quote_ref})` : ""}</b>}
             </div>))}
           <div style={{ fontSize: 11, opacity: 0.75, marginTop: 2 }}>
-            {(conv.channel === "zalo" ? WHO_ZALO : WHO)[m.author_kind] ?? m.author_kind}{ST[m.status] ? ` · ${ST[m.status]}` : ""} · <When d={m.platform_at} />
+            {m.author_ref?.startsWith("meta:") ? "Meta (tự động)" : (conv.channel === "zalo" ? WHO_ZALO : WHO)[m.author_kind] ?? m.author_kind}{ST[m.status] ? ` · ${ST[m.status]}` : ""} · <When d={m.platform_at} />
           </div>
           {m.block_reason && m.status !== "sent" && <div style={{ fontSize: 12, marginTop: 2 }}>{m.block_reason}</div>}
         </div>

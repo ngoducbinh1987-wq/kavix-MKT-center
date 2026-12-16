@@ -2,6 +2,11 @@
 
 Cập nhật: 13/12/2026 (giờ Việt Nam). Branch `claude/project-thread-49djmr`. Thiết kế + audit: `README.md`. Quyết định: `DECISIONS.md`.
 
+## CẬP NHẬT 16/12/2026 — Tin tự động Meta không còn bị tính là Sales trả lời (CEO duyệt 22:03: "làm cả 2")
+- PR #2 (13/12) chưa từng gộp → 3 ngày qua lời chào quảng cáo, "Đã phát hiện…", "X đã trả lời một quảng cáo." vẫn lưu `human / page:inbox` (47 hội thoại).
+- Branch `claude/v41-meta-auto-16-12` = PR #2 (cherry-pick lên dev mới) + nhận diện thêm lời chào 16/12 (quảng cáo "Cảm ơn bạn đã quan tâm tới Kavix…", tin trả lời tự động của Trang "…tới sản phẩm Kavix…") và câu mặc định Meta "Xin chào, cảm ơn bạn đã liên hệ với chúng tôi…".
+- Migration 0048 (chưa áp nơi nào trước đó) cập nhật mẫu mới; rollback `db/rollback/0048_down.sql`. Gồm cả sửa lỗi 2 của PR #2 (max_tokens 2.000, trần lượt mạnh 2.500 đ) mà CEO đã duyệt 13/12 18:13.
+
 ## Đã xong (code + kiểm thử trên DB thử, CHƯA lên production)
 - P0 audit (README §1).
 - P1: Skill 13 `sales-execution` (src/v4/skills.ts), Sales Playbook v1.0 dự thảo (src/v41/playbook.ts), hồ sơ khách 16 trường có trạng thái (src/v41/profile.ts).
@@ -37,3 +42,14 @@ Xem báo cáo cuối thread / commit. Lệnh: `npx vitest run tests/v41_sales.te
 - Chờ CEO: duyệt áp 0080 + production; bật "AI soạn tin chăm sóc" (`care_ai`); tự gửi (`care_auto_send`) giữ TẮT tới khi Meta duyệt pages_messaging + thử xong.
 - 15/12 16:53: CEO duyệt, đã áp 0080 + PR #20 lên production (dev f445e76); `care_ai` bật, `care_auto_send` tắt.
 - 15/12 (giai đoạn 2, theo bản mẫu CEO): chấm điểm khách lead-v2 + hạng A/B/C (D41-16), loại khách PCCC/M&E (0081, CHƯA áp), màn hình một trang "Điều hành khách hàng" (tổng quan cơ hội, bảng theo Sales, lọc nhanh, ngăn chi tiết 4 tab, xuất CSV theo quyền). Kiểm thử: toàn bộ 561 đạt, 4 bỏ qua; typecheck, lint, secrets, build đạt; 1440px + 390px không tràn ngang (DB cục bộ, dữ liệu minh họa). Chờ CEO: duyệt áp 0081 + gộp PR.
+## Sửa lỗi 13/12/2026 18:13 (CEO duyệt "Có nhé")
+Phát hiện khi quay video App Review (17:39–17:48):
+1. Tin Meta tự tạo trong hội thoại bị ghi là "nhân viên trả lời trên trang" → hội thoại chuyển "Sales tiếp quản", AI không soạn, và bị tính là "đã trả lời khách".
+   Ba loại: ghi chú nội bộ "Đã phát hiện và thu thập thông tin về khách hàng tiềm năng", "X đã trả lời một quảng cáo." (`meta:notice`, khách không thấy);
+   lời chào sẵn của quảng cáo "Chào X! Chúng tôi có thể giúp gì cho bạn?" (`meta:auto`).
+   Sửa: `metaAutoRef` (src/v41/inbox.ts) → lưu `author_kind = 'system'` + `author_ref` meta:*, không chuyển người, không tính "đã trả lời"
+   (salesCycle, draftReply). AI vẫn đọc `meta:auto` để không chào lại. Trang Bán hàng/lead ghi "Meta (tự động)".
+   Migration 0048 (+ rollback): đổi 36 tin cũ, tính lại last_outbound_at; hội thoại chỉ có tin Meta (1 hội thoại) → trả lại AI soạn (danh nghĩa CEO).
+2. Bản nháp AI bị cắt ở 900 token (lượt dùng mô hình mạnh 17:43). Sửa: max_tokens 900 → 2000; trần chi mỗi lượt mô hình mạnh 1.500 → 2.500 đ
+   (để còn chỗ thử lại khi bị cắt). Trần ngày `ai:agent:A01S:day` 10.000 đ giữ nguyên.
+Kiểm thử: 2 test mới trong tests/v41_sales.test.ts; toàn bộ 403/403 đạt.

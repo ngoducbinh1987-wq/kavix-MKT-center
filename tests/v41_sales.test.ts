@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, asOwner } from "./helpers";
-import { upsertConversation, ingestInbound, ingestPageOutbound, approveMessage, rejectMessage, setMode, humanReply, checkPricingRoute, submitDraft, type Who } from "@/v41/inbox";
+import { upsertConversation, ingestInbound, ingestPageOutbound, metaAutoRef, approveMessage, rejectMessage, setMode, humanReply, checkPricingRoute, submitDraft, type Who } from "@/v41/inbox";
 import { draftReply, salesCycle, situation, type SalesReply } from "@/v41/sales_ai";
 import { dispatchSalesMessage } from "@/v41/send";
 import { computeQuote, PricingError, type Policy } from "@/v41/pricing";
@@ -206,6 +206,67 @@ describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
     expect(await err(as(A, (c) => c.query("update kmc.sales_conversations set mode = 'supervised' where id = $1", [t.convId])))).toMatch(/SALES_HUMAN_OWNS/);
     await web(`user:${ceoId}`, (c) => setMode(c, ceo, t.convId, "supervised"));
     expect((await conv(t.convId)).mode).toBe("supervised");
+  });
+
+  it("tin Meta tự tạo (ghi chú khách tiềm năng, trả lời quảng cáo, lời chào sẵn) không phải Sales tiếp quản, AI vẫn soạn (lỗi 13/12)", async () => {
+    expect(metaAutoRef("Đã phát hiện và thu thập thông tin về khách hàng tiềm năng")).toBe("meta:notice");
+    expect(metaAutoRef("Bùi Thành Tín đã trả lời một quảng cáo.")).toBe("meta:notice");
+    expect(metaAutoRef("Chào Bùi! Chúng tôi có thể giúp gì cho bạn?")).toBe("meta:auto");
+    expect(metaAutoRef("Kavix cảm ơn anh/chị đã liên hệ. Anh/Chị vui lòng để lại số điện thoại, tên công ty và mặt hàng quan tâm, sẽ có bạn phụ trách kinh doanh của Kavix liên hệ và tư vấn anh/chị trong thời gian ngắn nhất.")).toBe("meta:auto");
+    // Lời chào từ 16/12/2026: quảng cáo tin nhắn (296 ký tự) + tin trả lời tự động của Trang (bản đầy đủ) + câu mặc định của Meta.
+    expect(metaAutoRef("Cảm ơn bạn đã quan tâm tới Kavix. Chúng tôi là nhà sản xuất cáp tín hiệu chống cháy, cáp điều khiển tiên phong ứng dụng công nghệ Silicone Rubber Composite, nhà máy tại Đông Hưng - Hưng Yên.\n\nBạn cần tìm hiểu sản phẩm vui lòng liên hệ Zalo 0965639719 - Nguyễn Bình Giang, Trưởng phòng kinh doanh.")).toBe("meta:auto");
+    expect(metaAutoRef("Cảm ơn bạn đã quan tâm tới sản phẩm Kavix. Chúng tôi là nhà sản xuất cáp tín hiệu chống cháy, cáp điều khiển tiên phong ứng dụng công nghệ Silicone Rubber Composite, có nhà máy đặt tại Đông Hưng - Hưng Yên.\n\nBạn có nhu cầu tìm hiểu sản phẩm vui lòng liên hệ Zalo 0965639719 - Nguyễn Bình Giang, Trưởng phòng kinh doanh Kavix.")).toBe("meta:auto");
+    expect(metaAutoRef("Xin chào, cảm ơn bạn đã liên hệ với chúng tôi. Chúng tôi đã nhận được tin nhắn của bạn và sẽ sớm trả lời.")).toBe("meta:auto");
+    expect(metaAutoRef("Cảm ơn bạn đã quan tâm tới Kavix, em gửi bảng giá F120 nhé")).toBeNull();
+    expect(metaAutoRef("Kavix cảm ơn anh đã liên hệ, em gửi báo giá ngay ạ")).toBeNull();
+    expect(metaAutoRef("Chào anh, anh quan tâm sản phẩm cáp nào bên em ah")).toBeNull();
+    expect(metaAutoRef("Bạn cho xin sdt, tên công ty để sales bên mình gửi báo giá nhé")).toBeNull();
+    const t = await newConv("Chào shop, cho mình hỏi cáp chống cháy 2x1.5 có giao Hà Nội không?");
+    const later = new Date(Date.now() + 5_000);
+    await as("system:sales", (c) => ingestPageOutbound(c, orgId, t.convId, { externalMsgId: "meta_n1", body: "Đã phát hiện và thu thập thông tin về khách hàng tiềm năng", platformAt: later }));
+    await as("system:sales", (c) => ingestPageOutbound(c, orgId, t.convId, { externalMsgId: "meta_a1", body: "Chào Anh! Chúng tôi có thể giúp gì cho bạn?", platformAt: later }));
+    const cv = await conv(t.convId);
+    expect(cv.mode).toBe("supervised");
+    expect(cv.handover_reason).toBeNull();
+    expect(cv.last_outbound_at).toBeNull();
+    const rows = await as("system:test", async (c) => (await c.query("select author_kind, author_ref from kmc.sales_messages where conversation_id = $1 and direction = 'out' order by author_ref", [t.convId])).rows);
+    expect(rows).toEqual([{ author_kind: "system", author_ref: "meta:auto" }, { author_kind: "system", author_ref: "meta:notice" }]);
+    // đồng bộ lại cùng mã tin: không ghi hai lần
+    expect((await as("system:sales", (c) => ingestPageOutbound(c, orgId, t.convId, { externalMsgId: "meta_n1", body: "Đã phát hiện và thu thập thông tin về khách hàng tiềm năng", platformAt: later }))).inserted).toBe(false);
+    const r = await draftReply(orgId, t.convId, { mock: mockReply() });
+    expect(r.status).toBe("pending_approval");
+    const drafts = await as("system:test", async (c) => (await c.query("select status from kmc.sales_messages where conversation_id = $1 and author_kind = 'sales_ai'", [t.convId])).rows);
+    expect(drafts.map((d) => d.status)).toContain("pending_approval");
+    // nhân viên thật trả lời sau đó → vẫn chuyển Sales tiếp quản như cũ
+    await as("system:sales", (c) => ingestPageOutbound(c, orgId, t.convId, { externalMsgId: "page_real1", body: "Bạn cho xin sdt, tên công ty để sales bên mình gửi báo giá nhé", platformAt: new Date(Date.now() + 10_000) }));
+    expect((await conv(t.convId)).mode).toBe("human");
+  });
+
+  it("migration 0048 sửa dữ liệu cũ: tin Meta tự tạo đã ghi nhầm là nhân viên → system; hội thoại chỉ có tin đó → trả lại AI soạn", async () => {
+    const { readFileSync } = await import("node:fs");
+    const a = await newConv("Cần cáp tín hiệu chống cháy");
+    const b = await newConv("Xin giá cáp");
+    const at = new Date(Date.now() + 2_000);
+    // dữ liệu kiểu cũ (trước bản sửa): tin Meta ghi là human + hội thoại bị chuyển Sales tiếp quản
+    await asOwner(orgId, async (c) => {
+      for (const [cid, ext, body] of [[a.convId, "old_n1", "Đã phát hiện và thu thập thông tin về khách hàng tiềm năng"], [b.convId, "old_a1", "Chào Anh! Chúng tôi có thể giúp gì cho bạn?"], [b.convId, "old_h1", "Anh cần báo giá mặt hàng nào ah"]]) {
+        await c.query(`insert into kmc.sales_messages (org_id, conversation_id, direction, author_kind, author_ref, body, external_msg_id, platform_at, status)
+                       values ($1,$2,'out','human','page:inbox',$3,$4,$5,'sent')`, [orgId, cid, body, ext, at]);
+      }
+      await c.query(`update kmc.sales_conversations set mode = 'human', handover_at = now(), handover_reason = 'Nhân viên đã trả lời trực tiếp trên trang', last_outbound_at = $2
+                      where id = any($1)`, [[a.convId, b.convId], at]);
+    });
+    await asOwner(orgId, (c) => c.query(readFileSync("db/migrations/0048_v41_meta_auto_messages.sql", "utf8")));
+    const ca = await conv(a.convId), cb = await conv(b.convId);
+    expect(ca.mode).toBe("supervised");
+    expect(ca.last_outbound_at).toBeNull();
+    expect(cb.mode).toBe("human"); // có tin nhân viên thật → giữ Sales tiếp quản
+    const ref = await as("system:test", async (c) => (await c.query("select author_kind, author_ref from kmc.sales_messages where external_msg_id = 'old_a1'")).rows[0]);
+    expect(ref).toEqual({ author_kind: "system", author_ref: "meta:auto" });
+    // rollback trả về như cũ
+    await asOwner(orgId, (c) => c.query(readFileSync("db/rollback/0048_down.sql", "utf8")));
+    expect((await conv(a.convId)).mode).toBe("human");
+    expect((await as("system:test", async (c) => (await c.query("select author_kind from kmc.sales_messages where external_msg_id = 'old_n1'")).rows[0])).author_kind).toBe("human");
   });
 
   it("khách xin ngừng liên hệ → chặn mọi tin; quá 24 giờ Messenger → chặn", async () => {
