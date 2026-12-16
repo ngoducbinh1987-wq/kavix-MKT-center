@@ -25,6 +25,12 @@ Cập nhật: 16/12/2026 ~08:30 (giờ VN). Branch `claude/project-thread-hrjyar
 - Hạn chế so sánh: 11/12 giám khảo chấm A01 cạnh Claude nguyên bản; 16/12 chấm A01 một mình. Đề cũ, không phải holdout.
 - Chi phí: 172.658 đ (trần CEO 175.000 đ). Trần đánh giá tháng tạm nâng 720k/750k/770k theo 3 thẻ CEO, đã hạ về 660.000.
 
+## HỌC TỪ BÀI THI (16/12 11:02 CEO duyệt bật `lesson_pipeline`)
+- Cờ `v42.lesson_pipeline` = true trên prod.
+- Branch: 4 mẫu lỗi mới (THRESHOLD, APPROVAL_GATE, REVENUE_TARGET, UNSOURCED); siết G2/G3 để không bắt nhầm. Trên 31 lỗi giám khảo 16/12: THRESHOLD 4 câu, UNSOURCED 5, APPROVAL_GATE 3, REVENUE_TARGET 3, G1 3, G2 1, chưa phân loại 8.
+- Engine gom bài học `exam` từ mọi đợt thi 14 ngày (`collectRecentExamLessons`); bài học rủi ro trung bình → `candidate`, chỉ CEO/admin duyệt mới `active`.
+- `runA01` nạp tối đa 6 bài học `active` scope `agent:A01` (`approvedLessonLines`) khi cờ bật.
+
 ## NEXT
 1. Chưa đạt mục tiêu ≥ 90: ưu tiên lỗi giám khảo lặp (ngưỡng quyết định khớp phép tính, mục tiêu doanh thu/pipeline, nguồn số liệu) → bài học `exam` qua `lesson_pipeline`.
 2. Bật lần lượt: `lesson_pipeline` → `sales_knowledge` (theo dõi latency Sales AI < 5 s) → `a01_guard` → `core_rules`.

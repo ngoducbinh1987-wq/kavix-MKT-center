@@ -15,7 +15,7 @@ import { ensureGoals, goalStatus, ictDate, METRICS, type GoalStatus } from "./go
 import { runAllEvals, failingAgents, SUITE_VERSION } from "@/core/evals/suites";
 import { collectLessons, promoteLessons, measureLessonEffects } from "./learning";
 import { v42Flags } from "@/v42/settings";
-import { collectFailureLessons, rejectTestLeadLessons } from "@/v42/learning";
+import { collectFailureLessons, rejectTestLeadLessons, collectRecentExamLessons } from "@/v42/learning";
 import { analyzePerformance } from "@/core/performance";
 import { checkHealth } from "./health";
 import { ensureQuarterPlan, ensureMonthPlan, ensureDayPlan, diagnoseGoal } from "./director";
@@ -378,7 +378,8 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     if ((await v42Flags(c)).lesson_pipeline) {
       const fl = await collectFailureLessons(c, orgId);
       const rj = await rejectTestLeadLessons(c);
-      if (fl || rj) res.notes.push(`V4.2: ${fl} cụm lỗi gọi AI lặp lại cần sửa code; loại ${rj} bài học từ lead thử nghiệm`);
+      const ex = await collectRecentExamLessons(c, orgId);
+      if (fl || rj || ex) res.notes.push(`V4.2: ${fl} cụm lỗi gọi AI lặp lại cần sửa code; loại ${rj} bài học từ lead thử nghiệm; ${ex} nhóm lỗi bài thi A01 (chờ duyệt)`);
     }
     // 14/12/2026: bài học từ số liệu từng bài đăng (web + Facebook); áp dụng qua promoteLessons như bài học khác.
     const perf = await analyzePerformance(c, orgId);

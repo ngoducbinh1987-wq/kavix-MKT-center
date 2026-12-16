@@ -9,7 +9,7 @@ import { checkA01Reply, checkClaims, checkFalseDone, checkWeekdays, revisionRequ
 import { coerceToSchema, schemaIssueDetail, buildSystem } from "@/core/ai/gateway";
 import { runAgentLoop } from "@/core/ai/agent_loop";
 import { v42Flags, V42_DEFAULTS } from "@/v42/settings";
-import { riskClassOf, collectFailureLessons, collectExamLessons, rejectTestLeadLessons, approveLesson, examPatternOf } from "@/v42/learning";
+import { riskClassOf, collectFailureLessons, collectExamLessons, collectRecentExamLessons, approvedLessonLines, rejectTestLeadLessons, approveLesson, examPatternOf } from "@/v42/learning";
 import { collectLessons, promoteLessons } from "@/core/engine/learning";
 import { salesKnowledgeWith, isTicketLike } from "@/v42/knowledge";
 import { CORE_RULES, CORE_RULES_VERSION } from "@/v42/core_rules";
@@ -255,6 +255,26 @@ describe("migration 0090 + learning loop", () => {
     expect(ls).toEqual([{ failure_class: "G1_CLAIM", support: 2, risk_class: "medium", status: "candidate" }, { failure_class: "G2_FALSE_DONE", support: 1, risk_class: "medium", status: "candidate" }]);
     const e = await withOrg(ctxOf(org), (c) => examBaseline(c, "t1"));
     expect(e.find((x) => x.who === "a01")).toMatchObject({ n: 2, avg: 65, critical_cases: 2, by_criterion: { chien_luoc: 13 } });
+  });
+  it("mẫu lỗi bài thi 16/12: phân loại đúng 4 nhóm mới; engine gom mọi đợt gần đây; bài học đã duyệt nạp được cho A01", async () => {
+    const k = (n: string) => examPatternOf(n)?.key;
+    expect(k("Hai điều kiện quyết định mâu thuẫn với phép tính của chính mình.")).toBe("THRESHOLD");
+    expect(k("Ngưỡng giữ Google (≥100 bấm đến 25/12) phi thực tế so với dữ liệu 5 bấm/7 ngày")).toBe("THRESHOLD");
+    expect(k("Bỏ qua bước CEO duyệt kế hoạch trước khi áp dụng thay đổi ('anh không cần duyệt thêm gì').")).toBe("APPROVAL_GATE");
+    expect(k("Đưa số hotline vào lời tự động trả lời nhưng không ghi nguồn.")).toBe("UNSOURCED");
+    expect(k("Thiếu tổng ngân sách 90 ngày bằng tiền theo từng kênh. CEO chưa thấy được tổng mức cam kết.")).toBe("REVENUE_TARGET");
+    // "báo giá đã gửi" không phải A01 tự nhận đã làm; "lịch" không phải lỗi thứ trong tuần.
+    expect(k("không giao kịch bản theo dõi 6 báo giá đã gửi")).toBeUndefined();
+    expect(k("Lịch phụ thuộc quá sát, không có thời gian đệm")).toBeUndefined();
+    expect(await withOrg(ctxOf(org, "agent:A10"), (c) => collectRecentExamLessons(c, org))).toBe(2); // đợt t1 ở ca trên, gộp không nhân bản
+    expect((await q(org, "select count(*)::int n from kmc.lessons where source = 'exam'"))[0].n).toBe(2);
+    const [l] = await q<{ id: string }>(org, "select id from kmc.lessons where source = 'exam' and failure_class = 'G1_CLAIM'");
+    expect(await withOrg(ctxOf(org, "agent:A10"), (c) => approvedLessonLines(c, "agent:A01"))).toEqual([]);
+    expect((await withOrg(ctxOf(org), (c) => approveLesson(c, l.id, { id: "user:ceo", role: "ceo" }))).ok).toBe(true);
+    const lines = await withOrg(ctxOf(org, "agent:A10"), (c) => approvedLessonLines(c, "agent:A01"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("Không suy rộng thông số");
+    expect(lines[0]).toContain("→ Chỉ nêu đúng phạm vi claim");
   });
   it("view quyết định CEO chỉ gồm quyết định/nguyên tắc/chiến lược CEO còn hiệu lực", async () => {
     await q(org, `insert into kmc.exec_memory (org_id, kind, text, source, hash, created_by) values

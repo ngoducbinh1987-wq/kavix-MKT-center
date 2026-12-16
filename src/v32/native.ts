@@ -12,6 +12,7 @@ import { brainSettings } from "./settings";
 import { complexity, detectDomains } from "./intent";
 import { ictDate } from "@/lib/util";
 import { v42Flags } from "@/v42/settings";
+import { approvedLessonLines } from "@/v42/learning";
 import { checkA01Reply, revisionRequest, A01_GUARD_VERSION } from "@/v42/a01_guard";
 
 export const NATIVE_VERSION = "a01-native-v2-2026-12-11";
@@ -82,7 +83,11 @@ export async function runA01(h: HandlerCtx, inp: NativeInput): Promise<NativeRes
     ? (await c.query("select statement from kmc.claims where status = 'approved' and (valid_until is null or valid_until >= current_date)")).rows.map((r) => String(r.statement))
     : null);
   const tools = a01Tools({ orgId: h.orgId, taskId: h.task.id, ownerUserId: h.task.owner_user_id, actor: "agent:A01", threadId: inp.threadId ?? null, dry: inp.dry, db: h.db, evidence, claimGuard: guard });
-  const context = [`HÔM NAY: ${ictDate()} (giờ Việt Nam).`, `DỮ LIỆU HỆ THỐNG NẠP SẴN (số thật):\n${JSON.stringify(data)}`,
+  // V4.2 (cờ v42.lesson_pipeline): bài học đã được người có thẩm quyền duyệt cho A01 (scope agent:A01) — tối đa 6, ngắn.
+  const lessons = await h.db(async (c) => (await v42Flags(c)).lesson_pipeline
+    ? approvedLessonLines(c, "agent:A01") : []);
+  const context = [`HÔM NAY: ${ictDate()} (giờ Việt Nam).`, ...(lessons.length ? [`BÀI HỌC ĐÃ DUYỆT (từ lỗi thật của chính A01, bắt buộc áp dụng):\n${lessons.join("\n")}`] : []),
+    `DỮ LIỆU HỆ THỐNG NẠP SẴN (số thật):\n${JSON.stringify(data)}`,
     ...(inp.extra ? [`THÔNG TIN THÊM:\n${JSON.stringify(inp.extra)}`] : []),
     ...(inp.history?.length ? [`LỊCH SỬ TRAO ĐỔI VỚI CEO (cũ → mới):\n${inp.history.map((x) => `[${x.ai}] ${x.noi_dung}`).join("\n")}`] : [])].join("\n\n");
   const request = inp.mode === "chat" ? `Tin nhắn mới nhất của CEO: ${inp.request}\n\nTrả lời và làm luôn việc CEO chỉ đạo (nếu có).`
