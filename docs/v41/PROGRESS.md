@@ -28,6 +28,7 @@ Xem báo cáo cuối thread / commit. Lệnh: `npx vitest run tests/v41_sales.te
 - Đã xong (chưa lên production): migration 0055 + rollback, bộ kết nối ZaChat, webhook `/api/webhooks/zalo`, kết nối/xác minh/thu hồi/bàn giao, lấy bù gián đoạn, tệp + đối chiếu PDF báo giá, phân tích 0 đ, giao diện `/sales/zalo`, khối Zalo trên `/sales`, trang lead.
 - Kiểm thử mô phỏng: `tests/zalo_personal.test.ts` 15/15; toàn bộ 427/427.
 - Chờ: tài khoản ZaChat + khóa API/webhook, CEO duyệt áp 0055 + production, tài khoản 2 Sales, bài thử từ điện thoại.
+- 14/12: 0055 + code lên production. 16/12: chuyển sang cầu nối tự host `kavix-zalo-bridge` (D41-17, `docs/v41/ZALO.md` §5): nhà cung cấp `zalocrm`, migration 0111 (CHƯA áp), QR trong KMC. Kiểm thử mô phỏng 9/9 + cầu nối 15/15; toàn bộ 691 đạt. Chờ repo, cài VPS, duyệt production, bài thử điện thoại.
 
 ## CRM khách hàng + AI chăm sóc (15/12/2026, branch `claude/project-thread-02vxmf`)
 - Thiết kế, luồng kênh, chu kỳ, quyền: `docs/crm/README.md`. Quyết định D41-12..D41-15. Migration 0080 (+ `db/rollback/0080_down.sql`).
