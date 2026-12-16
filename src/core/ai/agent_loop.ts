@@ -6,6 +6,7 @@ import { withOrg } from "@/lib/db";
 import { AppError } from "@/lib/util";
 import { assertWorthSpending } from "@/v3/value";
 import { v3Config } from "@/v3/config";
+import { gate, idemKey, linkReservation } from "@/rm/gate";
 import { costVnd, postJson, providerHeaders, providerUrl, thinkingFor, usageOf, ProviderRejected, aiMode, type Price } from "./gateway";
 
 export interface AgentTool {
@@ -154,8 +155,12 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
     }
     // Cổng giá trị V3 (trần tháng của vị trí, trần tiền tự đánh giá) — cùng luật với mọi lượt gọi AI khác.
     await withOrg({ orgId: i.orgId, actor: `agent:${i.agentId}` }, async (c) => assertWorthSpending(c, await v3Config(c), i.agentId, i.purpose, i.taskId, est));
+    // AI Resource Manager: đánh giá một lần ở lượt đầu (cả vòng là một việc). SHADOW chỉ ghi; ENFORCE hoãn/chặn trước khi giữ chỗ.
+    const rm = turn === 1 ? await gate({ orgId: i.orgId, agentId: i.agentId, purpose: i.purpose, taskId: i.taskId ?? null, provider: i.provider, model: i.model, kind: "text",
+      estCostVnd: Math.min(i.maxCostVnd, est * maxTurns), idempotencyKey: idemKey("loop", i.agentId, i.purpose, i.taskId ?? null, i.request.slice(0, 500)) }) : null;
     const rid: string = await withOrg({ orgId: i.orgId, actor: `agent:${i.agentId}` }, async (c) =>
-      (await c.query("select kmc.reserve_budget_v2($1, '{}', $2, null) as id", [["ai:day", "ai:month", `ai:agent:${i.agentId}:day`], est])).rows[0].id);
+      (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [["ai:day", "ai:month", `ai:agent:${i.agentId}:day`], rm?.extraScopes ?? [], est])).rows[0].id);
+    if (rm) await linkReservation(i.orgId, rm.id, rid);
     const t0 = Date.now();
     let resp: { json: unknown; requestId: string | null };
     try {

@@ -11,6 +11,7 @@ import { v42Flags } from "@/v42/settings";
 import { CORE_RULES } from "@/v42/core_rules";
 import { skillText, skillsFor } from "@/v3/skills";
 import { assertWorthSpending } from "@/v3/value";
+import { gate, linkReservation } from "@/rm/gate";
 
 /** Central AI gateway — generateStructured(agentConfig, input, context).
  *  Order of preference (cheapest first): result cache → batch (non-urgent) → cheap model → strong model only if quality fails.
@@ -575,8 +576,11 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       await withOrg(ctx, (c) => assertWorthSpending(c, v3, input.config.agent_id, input.toolName, input.taskId, firstEst));
       // 2) batch for non-urgent work (first tier only; escalation is synchronous)
       if (!escalated && !input.noCache && !badCache && input.batch && !images.length && input.config.batch_allowed && input.taskId) {
-        const queued = await withOrg(ctx, async (c) => {
-          if (!(await batchEnabled(c))) return false;
+        const batchOn = await withOrg(ctx, (c) => batchEnabled(c));
+        // Việc nền theo lô cũng đi qua điểm kiểm soát (giữ chỗ thật diễn ra lúc nộp Batch).
+        if (batchOn) await gate({ orgId: input.orgId, agentId: input.config.agent_id, purpose: input.toolName, taskId: input.taskId, provider: route.provider, model: route.model,
+          kind: "text", estCostVnd: estimate(startTokens), idempotencyKey: `batch:${rh}`, batch: true });
+        const queued = batchOn && await withOrg(ctx, async (c) => {
           const fails = (await c.query("select error from kmc.llm_batch_items where request_hash = $1 and status = 'failed' and created_at > now() - interval '1 day'", [rh])).rows as { error: string | null }[];
           const cut = fails.filter((f) => /^OUTPUT_TRUNCATED/.test(f.error ?? "")).length;
           if (fails.length > cut) return false; // batch failed recently for another reason → synchronous call (still bound by the sync limit below)
@@ -670,14 +674,21 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       }
 
       async function paidCall(maxOut: number): Promise<{ call: CallInfo; data?: T; error?: AppError; raw?: unknown }> {
+        // AI Resource Manager: SHADOW chỉ ghi quyết định dự kiến; ENFORCE (theo nhóm) hoãn/chặn trước khi giữ chỗ (không tốn tiền).
+        const rm = await gate({ orgId: input.orgId, agentId: input.config.agent_id, purpose: input.toolName, taskId: input.taskId, provider: route.provider, model: route.model,
+          kind: "text", estCostVnd: estimate(maxOut), idempotencyKey: rh, batch: input.batch }).catch(async (e) => {
+          await withOrg(ctx, (c) => ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "blocked", escalated, request_hash: rh, error_code: (e as AppError).code ?? "RM_BLOCK" }));
+          throw e;
+        });
         const reservationId: string = await withOrg(ctx, async (c) =>
           (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [
-            ["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], input.campaignId ? [`ai:campaign:${input.campaignId}:month`] : [], estimate(maxOut),
+            ["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], [...(input.campaignId ? [`ai:campaign:${input.campaignId}:month`] : []), ...(rm?.extraScopes ?? [])], estimate(maxOut),
           ])).rows[0].id,
         ).catch(async (e) => {
           await withOrg(ctx, (c) => ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "blocked", escalated, request_hash: rh, error_code: String((e as Error).message).split(":")[0] }));
           throw e;
         });
+        await linkReservation(input.orgId, rm?.id, reservationId);
         const started = Date.now();
         let settled = false;
         try {

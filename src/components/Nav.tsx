@@ -41,6 +41,7 @@ export const NAV = [
   { href: "/automation", label: "Workflow", icon: I.flow },
   { href: "/quality", label: "Chất lượng & hiệu quả", icon: I.clip },
   { href: "/analytics/cost", label: "Ngân sách & chi phí", icon: I.chart },
+  { href: "/ai-resources", label: "Tài nguyên AI", icon: I.chart },
   { href: "/knowledge", label: "Kho kiến thức", icon: I.book },
   { href: "/more", label: "Thêm", icon: I.more },
 ];
