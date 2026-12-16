@@ -70,7 +70,7 @@ export async function saveVersion(c: PoolClient, orgId: string, docId: string, d
   const f = await factsFor(c, parsed.meta.sku ?? d.sku ?? null);
   const fmt = Object.values(FORMATS).find((x) => x.w === parsed.width && x.h === parsed.height) ?? null;
   const checks = await runCodeChecks({ png: r.png, doc: parsed, report: r.report, fidelity, facts: f.text, allowedNumbers: [f.hotline ?? "", `${parsed.width}`, `${parsed.height}`],
-    expectedFormat: fmt ? { w: fmt.w, h: fmt.h } : null, logo: { min_width_px: kit?.spec.logo.min_width_px ?? 140, clear_space_ratio: kit?.spec.logo.clear_space_ratio ?? 0.25 }, brandOfficial: brandColors(kit).official });
+    expectedFormat: fmt ? { w: fmt.w, h: fmt.h } : null, logo: { min_width_px: kit?.spec.logo.min_width_px ?? 140, clear_space_ratio: kit?.spec.logo.clear_space_ratio ?? 0.25 }, brandOfficial: brandColors(kit, parsed.meta.sku ?? d.sku ?? null).official });
   const stored = await putBytes(c, orgId, r.png, "image/png", s.storage, s.db_storage_cap_mb);
   const version = Number(d.current_version) + 1;
   const tpl = parsed.template_id ? TEMPLATE_BY_ID[parsed.template_id] : null;
@@ -108,7 +108,7 @@ export async function saveVersion(c: PoolClient, orgId: string, docId: string, d
 /** Tạo thiết kế từ concept ở một khổ (template tự tính lại bố cục theo tỉ lệ). */
 export async function createDesign(c: PoolClient, orgId: string, i: { ctx: DesignContext; brief: BriefT; concept: ConceptT; conceptIndex: number; briefId: string | null; width: number; height: number; skills: Record<string, string>; batchId?: string | null; model?: string | null; aiBackground?: { asset_id: string; provider: string; model: string } | null }) {
   const kit = await loadBrandKit(c);
-  const col = brandColors(kit);
+  const col = brandColors(kit, i.ctx.sku);
   const content = contentFor(i.ctx, i.brief, i.concept);
   if (i.aiBackground) { content.background_asset_id = i.aiBackground.asset_id; content.background_is_ai = true; }
   const doc = DesignDoc.parse(buildDoc(i.concept.template_id, i.width, i.height, content, { styleId: i.concept.style_id, brand: { dark: col.dark, accent: col.accent }, sku: i.ctx.sku, channel: i.ctx.channel, conceptId: `C${i.conceptIndex + 1}`, briefId: i.briefId, safeArea: kit?.spec.safe_area_ratio }));

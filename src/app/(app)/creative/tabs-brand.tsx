@@ -102,8 +102,10 @@ export async function BrandTab({ u, perm }: { u: U; perm: Perm }) {
               <p className="muted" style={{ fontSize: 12 }}>{d.kit.spec.logo.note} Rộng tối thiểu {d.kit.spec.logo.min_width_px}px; khoảng trống ≥ {Math.round(d.kit.spec.logo.clear_space_ratio * 100)}% chiều cao logo.</p>
             </div>
             <dl className="kv">
-              <dt>Màu dựng ảnh</dt><dd><span className="row" style={{ gap: 4 }}><span style={{ width: 18, height: 18, background: col.dark, display: "inline-block", borderRadius: 4 }} /> {col.dark} <span style={{ width: 18, height: 18, background: col.accent, display: "inline-block", borderRadius: 4 }} /> {col.accent}</span>{col.official ? "Chính thức" : "Tạm: lấy mẫu từ tệp logo (chưa có bảng màu chính thức)"}</dd>
-              <dt>Màu tham chiếu SP</dt><dd>{d.kit.spec.colors.product_reference.map((r) => `${r.ral} (${r.applies_to}) — ${r.hex ?? "chưa có HEX chính thức"}`).join("; ")}</dd>
+              <dt>Màu dựng ảnh</dt><dd><span className="row" style={{ gap: 4 }}><span style={{ width: 18, height: 18, background: col.dark, display: "inline-block", borderRadius: 4 }} /> {col.dark} <span style={{ width: 18, height: 18, background: col.accent, display: "inline-block", borderRadius: 4 }} /> {col.accent}</span>{col.official ? "Chính thức" : d.kit.spec.colors.product_lines?.length ? (d.kit.status === "active" ? "Ảnh có SKU dùng màu nhấn theo dòng sản phẩm; ảnh không có SKU dùng màu lấy mẫu từ logo" : "Bảng màu theo dòng sản phẩm chờ duyệt") : "Tạm: lấy mẫu từ tệp logo (chưa có bảng màu chính thức)"}</dd>
+              <dt>Màu theo dòng SP</dt><dd>{d.kit.spec.colors.product_lines?.length
+                ? <ul className="list">{d.kit.spec.colors.product_lines.map((l) => <li key={l.sku_prefix}><span className="row" style={{ gap: 6 }}><span style={{ width: 18, height: 18, background: l.hex, display: "inline-block", borderRadius: 4 }} /> <b>{l.line}</b> · {l.ral} · mã {l.sku_prefix}* · {l.hex}</span><div className="muted" style={{ fontSize: 11 }}>{l.hex_source}</div></li>)}</ul>
+                : d.kit.spec.colors.product_reference.map((r) => `${r.ral} (${r.applies_to}) — ${r.hex ?? "chưa có HEX chính thức"}`).join("; ")}</dd>
               <dt>Chữ</dt><dd>{d.kit.spec.typography.family} · {d.kit.spec.typography.license}</dd>
               <dt>Giọng</dt><dd>{d.kit.spec.tone}</dd>
               <dt>CTA</dt><dd>{d.kit.spec.cta.join(" / ")}</dd>

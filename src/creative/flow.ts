@@ -165,7 +165,7 @@ export async function docFromAsset(ctx: Ctx, assetId: string, o: { headline?: st
     if (!a || !a.width || !a.height) throw new AppError("NOT_FOUND", "Không tìm thấy ảnh");
     const k = Math.min(1, (o.maxEdge ?? 2048) / Math.max(a.width, a.height));
     const W = Math.max(320, Math.round(a.width * k)), H = Math.max(320, Math.round(a.height * k));
-    const col = brandColors(await loadBrandKit(c));
+    const col = brandColors(await loadBrandKit(c), a.product_codes?.[0] ?? null);
     const doc = DesignDoc.parse(buildDoc("photo-edit", W, H, { headline: o.headline ?? "", cta: o.cta ?? null, background_asset_id: a.id }, { brand: { dark: col.dark, accent: col.accent }, sku: a.product_codes?.[0] ?? null }));
     const docId = (await c.query("insert into kmc.creative_docs (org_id, title, template_id, style_id, sku, width, height, source_asset_id) values ($1,$2,'photo-edit',$3,$4,$5,$6,$7) returning id",
       [ctx.orgId, `Sửa: ${a.title}`.slice(0, 80), doc.style_id, a.product_codes?.[0] ?? null, W, H, a.id])).rows[0].id as string;
