@@ -50,9 +50,10 @@ export async function checkHealth(c: PoolClient, now: Date): Promise<HealthIssue
   const dl = (await c.query("select count(*)::int n, string_agg(distinct source_type, ', ') src from kmc.dead_letters where created_at > now() - interval '24 hours' and replayed_at is null")).rows[0];
   if (dl.n > 0) out.push({ check: "dead_letter", key: `health:dead_letter:${day}`, text: `${dl.n} mục thất bại hẳn trong 24h (${dl.src}) — xem Cài đặt → Hàng lỗi để chạy lại`, fixed: 0, needs_ceo: true });
 
-  // 6. Tỉ lệ lỗi gọi AI 24h > 20% (ít nhất 5 lần gọi thật).
+  // 6. Tỉ lệ lỗi gọi AI 24h > 20% (ít nhất 5 lần gọi thật). 'tokens_not_reported' = lượt gói Max chạy xong nhưng không báo token, KHÔNG phải lỗi
+  //    (dòng cũ trước 15/12/2026; sổ append-only nên không sửa dữ liệu). Báo nhầm thật: "Lỗi gọi AI 24/72" ngày 15/12/2026.
   const ai = (await c.query(`select count(*) filter (where mode not in ('cache_hit','blocked'))::int n,
-                                    count(*) filter (where error_code is not null and mode <> 'blocked')::int bad
+                                    count(*) filter (where error_code is not null and error_code <> 'tokens_not_reported' and mode <> 'blocked')::int bad
                                from kmc.llm_calls where created_at > now() - interval '24 hours'`)).rows[0];
   if (ai.n >= 5 && ai.bad / ai.n > 0.2) out.push({ check: "ai_errors", key: `health:ai_errors:${day}`, text: `Lỗi gọi AI ${ai.bad}/${ai.n} lần trong 24h (> 20%)`, fixed: 0, needs_ceo: true });
 

@@ -13,6 +13,7 @@ import { changeLeadStage, pickSalesOwner } from "@/core/leads";
 import { normalizeProvince } from "@/core/dealer/provinces";
 import { normalizePhone } from "@/core/dealer/normalize";
 import { runAction, str, num, dec, safeBack } from "./run";
+import { rescoreOne } from "@/crm/customers";
 
 // ------------------------------------------------------------------ content
 export async function saveVersionAction(f: FormData) {
@@ -231,6 +232,16 @@ export async function createLeadAction(f: FormData) {
   const u = await requireAction("lead.create");
   return runAction("/crm/leads", async () => {
     const province = normalizeProvince(str(f, "province", 80));
+    // Chống trùng hồ sơ (CRM 15/12/2026): cùng số điện thoại đã có hồ sơ chưa gộp → không tạo mới, mở hồ sơ cũ (nếu được quyền xem).
+    const ph = normalizePhone(str(f, "phone", 30));
+    if (ph) {
+      const dup = await db(u, async (c) => (await c.query(
+        "select id, sales_owner from kmc.leads where contact_phone = $1 and merged_into is null order by created_at limit 1", [ph])).rows[0]);
+      if (dup) {
+        if (u.role === "sales" && dup.sales_owner !== u.userId) throw new AppError("DUPLICATE", "Số điện thoại này đã có hồ sơ do người khác phụ trách — báo quản lý kinh doanh để giao lại", 409);
+        return { msg: "Số điện thoại đã có hồ sơ — mở hồ sơ hiện có, không tạo trùng", to: `/crm/leads/${dup.id}` };
+      }
+    }
     const id = await db(u, async (c) => {
       const l = (await c.query(
         `insert into kmc.leads (org_id, contact_name, contact_phone, contact_email, need, product_interest, province, lead_type, source, consent_state, company_id)
@@ -254,8 +265,12 @@ export async function createLeadAction(f: FormData) {
 export async function leadStageAction(f: FormData) {
   const u = await requireAction("lead.stage");
   const id = str(f, "id", 40);
-  return runAction(`/crm/leads/${id}`, async () => {
-    const r = await db(u, (c) => changeLeadStage(c, { userId: u.userId, role: u.role, orgId: u.orgId }, id, str(f, "to", 20), str(f, "note", 1000)));
+  return runAction(safeBack(f, `/crm/leads/${id}`), async () => {
+    const r = await db(u, async (c) => {
+      const x = await changeLeadStage(c, { userId: u.userId, role: u.role, orgId: u.orgId }, id, str(f, "to", 20), str(f, "note", 1000));
+      await rescoreOne(c, id);   // CRM 15/12/2026: điểm khách cập nhật ngay theo giai đoạn mới
+      return x;
+    });
     return `Đã chuyển ${r.from} → ${r.to}`;
   }, u);
 }
@@ -263,7 +278,7 @@ export async function leadStageAction(f: FormData) {
 export async function leadNoteAction(f: FormData) {
   const u = await requireAction("lead.stage");
   const id = str(f, "id", 40);
-  return runAction(`/crm/leads/${id}`, async () => {
+  return runAction(safeBack(f, `/crm/leads/${id}`), async () => {
     await db(u, async (c) => {
       const l = (await c.query("select sales_owner from kmc.leads where id = $1", [id])).rows[0];
       if (u.role === "sales" && l?.sales_owner !== u.userId) throw new AppError("FORBIDDEN", "Lead này không được giao cho bạn", 403);

@@ -1,0 +1,312 @@
+/* AI Video Studio — kiểm thử phần thuần (kịch bản, ghép cảnh, dựng, QA, chữ ký) và luồng DB đầy đủ:
+   tư liệu → phân tích → kịch bản → render → QA → CEO duyệt → bản xuất; chặn số liệu lạ, tư liệu không quyền, dừng khẩn cấp. */
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { withOrg, closePool } from "@/lib/db";
+import { resetDb, makeUser, asDefiner } from "./helpers";
+import { decideApproval } from "@/core/approvals";
+import { TEMPLATES } from "@/video/templates";
+import { brandBoard, checkScript, assembleStoryboard, specRows, checkStoryboard, type VideoScript } from "@/video/planner";
+import { pickShots, type ShotCandidate } from "@/video/matcher";
+import { compileProject, loadKit } from "@/video/compose";
+import { groupWords } from "@/video/captions";
+import { scoreVideo, type RenderMetrics } from "@/video/qa";
+import { signGet, signUpload, verify } from "@/video/sign";
+import { createVideo, specHashOf } from "@/video/store";
+import { workerAction } from "@/video/worker_api";
+import { wordTimes } from "@/video/worker/tts";
+import type { MesProduct } from "@/agents/technical";
+import type { Storyboard } from "@/video/storyboard";
+
+const MES: MesProduct = {
+  code: "F120-KV15S2LZ", group_code: "F120", group_name: "F120", sales_name: "KAVIX F120 2x1.5", description: null, brand: "KAVIX", spec_version: 1, spec_status: "RELEASED",
+  released_at: "2026-12-01", synced_at: "2026-12-14", results: {},
+  spec: { cores: 2, conductor_mat: "BC", wire_count: 30, wire_dia_mm: 0.25, insulation: "SIL", ins_thickness_mm: 0.6, shield: true, drain_wires: 8, sheath: "LSZH", sheath_thickness_mm: 0.8, sheath_color: "RAL 2004", m_per_pack: 500, pack_type: "Bobin gỗ" },
+};
+const FACTS = [{ code: "CLM-TEST-IEC", statement: "Mẫu cáp đạt IEC 60331-21:1999 tại Quatest 1: 750 °C, 120 phút." }];
+
+const brandScript = (over: Partial<VideoScript> = {}): VideoScript => ({
+  title: "KAVIX – nhà máy BMT", angle: "năng lực",
+  beats: [
+    { role: "intro", vars: { kicker: "Nhà máy BMT", title: "Cáp chống cháy sản xuất trong nước", sub: "Dây chuyền bọc cáp tại nhà máy" }, voice: "Cáp chống cháy KAVIX sản xuất tại nhà máy BMT.", claim_codes: [] },
+    { role: "capability", vars: { kicker: "Dây chuyền", title: "Bọc cách điện silicone", sub: "Kiểm soát từng công đoạn" }, voice: "Từng lớp được kiểm soát trên dây chuyền.", claim_codes: [] },
+    { role: "capability", vars: { kicker: "Công đoạn", title: "Bọc vỏ LSZH", sub: "Ít khói, không halogen" }, voice: "Vỏ ít khói không halogen.", claim_codes: [] },
+    { role: "people", vars: { kicker: "Đội ngũ", title: "Kỹ thuật viên BMT", sub: "Theo dõi thông số máy" }, voice: "Kỹ thuật viên theo dõi thông số.", claim_codes: [] },
+    { role: "cta", vars: { headline: "Cáp chống cháy KAVIX", cta: "Nhắn tin để nhận báo giá", contact: "kavix.vn" }, voice: "", claim_codes: [] },
+  ],
+  alt_hooks: [{ role: "intro", vars: { kicker: "Made in Việt Nam", title: "Cáp tín hiệu chống cháy KAVIX", sub: "Sản xuất tại nhà máy BMT" }, voice: "", claim_codes: [] }],
+  alt_ctas: [], ...over,
+});
+const shot = (id: string, tags: string[], q = 80, kind: "video" | "image" = "image"): ShotCandidate => ({
+  asset_id: `a-${id}`, shot_id: `s-${id}`, path: `assets/media/${id}.jpg`, kind, t_start: 0, t_end: 0, tags, product_codes: [], quality: q, used_count: 0, rights: "owned", approved: true,
+});
+const METRICS = (o: Partial<RenderMetrics> = {}): RenderMetrics => ({
+  probe: { width: 1080, height: 1920, fps: 30, duration: 20, vcodec: "h264", acodec: "aac", bytes: 9_000_000 },
+  loudness: { i: -16.2, tp: -2.1 }, black: [], freeze: [], check: { errors: 0, warnings: 3, safeZone: 0, textFloor: 0, contrast: 0 }, render_ms: 60_000, ...o,
+});
+
+describe("Kịch bản & số liệu", () => {
+  it("kịch bản đúng template, không số lạ → qua", () => {
+    expect(checkScript(TEMPLATES.brand, brandScript(), FACTS, { contact: "kavix.vn" }).problems).toEqual([]);
+  });
+  it("số không có trong claim của cảnh → chặn (kể cả số có ở claim khác cảnh)", () => {
+    const s = brandScript();
+    s.beats[1] = { ...s.beats[1], vars: { ...s.beats[1].vars, sub: "Chịu 950 °C trong 180 phút" } };
+    const r = checkScript(TEMPLATES.brand, s, FACTS);
+    expect(r.unverifiedNumbers).toEqual(expect.arrayContaining(["950", "180"]));
+    s.beats[1] = { ...s.beats[1], vars: { ...s.beats[1].vars, sub: "Đạt 750 °C, 120 phút" } };
+    expect(checkScript(TEMPLATES.brand, s, FACTS).unverifiedNumbers).toEqual(["750", "120"]);   // chưa gắn claim
+    s.beats[1].claim_codes = ["CLM-TEST-IEC"];
+    expect(checkScript(TEMPLATES.brand, s, FACTS).unverifiedNumbers).toEqual([]);
+  });
+  it("cảnh needs_claims không gắn claim, thiếu cảnh, chữ quá dài, từ tuyệt đối → báo lỗi", () => {
+    const t = TEMPLATES.testing;
+    const s: VideoScript = { title: "Thử lửa", angle: "", alt_hooks: [], alt_ctas: [], beats: [
+      { role: "intro", vars: { kicker: "Thử nghiệm", title: "Cáp KAVIX trong lửa", sub: "Phép thử chống cháy tốt nhất" }, voice: "", claim_codes: [] },
+      { role: "result", vars: { standard: "IEC 60331-21", condition: "750 °C · 120 phút", verdict: "Đạt", lab: "Quatest 1" }, voice: "", claim_codes: [] },
+      { role: "cta", vars: { headline: "x".repeat(70), cta: "Nhắn tin", contact: "kavix.vn" }, voice: "", claim_codes: [] },
+    ] };
+    const p = checkScript(t, s, FACTS).problems.join(" | ");
+    expect(p).toMatch(/Thiếu cảnh "method"/);
+    expect(p).toMatch(/Cảnh cần claim nhưng không gắn: result/);
+    expect(p).toMatch(/headline dài 70/);
+    expect(p).toMatch(/từ tuyệt đối/);
+  });
+  it("bảng thông số lấy thẳng từ MES; cỡ ruột đang chờ chốt thì không nêu số sợi", () => {
+    expect(specRows(MES)).toEqual([["Số lõi", "2"], ["Ruột dẫn", "Đồng trần 30 × Ø0,25 mm"], ["Cách điện", "Cao su silicone 0,6 mm"], ["Chống nhiễu", "Băng AL/PET + dây thoát nhiễu"], ["Vỏ", "LSZH 0,8 mm, RAL 2004"], ["Đóng gói", "500 m/Bobin gỗ"]]);
+    const hold = { ...MES, spec: { ...MES.spec, core_code: "M0.75", wire_count: 16, wire_dia_mm: 0.24 } };
+    expect(specRows(hold)[1]).toEqual(["Ruột dẫn", "Đồng trần"]);
+    expect(specRows({ ...MES, spec_status: "DRAFT" })).toEqual([]);
+  });
+});
+
+describe("Template", () => {
+  it("khung thời lượng mỗi template khớp tổng thời lượng các cảnh", () => {
+    for (const t of Object.values(TEMPLATES)) {
+      const min = t.slots.filter((s) => !s.optional).reduce((n, s) => n + s.dur[0], 0);
+      const max = t.slots.reduce((n, s) => n + s.dur[1] * (s.repeat ?? 1), 0);
+      expect(min, t.id).toBeLessThanOrEqual(t.target_sec[1]);
+      expect(max, t.id).toBeGreaterThanOrEqual(t.target_sec[0]);
+    }
+  });
+});
+
+describe("Ghép cảnh quay & dựng", () => {
+  const pool = [shot("f1", ["nha-may", "toan-canh"]), shot("f2", ["day-chuyen", "nha-may"]), shot("f3", ["day-chuyen", "cong-doan"]), shot("f4", ["boc-vo", "cong-doan"]),
+    shot("p1", ["ky-thuat-vien", "con-nguoi"]), { ...shot("x1", ["nha-may", "toan-canh"], 99), rights: "needs_review" }, { ...shot("x2", ["nha-may"], 99), approved: false }];
+  it("không dùng tư liệu chưa có quyền/chưa duyệt; mỗi cảnh một shot khác nhau", () => {
+    const picks = pickShots([["nha-may", "toan-canh"], ["day-chuyen", "nha-may", "cong-doan"], ["day-chuyen", "nha-may", "cong-doan"], ["ky-thuat-vien"], []], pool, { productCodes: [] });
+    expect(picks.map((p) => p?.shot_id ?? null)).toEqual(["s-f1", "s-f2", "s-f3", "s-p1", null]);
+  });
+  it("A/B: biến thể B đổi hook, cùng dữ kiện; storyboard dựng được, có logo, phụ đề, sfx", () => {
+    const a = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "9:16", shots: pool });
+    const b = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "9:16", variant: "B", shots: pool });
+    expect(a.shortage).toEqual([]);
+    expect(b.storyboard.beats[0].vars.title).toBe("Cáp tín hiệu chống cháy KAVIX");
+    expect(b.storyboard.beats.slice(1).map((x) => x.vars)).toEqual(a.storyboard.beats.slice(1).map((x) => x.vars));
+    expect(specHashOf(a.storyboard)).not.toBe(specHashOf(b.storyboard));
+    const sb = { ...a.storyboard, captions: wordTimes("Cáp chống cháy KAVIX sản xuất tại nhà máy BMT.", 0.25, 3) };
+    const cp = compileProject(sb, loadKit());
+    expect(cp.width).toBe(1080); expect(cp.height).toBe(1920);
+    expect(cp.files["index.html"]).toContain('id="logo-bug"');
+    expect(Object.keys(cp.files)).toEqual(expect.arrayContaining(["index.html", "compositions/card.html", "compositions/cta.html", "compositions/captions.html"]));
+    expect(cp.needs.sfx).toEqual(expect.arrayContaining(["riser", "chime"]));
+    expect(cp.files["index.html"]).not.toMatch(/https?:\/\//);
+    expect(checkStoryboard(a.storyboard, FACTS, { contact: "kavix.vn" }).problems).toEqual([]);
+  });
+  it("thiếu cảnh quay thật → báo thiếu (không thay bằng hình giả)", () => {
+    const r = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "16:9", shots: [] });
+    expect(r.shortage).toEqual(expect.arrayContaining(["intro", "capability", "people"]));
+    expect(r.storyboard.beats.every((b) => !b.media)).toBe(true);
+  });
+  it("phụ đề: nhóm ≤ 6 từ, không chồng thời gian", () => {
+    const g = groupWords(wordTimes("Cáp chống cháy KAVIX sản xuất tại nhà máy BMT, kiểm soát từng công đoạn trên dây chuyền.", 0.3, 5));
+    expect(g.length).toBeGreaterThan(1);
+    for (let i = 1; i < g.length; i++) expect(g[i].start).toBeGreaterThanOrEqual(g[i - 1].end);
+    expect(g.every((x) => x.text.split(" ").length <= 6)).toBe(true);
+  });
+});
+
+describe("QA video", () => {
+  const sb = brandBoard(assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "9:16", shots: [shot("f1", ["nha-may"]), shot("f2", ["day-chuyen"]), shot("f3", ["cong-doan"]), shot("f4", ["day-chuyen"]), shot("p1", ["ky-thuat-vien"])] }).storyboard, "0965 639 719");
+  const ctx = { template: TEMPLATES.brand, unverifiedNumbers: [], contentFails: [], rightsProblems: [], missingClaims: [], realShots: 5 };
+  const withVoice = { ...sb, voice: { path: "assets/audio/voice.mp3", volume: 1 }, captions: wordTimes("Cáp chống cháy KAVIX sản xuất tại nhà máy BMT trong nước.", 0.3, 20) };
+  it("video đủ chuẩn ≥ 90", () => {
+    const r = scoreVideo(withVoice, METRICS({ probe: { ...METRICS().probe, duration: 30 } }), ctx);
+    expect(r.blockers).toEqual([]); expect(r.score).toBeGreaterThanOrEqual(90); expect(r.pass).toBe(true);
+  });
+  it("sai độ phân giải / số chưa xác minh / tư liệu không quyền → trượt dù điểm cao", () => {
+    expect(scoreVideo(withVoice, METRICS({ probe: { ...METRICS().probe, width: 720, height: 1280 } }), ctx).pass).toBe(false);
+    expect(scoreVideo(withVoice, METRICS(), { ...ctx, unverifiedNumbers: ["950"] }).pass).toBe(false);
+    expect(scoreVideo(withVoice, METRICS(), { ...ctx, rightsProblems: ["nhạc"] }).pass).toBe(false);
+  });
+  it("video câm (chưa có giọng đọc/nhạc) không đạt 90", () => {
+    expect(scoreVideo(sb, METRICS({ loudness: null }), ctx).score).toBeLessThan(90);
+  });
+});
+
+describe("URL ký cho worker", () => {
+  const tok = "t".repeat(40);
+  it("đúng chữ ký, hết hạn, sửa đường dẫn/quyền", () => {
+    const g = new URL("http://w" + signGet(tok, "renders/a.mp4", 60, 1_800_000_000_000));
+    expect(verify(tok, "get", "renders/a.mp4", g.searchParams.get("exp")!, g.searchParams.get("sig")!, 1_800_000_000_000)).toBe(true);
+    expect(verify(tok, "get", "renders/b.mp4", g.searchParams.get("exp")!, g.searchParams.get("sig")!, 1_800_000_000_000)).toBe(false);
+    expect(verify(tok, "get", "renders/a.mp4", g.searchParams.get("exp")!, g.searchParams.get("sig")!, 1_800_000_100_000)).toBe(false);
+    const u = new URL("http://w" + signUpload(tok, { rights: "needs_review", approved: false, tags: [], product_codes: [], source: "upload", uploaded_by: "u" }, 60, 1_800_000_000_000));
+    const forged = Buffer.from(JSON.stringify({ rights: "owned", approved: true })).toString("base64url");
+    expect(verify(tok, "put", forged, u.searchParams.get("exp")!, u.searchParams.get("sig")!, 1_800_000_000_000)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------- luồng DB
+let org: string, ceo: string;
+const ctxW = () => ({ orgId: org, actor: "agent:A01", role: "kmc_worker" as const });
+const hex = (n: number) => n.toString(16).padStart(64, "0");
+
+async function addAsset(n: number, tags: string[], rights = "owned", approved = true) {
+  const a = await workerAction(org, "asset", { kind: "image", title: `anh-${n}.jpg`, sha256: hex(n), mime_type: "image/jpeg", size_bytes: 1000, storage_path: `media/${hex(n)}.jpg`, source: "upload", rights, approved, tags }) as { id: string; analyze_job: string };
+  const claim = await workerAction(org, "claim", { worker: "test", kinds: ["analyze"] }) as { job: { id: string } };
+  await workerAction(org, "analysis", { job_id: claim.job.id, analyzer_version: 1, probe: { width: 1600, height: 1200, duration: 0 }, shots: [{ idx: 0, t_start: 0, t_end: 0, quality: 90, usable: true, metrics: {} }] });
+  return a.id;
+}
+
+describe("Luồng đầy đủ trên DB", () => {
+  beforeAll(async () => {
+    org = await resetDb();
+    ceo = await makeUser(org, "ceo-video@test.vn", "ceo");
+    await asDefiner(async (c) => {
+      await c.query("insert into kmc.mes_products (org_id, code, brand, spec_version, spec_status, released_at, spec, source_ref) values ($1,$2,'KAVIX',1,'RELEASED',now(),$3,'test')", [org, MES.code, JSON.stringify(MES.spec)]);
+      await c.query("insert into kmc.claims (org_id, code, claim_type, statement, evidence_ref, status, submitted_by, reviewer_id, reviewed_at) values ($1,'CLM-TEST-IEC','test_result',$2,'phiếu test','approved','test',$3,now())", [org, FACTS[0].statement, ceo]);
+      // Migration chèn cài đặt cho tổ chức đã có (prod); DB thử tạo tổ chức sau migration nên chèn ở đây.
+      await c.query("insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'video_studio','{\"daily_max_videos\": 3, \"cta_contact\": \"kavix.vn\", \"hotline\": \"0965 639 719\"}','draft','test')", [org]);
+    });
+  });
+  afterAll(async () => { await closePool(); });
+
+  it("tư liệu: phân tích một lần (cache theo sha256), tải lại cùng tệp không tạo mới", async () => {
+    const id = await addAsset(1, ["nha-may", "toan-canh"]);
+    const again = await workerAction(org, "asset", { kind: "image", title: "trùng.jpg", sha256: hex(1), mime_type: "image/jpeg", size_bytes: 1000, storage_path: `media/${hex(1)}.jpg`, source: "upload" }) as { id: string; created: boolean; analyze_job: string | null };
+    expect(again).toMatchObject({ id, created: false, analyze_job: null });
+    const a = await withOrg(ctxW(), async (c) => (await c.query("select status, analysis_version, analyzed_sha256 = sha256 ok from kmc.media_assets where id = $1", [id])).rows[0]);
+    expect(a).toEqual({ status: "ready", analysis_version: 1, ok: true });
+    for (const [n, t] of [[2, ["day-chuyen", "nha-may"]], [3, ["cong-doan", "day-chuyen"]], [4, ["boc-vo", "cong-doan"]], [5, ["ky-thuat-vien", "con-nguoi"]]] as [number, string[]][]) await addAsset(n, t);
+  });
+
+  it("số liệu chưa duyệt → không tạo video, không tạo việc render", async () => {
+    const s = brandScript(); s.beats[1].vars.sub = "Chịu lửa 950 °C";
+    const r = await withOrg(ctxW(), (c) => createVideo(c, org, "agent:A01", { template_id: "brand", mode: "auto", script: s }));
+    expect(r.status).toBe("blocked");
+    expect(r.problems.join(" ")).toMatch(/950/);
+    expect(Number((await withOrg(ctxW(), (c) => c.query("select count(*) n from kmc.video_jobs where kind = 'render'"))).rows[0].n)).toBe(0);
+  });
+
+  it("tạo → render → QA → CEO duyệt → bản xuất đăng tay (không gọi Facebook)", async () => {
+    const r = await withOrg(ctxW(), (c) => createVideo(c, org, "agent:A01", { template_id: "brand", mode: "auto", script: brandScript(), aspects: ["9:16", "16:9"], variants: 2 }));
+    expect(r.problems).toEqual([]);
+    expect(r.status).toBe("queued");
+    expect(r.jobs!.length).toBe(4);
+    // gọi lại cùng việc (worker/agent thử lại) không tạo việc trùng cho cùng phiên bản
+    for (let i = 0; i < 4; i++) {
+      const got = await workerAction(org, "claim", { worker: "test", kinds: ["render"] }) as { job: { id: string; storyboard: { aspect: "9:16" | "16:9" } }; media: { project_path: string }[] };
+      expect(got.media.length).toBeGreaterThanOrEqual(4);
+      const [w, h] = got.job.storyboard.aspect === "9:16" ? [1080, 1920] : [1920, 1080];
+      const hb = await workerAction(org, "heartbeat", { job_id: got.job.id, progress: { step: "render" } }) as { ok: boolean };
+      expect(hb.ok).toBe(true);
+      await workerAction(org, "complete", { job_id: got.job.id, output_path: `renders/x${i}.mp4`, output_sha256: hex(100 + i), output_bytes: 5_000_000, metrics: METRICS({ probe: { ...METRICS().probe, width: w, height: h, duration: 21 } }) });
+    }
+    const jobs = (await withOrg(ctxW(), (c) => c.query("select qa_score, qa from kmc.video_jobs where content_item_id = $1", [r.item_id]))).rows;
+    // Chưa có giọng đọc → video không đạt 90 → không gửi CEO (đúng quy định "không đạt QA thì không trình duyệt")
+    expect(jobs.every((j) => j.qa_score < 90 || j.qa.pass)).toBe(true);
+    const ap = (await withOrg(ctxW(), (c) => c.query("select id, artifact_hash, scope from kmc.approvals where target_id = $1", [r.item_id]))).rows;
+    const qa = (await withOrg(ctxW(), (c) => c.query("select verdict from kmc.qa_checks where artifact_ref = $1 and artifact_type = 'video_render'", [r.version_id]))).rows[0];
+    if (jobs.every((j) => j.qa.pass)) {
+      expect(qa.verdict).toBe("pass");
+      expect(ap.length).toBe(1);
+      await withOrg({ orgId: org, actor: `user:${ceo}`, role: "kmc_web" }, (c) => decideApproval(c, { userId: ceo, role: "ceo", orgId: org }, ap[0].id, "approved", "", ap[0].artifact_hash));
+      const pubs = (await withOrg(ctxW(), (c) => c.query("select environment, status from kmc.publications where content_item_id = $1", [r.item_id]))).rows;
+      expect(pubs.length).toBe(4);
+      expect(pubs.every((p) => p.environment === "manual_export" && p.status === "approved")).toBe(true);
+    } else {
+      expect(qa.verdict).toBe("fail");
+      expect(ap.length).toBe(0);
+    }
+  });
+
+  it("video có giọng đọc + phụ đề đạt QA → tự gửi CEO duyệt; duyệt → bản xuất, không gọi Facebook", async () => {
+    const r = await withOrg(ctxW(), (c) => createVideo(c, org, "agent:A01", { template_id: "brand", mode: "creative", storyboards: [{
+      ...assembleStoryboard(TEMPLATES.brand, brandScript({ title: "Bản có lời" }), { aspect: "9:16", shots: [] }).storyboard, beats: [] }] }));
+    expect(r.status).toBe("blocked"); // storyboard rỗng → sai cấu trúc
+    // Storyboard Creative Mode hợp lệ, có lời + phụ đề (worker tạo khi có FPT.AI)
+    const pool = await withOrg(ctxW(), async (c) => (await import("@/video/store")).loadShotPool(c));
+    const other = brandScript({ title: "Bản có lời" });
+    other.beats = other.beats.map((b, i) => ({ ...b, vars: Object.fromEntries(Object.entries(b.vars).map(([k, v]) => [k, `${["Xưởng", "Máy", "Lớp", "Người", "Liên hệ"][i]} ${v}`.slice(0, 36)])), voice: b.voice ? `Phần ${["một", "hai", "ba", "bốn"][i]}: ${b.voice}` : "" }));
+    const base = assembleStoryboard(TEMPLATES.brand, other, { aspect: "9:16", shots: pool }).storyboard;
+    const sb = { ...base, voice: { path: "assets/audio/voice.mp3", volume: 1 }, captions: wordTimes(base.beats.map((b) => b.voice).join(" "), 0.3, 18) };
+    const r2 = await withOrg(ctxW(), (c) => createVideo(c, org, "agent:A01", { template_id: "brand", mode: "creative", storyboards: [sb] }));
+    expect(r2.problems).toEqual([]);
+    const got = await workerAction(org, "claim", { worker: "test", kinds: ["render"] }) as { job: { id: string } };
+    const qa = await workerAction(org, "complete", { job_id: got.job.id, output_path: "renders/voice.mp4", output_sha256: hex(200), output_bytes: 6_000_000, cost_vnd: 0, metrics: METRICS({ probe: { ...METRICS().probe, duration: 21 } }) }) as { score: number; pass: boolean };
+    expect(qa.pass).toBe(true);
+    const ap = (await withOrg(ctxW(), (c) => c.query("select id, artifact_hash, scope from kmc.approvals where target_id = $1", [r2.item_id]))).rows;
+    expect(ap.length).toBe(1);
+    expect(ap[0].scope.kind).toBe("video");
+    await withOrg({ orgId: org, actor: `user:${ceo}`, role: "kmc_web" }, (c) => decideApproval(c, { userId: ceo, role: "ceo", orgId: org }, ap[0].id, "approved", "", ap[0].artifact_hash));
+    const pubs = (await withOrg(ctxW(), (c) => c.query("select environment, status, channel from kmc.publications where content_item_id = $1", [r2.item_id]))).rows;
+    expect(pubs).toEqual([{ environment: "manual_export", status: "approved", channel: "facebook" }]);
+    // Kết quả đã duyệt không sửa được
+    await expect(asDefiner((c) => c.query("update kmc.video_jobs set output_sha256 = $2 where id = $1", [got.job.id, hex(201)]))).rejects.toThrow(/VIDEO_JOB_IMMUTABLE/);
+  });
+
+  it("CEO 15/12: bật đăng Fanpage → duyệt xếp outbox đăng bản điểm cao nhất; hotline + cảnh kết có trong storyboard", async () => {
+    await asDefiner((c) => c.query("update kmc.org_settings set value = value || '{\"publish_facebook\": true, \"daily_max_videos\": 10}' where key = 'video_studio'"));
+    const fbScript = { ...brandScript({ title: "Đăng Fanpage" }), caption: "Cáp KAVIX sản xuất tại nhà máy BMT." };
+    fbScript.beats = fbScript.beats.map((b, i) => ({ ...b, vars: Object.fromEntries(Object.entries(b.vars).map(([k, v]) => [k, `${["Fanpage", "Dây", "Ca", "Đội", "Gọi"][i] ?? ""} ${v}`.slice(0, 36)])) }));
+    const r = await withOrg(ctxW(), (c) => createVideo(c, org, "agent:A01", { template_id: "brand", mode: "auto", aspects: ["9:16"], script: fbScript }));
+    expect(r.problems).toEqual([]);
+    expect(r.status).toBe("queued");
+    const job = await workerAction(org, "claim", { worker: "test", kinds: ["render"] }) as { job: { id: string; storyboard: Storyboard } };
+    expect(job.job.storyboard.hotline).toBe("0965 639 719");
+    expect(job.job.storyboard.beats.find((b) => b.scene === "cta")!.vars.contact).toContain("0965 639 719");
+    const base = job.job.storyboard;
+    await asDefiner((c) => c.query("update kmc.video_jobs set storyboard = $2 where id = $1", [job.job.id, JSON.stringify({ ...base, voice: { path: "assets/audio/voice.mp3", volume: 1 }, captions: wordTimes(base.beats.map((b) => b.voice).join(" ") || "Cáp KAVIX nhà máy BMT", 0.3, 18) })]));
+    const qa = await workerAction(org, "complete", { job_id: job.job.id, output_path: "renders/fb.mp4", output_sha256: hex(300), output_bytes: 6_000_000, cost_vnd: 0, metrics: METRICS({ probe: { ...METRICS().probe, duration: 21 } }) }) as { pass: boolean; blockers: string[] };
+    expect(qa.blockers).toEqual([]);
+    const ap = (await withOrg(ctxW(), (c) => c.query("select id, artifact_hash from kmc.approvals where target_id = $1", [r.item_id]))).rows[0];
+    await withOrg({ orgId: org, actor: `user:${ceo}`, role: "kmc_web" }, (c) => decideApproval(c, { userId: ceo, role: "ceo", orgId: org }, ap.id, "approved", "", ap.artifact_hash));
+    const ob = (await withOrg(ctxW(), (c) => c.query("select action_type, status, payload, scope from kmc.outbox where target_id = $1", [r.item_id]))).rows;
+    expect(ob).toMatchObject([{ action_type: "publish_social", status: "pending", payload: { kind: "video", job_id: job.job.id, sha256: hex(300) }, scope: { channel: "social", env: "production" } }]);
+    const pubs = (await withOrg(ctxW(), (c) => c.query("select environment, status from kmc.publications where content_item_id = $1 order by environment", [r.item_id]))).rows;
+    expect(pubs).toEqual([{ environment: "manual_export", status: "approved" }, { environment: "production", status: "scheduled" }]);
+    const v = (await withOrg(ctxW(), (c) => c.query("select meta->'video'->>'caption' cap from kmc.content_versions where content_item_id = $1", [r.item_id]))).rows[0];
+    expect(v.cap).toContain("📞 Hotline/Zalo: 0965 639 719");
+    await asDefiner((c) => c.query("update kmc.org_settings set value = value || '{\"publish_facebook\": false, \"daily_max_videos\": 3}' where key = 'video_studio'"));
+  });
+
+  it("chưa cài hotline → không dựng video; lịch tự động giao A01 đúng 1 video/ngày", async () => {
+    await asDefiner((c) => c.query("update kmc.org_settings set value = value - 'hotline' where key = 'video_studio'"));
+    const r = await withOrg(ctxW(), (c) => createVideo(c, org, "agent:A01", { template_id: "brand", mode: "auto", script: brandScript({ title: "Không hotline" }) }));
+    expect(r.problems.join(" ")).toMatch(/hotline/);
+    await asDefiner((c) => c.query("update kmc.org_settings set value = value || '{\"hotline\": \"0965 639 719\", \"auto_mode\": true}' where key = 'video_studio'"));
+    const { videoAutoTick, addBrief } = await import("@/video/auto");
+    const tue9 = new Date("2026-12-15T02:00:00Z"); // thứ Ba 09:00 giờ VN
+    await withOrg(ctxW(), (c) => addBrief(c, org, "agent:A01", { template_id: "brand", topic: "Năng lực nhà máy BMT tháng 12" }));
+    expect(await withOrg(ctxW(), (c) => videoAutoTick(c, org, new Date("2026-12-15T00:30:00Z")))).toBe(0); // 07:30 chưa tới giờ
+    expect(await withOrg(ctxW(), (c) => videoAutoTick(c, org, new Date("2026-12-16T02:00:00Z")))).toBe(0); // thứ Tư không có lịch
+    expect(await withOrg(ctxW(), (c) => videoAutoTick(c, org, tue9))).toBe(1);
+    expect(await withOrg(ctxW(), (c) => videoAutoTick(c, org, tue9))).toBe(0);
+    const t = (await withOrg(ctxW(), (c) => c.query("select input_json from kmc.tasks where idempotency_key like 'video-auto:2026-12-15:%'"))).rows[0];
+    expect(t.input_json).toMatchObject({ template_id: "brand", topic: "Năng lực nhà máy BMT tháng 12", variants: 2 });
+    const plan = await withOrg(ctxW(), async (c) => (await import("@/video/auto")).loadPlan(c));
+    expect(plan[0].status).toBe("created");
+    await asDefiner((c) => c.query("update kmc.org_settings set value = value || '{\"auto_mode\": false}' where key = 'video_studio'"));
+  });
+
+  it("giới hạn video/ngày, dừng khẩn cấp", async () => {
+    await asDefiner((c) => c.query("update kmc.org_settings set value = value || '{\"daily_max_videos\": 2}' where key = 'video_studio'"));
+    const r = await withOrg(ctxW(), (c) => createVideo(c, org, "agent:A01", { template_id: "brand", mode: "auto", script: brandScript({ title: "Thứ ba" }) }));
+    expect(r.status).toBe("blocked");
+    expect(r.problems.join(" ")).toMatch(/Đã đủ 2 video hôm nay/);
+    await asDefiner((c) => c.query("insert into kmc.control_flags (org_id, scope, active, reason, set_by) values ($1,'video',true,'thử', 'test') on conflict (org_id, scope) do update set active = true", [org]));
+    await workerAction(org, "asset", { kind: "image", title: "moi.jpg", sha256: hex(9), mime_type: "image/jpeg", size_bytes: 10, storage_path: `media/${hex(9)}.jpg`, source: "upload" });
+    expect(await workerAction(org, "claim", { worker: "test", kinds: ["analyze"] })).toEqual({ job: null });
+  });
+});

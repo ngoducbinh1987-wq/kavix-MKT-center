@@ -21,7 +21,7 @@ const TASK_TIMEOUT_MS = Number(process.env.TASK_TIMEOUT_MS ?? 5 * 60_000);
 class CancelledError extends Error {}
 
 /** Errors that must not be retried: they need a human (budget, price, config, permissions). */
-const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|OUTPUT_TRUNCATED|USAGE_MISSING|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|EVAL_CAP)/;
+const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|OUTPUT_TRUNCATED|OUTPUT_TOO_LONG_SYNC|PROVIDER_TIMEOUT|USAGE_MISSING|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|EVAL_CAP)/;
 /** Hạn mức NGÀY (cả phòng hoặc một nhân sự) tự mở lại lúc 0 giờ: chờ rồi chạy tiếp, không báo CEO từng việc. */
 export const DAY_CAP = /BUDGET_EXCEEDED:ai:(day|agent:A\d\d:day)/;
 /** 00:02–00:22 giờ Việt Nam kế tiếp (rải ra để không dồn cùng lúc). */

@@ -1,0 +1,42 @@
+<html data-composition-variables='[{"id": "heading", "type": "string", "label": "Tiêu đề bảng", "default": "Thông số", "maxLength": 60}, {"id": "rows", "type": "string", "label": "Các dòng (JSON [[nhãn, giá trị], ...], tối đa 6)", "default": "[]"}, {"id": "source", "type": "string", "label": "Nguồn số liệu", "default": "", "maxLength": 80}, {"id": "dur", "type": "number", "label": "Độ dài cảnh (giây)", "default": 4, "min": 1, "max": 60}]'>
+<body>
+<template>
+  <style>
+    /*@KIT_BASE*/
+    #specs-box { position: absolute; left: 10%; right: 26%; top: 12%; padding: 3.4vmin 3.8vmin; background: var(--k-panel); border-top: 0.9vmin solid var(--k-green); border-radius: 1.4vmin; }
+    @media (orientation: portrait) { #specs-box { left: 12%; right: 18%; top: 21%; padding: 2.8vmin 3vmin; } .specs-row { font-size: 2.9vmin; } }
+    #specs-heading { font-size: 4.6vmin; font-weight: 800; margin-bottom: 1.6vmin; }
+    .specs-row { display: flex; justify-content: space-between; gap: 3vmin; padding: 1.3vmin 0; border-bottom: 0.15vmin solid rgba(255,255,255,0.18); font-size: 3.1vmin; }
+    .specs-row span { white-space: nowrap; }
+    .specs-row b { font-weight: 800; color: var(--k-green); text-align: right; }
+    #specs-source { margin-top: 1.4vmin; font-size: 2.7vmin; color: var(--k-mute); }
+  </style>
+  <div id="root" data-composition-id="specs" data-width="1920" data-height="1080">
+    <div id="specs-box">
+      <div id="specs-heading"></div>
+      <div id="specs-rows"></div>
+      <div id="specs-source"></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const root = document.getElementById("root");
+      const v = window.__hyperframes.getVariables();
+      const set = (sel, val) => { const el = root.querySelector(sel); if (el) el.textContent = val == null ? "" : String(val); return el; };
+      const d = Number(v.dur) || 4;
+      const out = Math.max(0.9, d - 0.35);
+      const tl = gsap.timeline({ paused: true });
+      set("#specs-heading", v.heading); set("#specs-source", v.source);
+      let rows = []; try { rows = JSON.parse(String(v.rows || "[]")); } catch (e) { rows = []; }
+      const box = root.querySelector("#specs-rows");
+      rows.slice(0, 6).forEach((r, i) => { const row = document.createElement("div"); row.className = "specs-row"; const a = document.createElement("span"); a.textContent = String(r[0]); const b = document.createElement("b"); b.textContent = String(r[1]); row.append(a, b); box.appendChild(row); });
+      tl.fromTo("#specs-box", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 0.1);
+      tl.fromTo(root.querySelectorAll(".specs-row"), { opacity: 0, x: -24 }, { opacity: 1, x: 0, duration: 0.3, stagger: 0.18, ease: "power2.out" }, 0.4);
+      tl.to("#specs-box", { opacity: 0, duration: 0.3 }, out);
+      tl.seek(0);
+      window.__timelines["specs"] = tl;
+    })();
+  </script>
+</template>
+</body>
+</html>

@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import { z } from "zod";
 import { withOrg, withSystem, closePool } from "@/lib/db";
 import { resetDb, makeUser, q, ctxOf, drain, fakeServer, approveBudget, type FakeServer } from "./helpers";
-import { coerceToSchema, generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
+import { coerceToSchema, generateStructured, DeferredToBatch, syncOutputLimit, syncTimeoutMs, type AgentConfigRow } from "@/core/ai/gateway";
+import { processBatches } from "@/core/ai/batch";
 import { similarTopic } from "@/core/ai/context";
 import { explainError, resumeAfterReconcile } from "@/core/autonomy";
 import { createWorkflowRun } from "@/core/workflows";
@@ -66,6 +67,72 @@ describe("Gọi AI không tự khóa ngân sách", () => {
     expect(e.code).toBe("OUTPUT_TRUNCATED");
     expect(e.aiCalls.length).toBe(2); // tiền của lần gọi lỗi vẫn thuộc về lượt chạy
     expect((await gen("sau-do")).mode).toBe("real");
+  });
+
+  // Sự cố 15/12/2026 10:36 và 16:48: A04 "Sửa bài theo QA" (bài chuyên gia, trần 26.000 token) — bản Batch bị cắt cụt → gọi đồng bộ
+  // cùng trần, chờ 150 s → tự hủy giữa chừng → khoản giữ chỗ 7.858 đ "chưa rõ chi phí" chặn toàn bộ AI trả phí.
+  it("15/12: lượt gọi đồng bộ không thể viết xong trong thời gian chờ bị từ chối trước khi giữ chỗ (không tốn tiền, không khóa AI)", async () => {
+    const before = await count("kmc.cost_reservations");
+    const e = await generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: await cfg("A04"), instructions: "bai-dai", schema: S, toolName: "content_revision", maxTokens: 26_000, timeoutMs: 150_000 }).catch((x) => x);
+    expect(e.code).toBe("OUTPUT_TOO_LONG_SYNC");
+    expect(seen.length).toBe(0); // không gửi gì tới nhà cung cấp
+    expect(await count("kmc.cost_reservations")).toBe(before);
+    expect(await count("kmc.llm_calls where error_code = 'OUTPUT_TOO_LONG_SYNC' and mode = 'blocked'")).toBe(1);
+    // Trần vừa với thời gian chờ thì vẫn gọi bình thường (150 s × 100 token/s = 15.000).
+    expect(syncOutputLimit(syncTimeoutMs(10_000, 150_000))).toBe(15_000);
+    expect((await generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: await cfg("A04"), instructions: "bai-vua", schema: S, toolName: "content_revision", maxTokens: 10_000, timeoutMs: 150_000 })).mode).toBe("real");
+  });
+  it("15/12: bản Batch bị cắt cụt → xếp lại Batch MỘT lần với trần gấp đôi, không bao giờ rơi xuống gọi đồng bộ", async () => {
+    process.env.BATCH_MIN_WAIT_SEC = "0";
+    const batchReqs: { custom_id: string; params: { max_tokens: number } }[] = [];
+    let sync = 0, n = 0;
+    const ab = await fakeServer((req, body, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      if (req.method === "POST" && req.url === "/v1/messages") { sync++; res.end(JSON.stringify(msg({ answer: "sync" }))); return; }
+      if (req.method === "POST" && req.url === "/v1/messages/batches") { n++; batchReqs.push(...JSON.parse(body).requests); res.end(JSON.stringify({ id: `mb_${n}`, processing_status: "in_progress" })); return; }
+      const m = req.url?.match(/^\/v1\/messages\/batches\/(mb_\d+)$/);
+      if (m) { res.end(JSON.stringify({ id: m[1], processing_status: "ended", results_url: `${ab.url}/results/${m[1]}` })); return; }
+      const r = req.url?.match(/^\/results\/mb_(\d+)$/);
+      if (r) {
+        const it = batchReqs[Number(r[1]) - 1];
+        res.end(JSON.stringify({ custom_id: it.custom_id, result: { type: "succeeded", message: msg({}, { stop_reason: "max_tokens", usage: { input_tokens: 100, output_tokens: it.params.max_tokens } }) } }));
+      }
+    });
+    process.env.ANTHROPIC_API_BASE = ab.url;
+    const root = (await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W09", params: {}, createdBy: "test", runKey: "cut-batch" }))).rootId;
+    try {
+      const args = { orgId: org, taskId: root, maxCostVnd: 100000, config: { ...(await cfg("A04")), batch_allowed: true }, instructions: "sua-bai-chuyen-gia", schema: S, toolName: "content_revision", batch: true, deep: true, maxTokens: 26_000, timeoutMs: 150_000 };
+      await expect(generateStructured(args)).rejects.toBeInstanceOf(DeferredToBatch);
+      await processBatches();
+      expect(await count("kmc.llm_batch_items where status = 'failed' and error like 'OUTPUT_TRUNCATED:%'")).toBe(1);
+      await expect(generateStructured(args)).rejects.toBeInstanceOf(DeferredToBatch); // xếp lại batch, không gọi đồng bộ
+      await processBatches();
+      expect(batchReqs.map((x) => x.params.max_tokens)).toEqual([26_000, 52_000]);
+      const e = await generateStructured(args).catch((x) => x); // cắt lần hai → dừng, cần người
+      expect(e.code).toBe("OUTPUT_TRUNCATED");
+      expect(sync).toBe(0);
+      expect(await count("kmc.cost_reservations where status in ('unknown','reserved')")).toBe(0);
+    } finally {
+      await withOrg(ctxOf(org), (c) => c.query("update kmc.tasks set status = 'cancelled' where root_id = $1", [root]));
+      await ab.close();
+      process.env.ANTHROPIC_API_BASE = llm.url;
+    }
+  });
+  it("15/12: hết thời gian chờ → mã PROVIDER_TIMEOUT rõ ràng, việc dừng (không tự chạy lại lượt gọi sẽ lại quá giờ)", async () => {
+    const slow = await fakeServer((_r, _b, res) => { setTimeout(() => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(msg({ answer: "muon" }))); }, 1500); });
+    process.env.ANTHROPIC_API_BASE = slow.url;
+    try {
+      const e = await generateStructured({ orgId: org, taskId: null, maxCostVnd: 100000, config: { ...(await cfg()), max_tokens: 20 }, instructions: "cham", schema: S, toolName: "slow_call", timeoutMs: 300 }).catch((x) => x);
+      expect(e.code).toBe("PROVIDER_TIMEOUT");
+      // Chi phí vẫn "chưa rõ" (giữ cơ chế chặn của CEO); đối soát ngay để các test sau không bị khóa.
+      const rid = (await q<{ id: string }>(org, "select id from kmc.cost_reservations where status = 'unknown'"))[0].id;
+      await withOrg(ctxOf(org), (c) => c.query("select kmc.reconcile_reservation($1, 0)", [rid]));
+    } finally {
+      await slow.close();
+      process.env.ANTHROPIC_API_BASE = llm.url;
+    }
+    expect(explainError("PROVIDER_TIMEOUT: …")).toContain("không tự chạy lại");
+    expect(explainError("OUTPUT_TOO_LONG_SYNC: …")).toContain("KHÔNG gọi AI");
   });
   it("model nhận ngày hôm nay nhưng khóa cache không đổi theo ngày", async () => {
     await gen("ngay");

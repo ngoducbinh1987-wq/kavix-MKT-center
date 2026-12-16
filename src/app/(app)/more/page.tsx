@@ -6,6 +6,8 @@ import { PageHead } from "@/components/ui";
 export default async function MorePage() {
   const u = await requirePage();
   const items = [
+    { href: "/crm/leads", label: "Khách hàng (CRM)", sub: "Hồ sơ khách, lịch chăm sóc, lịch sử Messenger/Zalo", show: can(u.role, "crm.read") },
+    { href: "/crm/care", label: "Chăm sóc & hiệu quả", sub: "Việc chăm sóc, khách quá hạn, hiệu quả từng Sales", show: can(u.role, "crm.read") },
     { href: "/pipeline", label: "Phễu khách hàng", sub: "Lead theo giai đoạn", show: can(u.role, "crm.read") },
     { href: "/goals", label: "Mục tiêu", sub: "KPI tuần, tháng và nhịp thực tế", show: true },
     { href: "/team", label: "Nhân sự AI", sub: "7 vị trí: việc, kỹ năng, ngân sách, kết quả", show: true },
@@ -20,6 +22,7 @@ export default async function MorePage() {
     { href: "/content", label: "Content Studio", sub: "Brief, nháp, QA, xuất bản", show: true },
     { href: "/ads", label: "Quảng cáo", sub: "Google Ads, Meta: trần chi, chiến dịch, đề xuất chờ duyệt, chuyển đổi", show: true },
     { href: "/analytics", label: "Chiến dịch & số liệu", sub: "UTM, GSC/GA4, chi phí, doanh thu", show: true },
+    { href: "/pricing/kavix", label: "Bảng giá", sub: "Giá Kavix đã duyệt; So sánh F120 (chỉ tài khoản được cấp quyền)", show: can(u.role, "pricing.read") },
     { href: "/knowledge", label: "Kho kiến thức", sub: "SKU, claim, catalogue, guideline", show: true },
     { href: "/reports", label: "Báo cáo CEO", sub: "Báo cáo ngày 07:00", show: true },
     { href: "/notifications", label: "Thông báo", sub: "", show: true },

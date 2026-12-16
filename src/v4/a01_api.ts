@@ -14,6 +14,7 @@ import { auditWorkItem } from "./a02";
 import { skillsForSop } from "./skills";
 import { execTools } from "./a01_exec_tools";
 import { salesTools } from "@/v41/a01_sales_tools";
+import { videoTools } from "@/video/a01";
 
 const ACTOR = "agent:A01";
 export const MAX_TOOL_CALLS_PER_RUN = 60;
@@ -84,7 +85,7 @@ function v4Tools(orgId: string, db: <T>(fn: (c: PoolClient) => Promise<T>) => Pr
 export function toolsFor(orgId: string, session: { id: string; owner_user_id: string | null }, evidence: Evidence[]): AgentTool[] {
   const db = <T,>(fn: (c: PoolClient) => Promise<T>) => withOrg(ctxOf(orgId), fn);
   const base = [...a01Tools({ orgId, taskId: session.id, ownerUserId: session.owner_user_id, actor: ACTOR, db, evidence }), ...v4Tools(orgId, db, evidence)];
-  const all: AgentTool[] = [...base, ...execTools(orgId, db, evidence, () => all.map((t) => t.name)), ...salesTools(orgId, db, evidence)];
+  const all: AgentTool[] = [...base, ...execTools(orgId, db, evidence, () => all.map((t) => t.name)), ...salesTools(orgId, db, evidence), ...videoTools(orgId, db, evidence)];
   return all;
 }
 
@@ -165,7 +166,9 @@ export async function finishRun(orgId: string, f: z.infer<typeof RunFinish>) {
     await c.query(
       `insert into kmc.llm_calls (org_id, task_id, agent_id, purpose, provider, model, tier, mode, request_hash, input_tokens, output_tokens, cost_vnd, latency_ms, error_code)
        values ($1,$2,'A01','a01_v4_run','anthropic',$3,'subscription','subscription',$4,$5,$6,0,$7,$8)`,
-      [orgId, s.id, f.model ?? "claude-code", `run:${f.run_id}`, f.input_tokens ?? 0, f.output_tokens ?? 0, f.duration_ms ?? null, f.input_tokens == null ? "tokens_not_reported" : null]);
+      // error_code chỉ ghi khi lượt thất bại thật. Gói Max không báo token là bình thường (0 đ), không phải lỗi:
+      // trước 15/12/2026 ghi "tokens_not_reported" vào error_code → cảnh báo sức khỏe báo nhầm "Lỗi gọi AI 24/72 (> 20%)".
+      [orgId, s.id, f.model ?? "claude-code", `run:${f.run_id}`, f.input_tokens ?? 0, f.output_tokens ?? 0, f.duration_ms ?? null, f.status === "failed" ? "RUN_FAILED" : null]);
     return { ok: true, session_task: s.id };
   });
 }

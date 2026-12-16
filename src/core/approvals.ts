@@ -93,7 +93,12 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
       }
     }
   }
-  if (ap.action_type === "publish_social" && ap.target_type === "content_item") {
+  const isVideo = ap.target_type === "content_item" && ap.scope?.kind === "video";
+  if (ap.action_type === "publish_social" && isVideo) {
+    // Video Studio: chưa có tích hợp đăng video → duyệt = bản xuất cho Marketing tải về đăng; từ chối = hủy.
+    if (decision === "approved") { const { approveVideo } = await import("@/video/store"); await approveVideo(c, who.orgId, `user:${who.userId}`, approvalId); }
+    else await c.query("update kmc.content_items set status = 'cancelled' where id = $1", [ap.target_id]);
+  } else if (ap.action_type === "publish_social" && ap.target_type === "content_item") {
     const { scheduleSocial } = await import("./social");
     if (decision === "approved") await scheduleSocial(c, who.orgId, `user:${who.userId}`, approvalId);
     else {

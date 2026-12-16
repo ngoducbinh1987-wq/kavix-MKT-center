@@ -29,7 +29,7 @@ const A01_RETRY_DELAYS_MIN = [10, 60];
 const CEO_CODES = /^(BUDGET_EXCEEDED|BUDGET_NOT_APPROVED|BUDGET_MISSING|PRICE_COMMIT)/;
 const WAIT_CODES = /^(KILL_SWITCH|DEFERRED_BATCH|EVAL_CAP)/;
 /** Giới hạn cấu hình (token, lượt gọi, giá model): chạy lại không giúp được → giao Quản trị hệ thống ngay. */
-const CONFIG_CODES = /(AGENT_DISABLED|NO_HANDLER|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|OUTPUT_TRUNCATED|PRICE_UNKNOWN|TASK_COST_CAP|TASK_NO_COST_ALLOWANCE)/;
+const CONFIG_CODES = /(AGENT_DISABLED|NO_HANDLER|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|OUTPUT_TRUNCATED|OUTPUT_TOO_LONG_SYNC|PROVIDER_TIMEOUT|PRICE_UNKNOWN|TASK_COST_CAP|TASK_NO_COST_ALLOWANCE)/;
 
 /** Việc nằm ngoài hệ thống mà chỉ chủ tài khoản xử lý được: hết tiền hoặc khóa API bị từ chối ở nhà cung cấp AI. */
 const PROVIDER_ACCOUNT = /(credit balance is too low|billing|HTTP 401|HTTP 403|authentication_error|permission_error|invalid x-api-key)/i;
@@ -38,6 +38,8 @@ const PROVIDER_ACCOUNT = /(credit balance is too low|billing|HTTP 401|HTTP 403|a
 export function explainError(text: string): string | null {
   const agent = text.match(/BUDGET_EXCEEDED:ai:agent:(A\d\d)/)?.[1];
   if (/BUDGET_COST_UNKNOWN/.test(text)) return "AI đang TẠM DỪNG vì có lượt gọi bị mất kết nối, chưa biết tốn bao nhiêu. Đây KHÔNG phải hết ngân sách. Vào Cài đặt → Ngân sách, nhập chi phí thực tế của lượt đó (xem trong tài khoản Anthropic, thường vài chục đến vài trăm đồng) là mọi việc tự chạy tiếp.";
+  if (/OUTPUT_TOO_LONG_SYNC/.test(text)) return "Việc này cần câu trả lời quá dài để chờ trực tiếp, nên hệ thống KHÔNG gọi AI (không tốn tiền, không làm treo AI khác). Cần rút gọn yêu cầu (ví dụ sửa bài theo từng đoạn) hoặc người xử lý.";
+  if (/PROVIDER_TIMEOUT/.test(text)) return "AI không trả lời kịp nên lượt gọi bị hủy; việc này dừng lại, không tự chạy lại (chạy lại sẽ lại quá giờ). Quản trị hệ thống xem lại độ dài yêu cầu.";
   if (agent) return `Agent ${agent} đã chạm hạn mức AI của riêng nó trong ngày. Hạn mức mở lại lúc 0 giờ, hoặc CEO tăng tại Cài đặt → Ngân sách.`;
   if (/BUDGET_EXCEEDED:ai:day/.test(text)) return "Đã chạm hạn mức AI của cả phòng trong ngày. Hạn mức mở lại lúc 0 giờ, hoặc CEO tăng tại Cài đặt → Ngân sách.";
   if (/BUDGET_EXCEEDED:ai:position/.test(text)) return "Một vị trí AI đã dùng hết phần ngân sách tháng của mình. CEO chuyển bớt ngân sách giữa các vị trí tại trang Nhân sự AI.";

@@ -28,3 +28,11 @@ Xem báo cáo cuối thread / commit. Lệnh: `npx vitest run tests/v41_sales.te
 - Đã xong (chưa lên production): migration 0055 + rollback, bộ kết nối ZaChat, webhook `/api/webhooks/zalo`, kết nối/xác minh/thu hồi/bàn giao, lấy bù gián đoạn, tệp + đối chiếu PDF báo giá, phân tích 0 đ, giao diện `/sales/zalo`, khối Zalo trên `/sales`, trang lead.
 - Kiểm thử mô phỏng: `tests/zalo_personal.test.ts` 15/15; toàn bộ 427/427.
 - Chờ: tài khoản ZaChat + khóa API/webhook, CEO duyệt áp 0055 + production, tài khoản 2 Sales, bài thử từ điện thoại.
+
+## CRM khách hàng + AI chăm sóc (15/12/2026, branch `claude/project-thread-02vxmf`)
+- Thiết kế, luồng kênh, chu kỳ, quyền: `docs/crm/README.md`. Quyết định D41-12..D41-15. Migration 0080 (+ `db/rollback/0080_down.sql`).
+- Đã xong (CHƯA áp 0080, chưa production): hồ sơ 360° `/crm/leads/[id]` (thông tin, tóm tắt + đề xuất, chăm sóc, Zalo, lịch sử mọi kênh, gộp trùng), danh sách `/crm/leads` (lọc, desktop + thẻ di động), bảng điều hành `/crm/care` (theo Sales, quá hạn, Facebook→Zalo, tỷ lệ phản hồi, chuyển đơn, chi phí AI/khách/đơn), engine chăm sóc `src/crm/care/*` chạy trong `salesTick`, gợi ý xin SĐT/chuyển Zalo cho Sales AI.
+- Kiểm thử: `tests/crm_care.test.ts` 20/20; toàn bộ 546 đạt, 1 lỗi có sẵn (`tests/facebook.test.ts` W24, lỗi cả trên `dev` chưa sửa), 4 bỏ qua; lint, typecheck, secrets, build đạt; giao diện 1366px + 360px không tràn ngang (DB cục bộ, dữ liệu minh họa).
+- Chờ CEO: duyệt áp 0080 + production; bật "AI soạn tin chăm sóc" (`care_ai`); tự gửi (`care_auto_send`) giữ TẮT tới khi Meta duyệt pages_messaging + thử xong.
+- 15/12 16:53: CEO duyệt, đã áp 0080 + PR #20 lên production (dev f445e76); `care_ai` bật, `care_auto_send` tắt.
+- 15/12 (giai đoạn 2, theo bản mẫu CEO): chấm điểm khách lead-v2 + hạng A/B/C (D41-16), loại khách PCCC/M&E (0081, CHƯA áp), màn hình một trang "Điều hành khách hàng" (tổng quan cơ hội, bảng theo Sales, lọc nhanh, ngăn chi tiết 4 tab, xuất CSV theo quyền). Kiểm thử: toàn bộ 561 đạt, 4 bỏ qua; typecheck, lint, secrets, build đạt; 1440px + 390px không tràn ngang (DB cục bộ, dữ liệu minh họa). Chờ CEO: duyệt áp 0081 + gộp PR.

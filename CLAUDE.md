@@ -8,6 +8,15 @@
 ## KMC 4.1 Sales AI (branch claude/project-thread-49djmr)
 - Tiến độ: `docs/v41/PROGRESS.md`; thiết kế + audit: `docs/v41/README.md`; quyết định: `docs/v41/DECISIONS.md`. Commit `V4.1 P<n>: ...`.
 
+## Bảng giá Kavix + So sánh F120 (branch claude/project-thread-nm5dir)
+- Thiết kế, quyền, cách nhập: `docs/pricing/README.md`. Migration 0060. Dữ liệu đối thủ chỉ cho ID trong `kmc.pricing_access` (intel), không vào Sales AI.
+
+## AI Video Studio (branch claude/project-thread-pvvdhe)
+- Thiết kế, cài VPS, kiểm thử: `docs/video/README.md`; quyết định `docs/video/DECISIONS.md`; E2E `docs/video/EVIDENCE_E2E.md`. Migration 0070. Code `src/video/*`, kit `video/kit`, worker `deploy/video`.
+
+## CRM khách hàng + AI chăm sóc (branch claude/project-thread-02vxmf)
+- Thiết kế, kênh, chu kỳ, quyền: `docs/crm/README.md`. Migration 0080, 0081. Code `src/crm/*`, trang `/crm/leads` (một trang + chấm điểm lead-v2), `/crm/care`. Quyết định D41-12..16.
+
 ## Quy tắc bắt buộc
 - Trao đổi tiếng Việt, ngắn. Không bịa số liệu, thông số, chứng nhận; thiếu dữ liệu ghi "chưa xác định"/N/A, không thay bằng 0.
 - Không merge vào `dev`/production, không deploy, không phát sinh chi phí, không đổi kiến trúc đã chốt khi CEO chưa duyệt.

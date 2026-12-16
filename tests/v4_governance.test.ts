@@ -170,6 +170,18 @@ describe("V4 cổng công cụ A01", () => {
     expect(led).toEqual([{ mode: "subscription", cost: 0, input_tokens: 1200 }]);
     // Lượt không gọi công cụ nào vẫn đóng được và ghi sổ
     expect(await finishRun(orgId, { ...f, run_id: "run-poc-empty" })).toMatchObject({ ok: true });
+    // Gói Max không báo token: không phải lỗi gọi AI (báo nhầm 24/72 ngày 15/12/2026). Chỉ lượt thất bại mới có error_code.
+    await finishRun(orgId, { run_id: "run-poc-notok", summary: "x", status: "succeeded" });
+    await finishRun(orgId, { run_id: "run-poc-fail", summary: "Paperclip 403", status: "failed" });
+    const codes = await as(A01, async (c) => (await c.query("select request_hash, error_code from kmc.llm_calls where request_hash in ('run:run-poc-notok','run:run-poc-fail') order by request_hash")).rows);
+    expect(codes).toEqual([{ request_hash: "run:run-poc-fail", error_code: "RUN_FAILED" }, { request_hash: "run:run-poc-notok", error_code: null }]);
+    // Dòng cũ 'tokens_not_reported' (sổ append-only, không sửa được) không tính là lỗi trong cảnh báo sức khỏe.
+    await as(A01, (c) => c.query(
+      `insert into kmc.llm_calls (org_id, agent_id, purpose, provider, model, tier, mode, request_hash, error_code)
+       select $1, 'A01', 'a01_v4_run', 'anthropic', 'claude-code', 'subscription', 'subscription', 'run:old-' || g, 'tokens_not_reported' from generate_series(1, 8) g`, [orgId]));
+    const { checkHealth } = await import("@/core/engine/health");
+    const issues = await as(A01, (c) => checkHealth(c, new Date()));
+    expect(issues.find((i) => i.check === "ai_errors")).toBeUndefined();
   });
 });
 

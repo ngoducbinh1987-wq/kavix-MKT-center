@@ -1,0 +1,38 @@
+<html data-composition-variables='[{"id": "num", "type": "string", "label": "Số bước", "default": "01", "maxLength": 4}, {"id": "title", "type": "string", "label": "Tên bước", "default": "Bước", "maxLength": 50}, {"id": "note", "type": "string", "label": "Mô tả ngắn", "default": "", "maxLength": 110}, {"id": "dur", "type": "number", "label": "Độ dài cảnh (giây)", "default": 4, "min": 1, "max": 60}]'>
+<body>
+<template>
+  <style>
+    /*@KIT_BASE*/
+    #step-box { position: absolute; left: 10%; top: 10%; display: flex; align-items: stretch; max-width: 64%; }
+    @media (orientation: portrait) { #step-box { left: 12%; top: 21%; max-width: 70%; } }
+    #step-num { background: var(--k-green); color: var(--k-ink); font-size: 7vmin; font-weight: 800; padding: 1.6vmin 2.6vmin; border-radius: 1.4vmin 0 0 1.4vmin; display: flex; align-items: center; }
+    #step-text { background: var(--k-panel); padding: 2.2vmin 3vmin; border-radius: 0 1.4vmin 1.4vmin 0; }
+    #step-title { font-size: 5vmin; font-weight: 800; line-height: 1.15; }
+    #step-note { font-size: 2.9vmin; color: var(--k-mute); margin-top: 0.8vmin; line-height: 1.35; }
+    #step-note:empty { display: none; }
+  </style>
+  <div id="root" data-composition-id="step" data-width="1920" data-height="1080">
+    <div id="step-box">
+      <div id="step-num"></div>
+      <div id="step-text"><div id="step-title"></div><div id="step-note"></div></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const root = document.getElementById("root");
+      const v = window.__hyperframes.getVariables();
+      const set = (sel, val) => { const el = root.querySelector(sel); if (el) el.textContent = val == null ? "" : String(val); return el; };
+      const d = Number(v.dur) || 4;
+      const out = Math.max(0.9, d - 0.35);
+      const tl = gsap.timeline({ paused: true });
+      set("#step-num", v.num); set("#step-title", v.title); set("#step-note", v.note);
+      tl.fromTo("#step-num", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.35, ease: "power3.out" }, 0.1);
+      tl.fromTo("#step-text", { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out" }, 0.3);
+      tl.to("#step-box", { opacity: 0, duration: 0.3 }, out);
+      tl.seek(0);
+      window.__timelines["step"] = tl;
+    })();
+  </script>
+</template>
+</body>
+</html>

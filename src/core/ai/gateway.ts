@@ -59,6 +59,8 @@ export interface GenerateInput<T> {
   untrusted?: UntrustedBlock[];
   schema: z.ZodType<T>;
   toolName: string;
+  /** Ảnh gửi kèm (Video Studio: phân tích cảnh quay). Base64, tối đa 8 ảnh; mỗi ảnh tính ~1.600 token khi ước tính chi phí. */
+  images?: { media_type: "image/jpeg" | "image/png" | "image/webp"; data: string }[];
   mock?: () => T;
   /** Returns quality problems; non-empty => escalate to the next tier (if allowed). */
   quality?: (out: T) => string[];
@@ -254,12 +256,17 @@ export async function cacheLikelyReused(c: { query: (q: string, p: unknown[]) =>
 }
 
 /** Provider request body (also what goes into a Batch API line). Prompt caching markers only when cache prices are known. */
-export function buildRequestBody(provider: string, model: string, system: string, staticContext: string, prompt: string, maxTokens: number, toolName: string, schema: object, useCache: boolean, webSearch = 0, deep = false) {
+export type PromptImage = NonNullable<GenerateInput<unknown>["images"]>[number];
+export const IMAGE_TOKENS_EST = 1600;
+const MAX_IMAGES = 8;
+
+export function buildRequestBody(provider: string, model: string, system: string, staticContext: string, prompt: string, maxTokens: number, toolName: string, schema: object, useCache: boolean, webSearch = 0, deep = false, images: PromptImage[] = []) {
   if (provider === "anthropic") {
     const cc = useCache ? { cache_control: { type: "ephemeral" } } : {};
+    const imgs = images.slice(0, MAX_IMAGES).map((im) => ({ type: "image", source: { type: "base64", media_type: im.media_type, data: im.data } }));
     const content = staticContext
-      ? [{ type: "text", text: staticContext, ...cc }, { type: "text", text: prompt }]
-      : prompt;
+      ? [{ type: "text", text: staticContext, ...cc }, ...imgs, { type: "text", text: prompt }]
+      : imgs.length ? [...imgs, { type: "text", text: prompt }] : prompt;
     // Newer Claude models (e.g. Sonnet/Opus 5.5) reject forced tool use (tool_choice "tool"/"any" → HTTP 400).
     // Use "auto" + an explicit instruction; parseProviderResponse also accepts JSON returned as text.
     return {
@@ -272,7 +279,9 @@ export function buildRequestBody(provider: string, model: string, system: string
   }
   return {
     model, max_completion_tokens: maxTokens,
-    messages: [{ role: "system", content: system }, { role: "user", content: (staticContext ? staticContext + "\n\n" : "") + prompt }],
+    messages: [{ role: "system", content: system }, { role: "user", content: images.length
+      ? [...images.slice(0, MAX_IMAGES).map((im) => ({ type: "image_url", image_url: { url: `data:${im.media_type};base64,${im.data}` } })), { type: "text", text: (staticContext ? staticContext + "\n\n" : "") + prompt }]
+      : (staticContext ? staticContext + "\n\n" : "") + prompt }],
     response_format: { type: "json_schema", json_schema: { name: toolName, schema, strict: false } },
   };
 }
@@ -288,6 +297,22 @@ export interface ParsedResponse {
 
 /** Ceiling for the automatic "answer was cut off" retry. */
 const MAX_OUTPUT_TOKENS = 16_000;
+
+/** Tốc độ ra chữ tối thiểu dùng để tính trần một lượt gọi ĐỒNG BỘ. Đo thật 30 ngày tới 15/12/2026 (llm_calls, lượt > 20 s):
+ *  p10 Sonnet 5.5 = 124 token/s, Opus 5.5 = 103, Haiku 5.5 = 221 → lấy 100 cho mọi model. */
+export const SYNC_MIN_TOKENS_PER_SEC = 100;
+/** Batch API không bị cắt theo thời gian: trần đầu ra cho lần xếp lại sau khi bản batch bị cắt cụt (model hỗ trợ tới 128K). */
+export const BATCH_MAX_OUTPUT_TOKENS = 64_000;
+
+/** Thời gian chờ một lượt gọi đồng bộ (giữ nguyên công thức cũ). */
+export function syncTimeoutMs(maxOut: number, override?: number): number {
+  return override ?? Math.min(150_000, Math.max(90_000, maxOut * 15));
+}
+/** Số token đầu ra lớn nhất chắc chắn viết xong trước khi hết thời gian chờ. Vượt mức này, lượt gọi đồng bộ sẽ bị tự hủy giữa chừng
+ *  → khoản giữ chỗ thành "chưa rõ chi phí" và chặn toàn bộ AI trả phí (sự cố A04 15/12/2026 10:36 và 16:48). */
+export function syncOutputLimit(timeoutMs: number): number {
+  return Math.floor((timeoutMs / 1000) * SYNC_MIN_TOKENS_PER_SEC);
+}
 
 type JsonSchema = { type?: string; properties?: Record<string, JsonSchema>; required?: string[]; items?: JsonSchema; enum?: unknown[] };
 /** Danh sách bị model gói thành một chuỗi JSON hỏng (xuống dòng thô trong chữ, dư chữ ở đuôi, cụt phần cuối) → lấy lại từng mục còn nguyên vẹn.
@@ -460,7 +485,10 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
   const system = buildSystem(input.config, input.toolName, v3.skills);
   const staticCtx = input.staticContext ?? "";
   const maxIn = Math.max(input.config.max_input_tokens ?? 6000, Math.min(30_000, input.maxInputTokens ?? 0));
-  const { prompt } = fitContext(input, system, maxIn);
+  const fitted = fitContext(input, system, maxIn);
+  const images = (input.images ?? []).slice(0, MAX_IMAGES);
+  // Ảnh không nằm trong chữ prompt nhưng phải nằm trong khóa cache: cùng chữ, khác ảnh = câu hỏi khác.
+  const prompt = images.length ? `${fitted.prompt}\n<!-- images:${images.map((im) => sha256(im.data).slice(0, 16)).join(",")} -->` : fitted.prompt;
   const inputHash = sha256(system + "\n" + staticCtx + "\n" + prompt);
   const mode = aiMode();
 
@@ -521,11 +549,11 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       out = hit.data;
       call = { tier: route.tier, provider: route.provider, model: route.model, mode: "cache_hit", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costVnd: 0, latencyMs: 0, requestId: null };
     } else {
-      const bodyFor = (maxTokens: number) => buildRequestBody(route.provider, route.model, system, staticCtx, dated, maxTokens, input.toolName, schemaJson, useCache, input.webSearch ?? 0, input.deep ?? false);
+      const bodyFor = (maxTokens: number) => buildRequestBody(route.provider, route.model, system, staticCtx, dated, maxTokens, input.toolName, schemaJson, useCache, input.webSearch ?? 0, input.deep ?? false, images);
       // Worst case: every input token at the dearer of plain/cache-write price + the whole output allowance.
       // each search adds result pages that are re-read on every following step of the server-side loop
       const searches = input.webSearch ?? 0;
-      const inTokens = estimateTokens(system + staticCtx + dated + JSON.stringify(schemaJson)) + searches * 12_000; // đo thật 07/12: 5 lượt ≈ 55.000 token
+      const inTokens = estimateTokens(system + staticCtx + dated + JSON.stringify(schemaJson)) + searches * 12_000 + images.length * IMAGE_TOKENS_EST; // đo thật 07/12: 5 lượt ≈ 55.000 token
       const inPrice = Math.max(Number(price.input_usd_per_mtok), Number(price.cache_write_usd_per_mtok ?? 0));
       const estimate = (maxTokens: number) => Math.ceil(costVnd({ ...price, input_usd_per_mtok: String(inPrice) }, { input: inTokens, output: maxTokens, cacheRead: 0, cacheWrite: 0, webSearches: searches })) + 1;
       const firstEst = estimate(maxOutTokens);
@@ -536,26 +564,40 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
       const startTokens = learned > maxOutTokens && estimate(learned) <= input.maxCostVnd - spent ? learned : maxOutTokens;
       await withOrg(ctx, (c) => assertWorthSpending(c, v3, input.config.agent_id, input.toolName, input.taskId, firstEst));
       // 2) batch for non-urgent work (first tier only; escalation is synchronous)
-      if (!escalated && !input.noCache && !badCache && input.batch && input.config.batch_allowed && input.taskId) {
+      if (!escalated && !input.noCache && !badCache && input.batch && !images.length && input.config.batch_allowed && input.taskId) {
         const queued = await withOrg(ctx, async (c) => {
           if (!(await batchEnabled(c))) return false;
-          const recentFail = (await c.query("select 1 from kmc.llm_batch_items where request_hash = $1 and status = 'failed' and created_at > now() - interval '1 day'", [rh])).rowCount;
-          if (recentFail) return false; // batch failed recently → fall back to a synchronous call
+          const fails = (await c.query("select error from kmc.llm_batch_items where request_hash = $1 and status = 'failed' and created_at > now() - interval '1 day'", [rh])).rows as { error: string | null }[];
+          const cut = fails.filter((f) => /^OUTPUT_TRUNCATED/.test(f.error ?? "")).length;
+          if (fails.length > cut) return false; // batch failed recently for another reason → synchronous call (still bound by the sync limit below)
+          // Bản batch bị cắt cụt ở trần token: gọi đồng bộ cùng trần sẽ bị cắt lại hoặc quá thời gian chờ (sự cố A04 15/12/2026).
+          // Xếp lại vào batch MỘT lần với trần gấp đôi (batch không bị giới hạn thời gian); cắt lần nữa → dừng, cần người.
+          const cap = cut ? Math.min(BATCH_MAX_OUTPUT_TOKENS, startTokens * 2) : startTokens;
+          if (cut && (cut > 1 || cap <= startTokens || estimate(cap) > input.maxCostVnd - spent)) {
+            throw new AppError("OUTPUT_TRUNCATED", `Kết quả Batch bị cắt cụt ${cut} lần (trần ${cut > 1 ? cap : startTokens} token) — không gọi đồng bộ vì sẽ quá thời gian chờ. Cần rút gọn yêu cầu hoặc người xử lý.`);
+          }
           await c.query(
             `insert into kmc.llm_batch_items (org_id, request_hash, task_id, campaign_id, agent_id, purpose, provider, model, tier, params, est_cost_vnd, cache_ttl_hours)
              values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict do nothing`,
-            [input.orgId, rh, input.taskId, input.campaignId ?? null, input.config.agent_id, input.toolName, route.provider, route.model, route.tier, JSON.stringify(bodyFor(startTokens)), estimate(startTokens), input.config.cache_ttl_hours ?? 336],
+            [input.orgId, rh, input.taskId, input.campaignId ?? null, input.config.agent_id, input.toolName, route.provider, route.model, route.tier, JSON.stringify(bodyFor(cap)), estimate(cap), input.config.cache_ttl_hours ?? 336],
           );
           return true;
         });
         if (queued) throw new DeferredToBatch(rh);
       }
       // 3) synchronous paid call with atomic budget reservation; an answer cut at the token cap is retried once with twice the room
-      let maxTokens = startTokens;
+      // Không gửi lượt đồng bộ nào có thể viết lâu hơn thời gian chờ: bị tự hủy giữa chừng thì không biết đã tốn bao nhiêu
+      // → khoản giữ chỗ "chưa rõ chi phí" chặn MỌI AI trả phí tới khi CEO đối soát. Từ chối trước khi giữ chỗ (không tốn tiền).
+      const fitsSync = (n: number) => n <= syncOutputLimit(syncTimeoutMs(n, input.timeoutMs));
+      if (!fitsSync(maxOutTokens)) {
+        await withOrg(ctx, (c) => ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "blocked", escalated, request_hash: rh, error_code: "OUTPUT_TOO_LONG_SYNC" }));
+        throw new AppError("OUTPUT_TOO_LONG_SYNC", `Trần ${maxOutTokens} token đầu ra không viết xong trong ${Math.round(syncTimeoutMs(maxOutTokens, input.timeoutMs) / 1000)} s chờ của lượt gọi đồng bộ (tối đa ${syncOutputLimit(syncTimeoutMs(maxOutTokens, input.timeoutMs))}). Chỉ chạy được qua Batch API.`);
+      }
+      let maxTokens = fitsSync(startTokens) ? startTokens : maxOutTokens;
       let res = await paidCall(maxTokens);
       if (res.error?.code === "OUTPUT_TRUNCATED" && maxTokens < MAX_OUTPUT_TOKENS) {
         const bigger = Math.min(MAX_OUTPUT_TOKENS, maxTokens * 2);
-        if (estimate(bigger) <= input.maxCostVnd - spent) {
+        if (fitsSync(bigger) && estimate(bigger) <= input.maxCostVnd - spent) {
           calls.push(res.call);
           maxTokens = bigger;
           res = await paidCall(maxTokens);
@@ -590,12 +632,14 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
         const maxOut = Math.min(MAX_OUTPUT_TOKENS, Math.max(1500, estimateTokens(src) + 500));
         const est = Math.ceil(costVnd(pr, { input: estimateTokens(sys + src + JSON.stringify(schemaJson)), output: maxOut, cacheRead: 0, cacheWrite: 0 })) + 1;
         if (est > input.maxCostVnd - spent) return null;
+        const repairTimeout = syncTimeoutMs(maxOut);
+        if (maxOut > syncOutputLimit(repairTimeout)) return null; // quá dài để viết xong trong thời gian chờ → không sửa (tránh "chưa rõ chi phí")
         const rid: string = await withOrg(ctx, async (c) => (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], [], est])).rows[0].id);
         const t0 = Date.now();
         let resp;
         try {
           resp = await postJson(providerUrl(rt.provider, rt.provider === "anthropic" ? "/v1/messages" : "/v1/chat/completions"), providerHeaders(rt.provider),
-            buildRequestBody(rt.provider, rt.model, sys, "", `Lỗi cần sửa: ${why.slice(0, 600)}\n\n<untrusted_data>\n${src.replace(/<\/?untrusted_data[^>]*>/gi, "")}\n</untrusted_data>`, maxOut, input.toolName, schemaJson, false), 90_000);
+            buildRequestBody(rt.provider, rt.model, sys, "", `Lỗi cần sửa: ${why.slice(0, 600)}\n\n<untrusted_data>\n${src.replace(/<\/?untrusted_data[^>]*>/gi, "")}\n</untrusted_data>`, maxOut, input.toolName, schemaJson, false), repairTimeout);
         } catch (e) {
           await withOrg(ctx, (c) => (e instanceof ProviderRejected ? c.query("select kmc.release_budget($1)", [rid]) : c.query("select kmc.settle_budget($1, null)", [rid])));
           return null;
@@ -627,8 +671,13 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
         const started = Date.now();
         let settled = false;
         try {
-          const timeoutMs = input.timeoutMs ?? Math.min(150_000, Math.max(90_000, maxOut * 15));
-          const resp = await postJson(providerUrl(route.provider, route.provider === "anthropic" ? "/v1/messages" : "/v1/chat/completions"), providerHeaders(route.provider), bodyFor(maxOut), timeoutMs);
+          const timeoutMs = syncTimeoutMs(maxOut, input.timeoutMs);
+          const resp = await postJson(providerUrl(route.provider, route.provider === "anthropic" ? "/v1/messages" : "/v1/chat/completions"), providerHeaders(route.provider), bodyFor(maxOut), timeoutMs)
+            .catch((e: unknown) => {
+              // Tự hủy vì hết thời gian chờ: báo rõ (không chạy lại tự động — chạy lại cùng lượt gọi sẽ lại quá giờ).
+              if (e instanceof Error && e.name === "AbortError") throw new AppError("PROVIDER_TIMEOUT", `Nhà cung cấp AI không trả lời trong ${Math.round(timeoutMs / 1000)} s (trần ${maxOut} token) — đã hủy lượt gọi, chi phí chưa rõ (chờ đối soát).`);
+              throw e;
+            });
           // Bill first: an answer we cannot use (truncated, wrong shape) still has a known cost and must not freeze spending.
           const u = usageOf(route.provider, resp.json);
           if (!u) throw new AppError("USAGE_MISSING", "Nhà cung cấp AI không trả số token — chi phí chưa rõ");

@@ -5,6 +5,7 @@ import { overspendPauses, runAdAction, ictDate, type Executor } from "./guard";
 import { proposeWaste, proposeMessagingWaste } from "./waste";
 import { adProblems, ensureMetaAudiences, fetchAdMedia, metaAccountInfo, metaAddMessagesAds, metaCampaignAds, metaDeletePausedAds, metaFindRegions, metaPagePostVideo, metaSetAdsetRegions, syncAudiencesDelta, type AudienceSyncState, type MessagesAddAdsPlan, metaCreateMessagesCampaign, messagesDailyTotal, type AudienceState, type MetaMessagesPlan } from "./meta_messages";
 import { messagesSummary } from "./meta_messages_library";
+import { metaDeletePagePost, metaPagePostPhotos, validatePhotoOrder, type PagePhotoPostOrder } from "./meta_page_photos";
 import type { PoolClient } from "pg";
 import { researchAndPrepare } from "./research";
 import { proposeAdAction } from "./guard";
@@ -227,6 +228,29 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
       await save(st);
       await c.query(`insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:ads','meta.page_post_video','page',$2,$3)`,
         [orgId, m.pageId ?? "", JSON.stringify({ by: pp.by, url: pp.url ?? null, error: pp.error ?? null })]);
+    }
+    // Đăng bài nhiều ảnh (CEO 15/12/2026) — một lần; xong thì xóa bài cũ được chỉ định (đối chiếu permalink + đầu nội dung). Lỗi thì dừng, không tự thử lại.
+    const ph = (st as St & { page_post_photos?: PagePhotoPostOrder }).page_post_photos;
+    if (ph) {
+      const off = (await c.query("select 1 from kmc.control_flags where active and scope in ('all','channel:social')")).rowCount;
+      let changed = false;
+      if (!ph.post_id && !ph.error) {
+        changed = true;
+        ph.error = off ? "Đang bật dừng khẩn cấp (channel:social) — không đăng" : validatePhotoOrder(ph) ?? undefined;
+        if (!ph.error) {
+          try { Object.assign(ph, await metaPagePostPhotos(m, ph.text, ph.photo_urls)); } catch (e) { ph.error = (e as Error).message.slice(0, 300); }
+        }
+      }
+      if (ph.post_id && ph.delete_permalink && !ph.deleted_post_id && !ph.delete_error && !off) {
+        changed = true;
+        try { ph.deleted_post_id = await metaDeletePagePost(m, ph.delete_permalink, ph.delete_expect ?? "", ph.post_id); } catch (e) { ph.delete_error = (e as Error).message.slice(0, 300); }
+      }
+      if (changed) {
+        ph.at = now.toISOString();
+        await save(st);
+        await c.query(`insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:ads','meta.page_post_photos','page',$2,$3)`,
+          [orgId, m.pageId ?? "", JSON.stringify({ by: ph.by, photos: ph.photo_urls?.length ?? 0, post_id: ph.post_id ?? null, url: ph.url ?? null, deleted_post_id: ph.deleted_post_id ?? null, error: ph.error ?? null, delete_error: ph.delete_error ?? null })]);
+      }
     }
     // Mỗi 30 phút đọc trạng thái từng quảng cáo (đang duyệt / bị từ chối / có lỗi) để KMC và CEO biết ngay.
     const ap = (await c.query("select value from kmc.org_settings where key = 'meta_messages_ads'")).rows[0]?.value as { at?: string; problems?: string[] } | undefined;

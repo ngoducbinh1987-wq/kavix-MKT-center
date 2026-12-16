@@ -161,7 +161,9 @@ async function pollSubmitted(orgId: string): Promise<number> {
           await c.query("update kmc.llm_batch_items set status = 'succeeded', done_at = now() where id = $1", [it.id]);
           n++;
         } catch (e) {
-          await c.query("update kmc.llm_batch_items set status = 'failed', error = $2, done_at = now() where id = $1", [it.id, String((e as Error).message).slice(0, 200)]);
+          // Giữ mã lỗi ở đầu (OUTPUT_TRUNCATED: …): gateway dựa vào đó để xếp lại batch với trần lớn hơn thay vì gọi đồng bộ.
+          const code = (e as { code?: string }).code;
+          await c.query("update kmc.llm_batch_items set status = 'failed', error = $2, done_at = now() where id = $1", [it.id, `${code ? `${code}: ` : ""}${String((e as Error).message)}`.slice(0, 200)]);
         }
       }
       // Only a still-open reservation can be settled; one already flagged 'unknown' is left for reconciliation (must not wedge the poller).

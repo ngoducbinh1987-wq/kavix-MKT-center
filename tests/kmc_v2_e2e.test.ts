@@ -175,6 +175,18 @@ describe("E2E-5 Báo cáo CEO từ dữ liệu thật", () => {
     expect(v("new_dealers_with_order")).toBe(1);
     expect(typeof v("total_cost")).toBe("number");   // đã có chi phí quảng cáo có nguồn → không còn N/A
   });
+
+  it("A01 giao cho vai trò CEO đang kiêm (acting_roles) → không báo 'chưa có tài khoản'; vai trò không ai kiêm → vẫn báo", async () => {
+    const t = (await q<{ id: string; root_id: string }>(orgId, "select id, root_id from kmc.tasks limit 1"))[0];
+    await withOrg(ctxOf(orgId), (c) => c.query(
+      `insert into kmc.a01_decisions (org_id, task_id, root_id, agent_id, level, action, owner_role, reason, detail)
+       values ($1,$2,$3,'A01','a01','assign','marketing','test acting','{}'), ($1,$2,$3,'A01','a01','assign','admin','test acting','{}')`, [orgId, t.id, t.root_id]));
+    const risk = async () => (await withOrg(ctxOf(orgId), (c) => buildKpiSnapshot(c, new Date()))).risks.find((r) => r.text.startsWith("A01 giao việc cho vai trò chưa có tài khoản"))?.text;
+    expect(await risk()).toMatch(/: admin —/);              // marketing do CEO kiêm, admin chưa ai kiêm
+    await set("acting_roles", { sales: "ceo", marketing: "ceo", technical: "ceo", admin: "ceo" });
+    expect(await risk()).toBeUndefined();
+    await set("acting_roles", { sales: "ceo", marketing: "ceo", technical: "ceo" });
+  });
 });
 
 describe("E2E-6 Hồ sơ năng lực + hiệu quả từng Agent (dữ liệu Dashboard CEO)", () => {

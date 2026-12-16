@@ -1,0 +1,43 @@
+# KMC AI Video Studio (14/12/2026)
+
+Mục tiêu: KMC tự làm video marketing chất lượng cho KAVIX từ **cảnh quay thật** (nhà máy BMT, sản phẩm), số liệu chỉ từ **claim đã duyệt / MES**, qua QA ≥ 90 và **CEO duyệt** trước khi đăng.
+
+## Kiến trúc (không thêm agent, không thêm dịch vụ ngoài HyperFrames)
+| Phần | Ở đâu | Ghi chú |
+|---|---|---|
+| Kịch bản | A01 — Auto Mode: W30 qua AI Gateway (trần chi phí bước 3.000 đ); Creative Mode: Claude Code (gói Max) gọi công cụ `video_template`, `video_tu_lieu`, `video_tao`, `video_xem` | Cùng một bộ kiểm bằng code (`src/video/planner.ts`) |
+| Dữ liệu | Supabase `kmc.media_assets`, `kmc.media_shots`, `kmc.video_jobs` (migration 0070) + `content_items` (content_type `video`) → `qa_checks` → `approvals` (publish_social, scope.kind=video) → `publications` (manual_export) | Byte video nằm trên đĩa VPS (Supabase gói free 1 GB) |
+| Render | Video Worker trên VPS (`deploy/video`, Docker: 3 GB RAM, 3 CPU, read-only, no-new-privileges, cap-drop ALL) | Không mật khẩu DB, không khóa AI; chỉ `VIDEO_WORKER_TOKEN` |
+| Dựng | HyperFrames 0.10.43 (`render`, `check`, biến composition, color grading), FFmpeg (cắt cảnh, đo, loudnorm), GSAP | Kit 6 cảnh `video/kit`, trình biên dịch `src/video/compose.ts` |
+| Giọng đọc | FPT.AI TTS (tùy chọn, `FPT_TTS_API_KEY` trên VPS; tắt = video không lời, chữ trên hình) | Kokoro của HyperFrames không có tiếng Việt |
+| Phụ đề | Theo thời điểm từ của lời đọc đã biết (`wordTimes`); Whisper (`hyperframes transcribe --language vi`) cho tư liệu có tiếng nói | |
+
+## 6 template (`src/video/templates.ts`) — đổi dữ liệu, không lập trình lại
+product · factory · testing · knowledge · sales_ad · brand. Mỗi template = thứ tự cảnh, ô chữ, khung thời lượng, thẻ cảnh quay cần, cảnh bắt buộc có claim, số cảnh quay thật tối thiểu. Tỷ lệ 9:16 / 16:9 / 1:1 Full HD; A/B = đổi hook/CTA + xoay cảnh quay.
+
+## Kiểm soát (code cưỡng chế)
+- Mọi con số trong chữ/lời phải có trong claim **gắn với chính cảnh đó** (bảng thông số: dựng thẳng từ MES, không qua AI; cỡ ruột đang chờ chốt không nêu số sợi).
+- Bộ luật QA nội dung sẵn có (từ tuyệt đối, tiêu chuẩn không claim, câu chữ nội bộ, trùng nội dung, mâu thuẫn MES).
+- Tư liệu phải `owned/licensed` + đã duyệt; thiếu cảnh quay thật tối thiểu → không render (không dùng hình AI thay).
+- QA video 100 điểm (`src/video/qa.ts`) đo thật: độ phân giải, fps, codec, đoạn đen/đứng hình, LUFS/true peak, phụ đề, `hyperframes check` (vùng an toàn, cỡ chữ), thời lượng, quyền. Lỗi chặn → trượt dù điểm cao. Không đạt → không trình CEO.
+- Chống trùng: `spec_hash` (storyboard + phiên bản kit) — worker dùng lại tệp đã render; phân tích tư liệu cache theo sha256 + phiên bản bộ phân tích.
+- Dừng khẩn cấp: `control_flags` scope `all`/`video` → worker không nhận việc, heartbeat trả `stop`. Giới hạn video/ngày, trần đ/video trong `org_settings.video_studio`.
+- Creative Mode: tệp dự án không được gọi tài nguyên ngoài (src/href http) → từ chối.
+
+## Nhận diện, tự làm video, đăng Fanpage (CEO 15/12/2026)
+- Logo góc trên phải + hotline dưới logo suốt video; cảnh kết ghi "Hotline/Zalo <số>" (+ web). Nguồn: `video_studio.hotline`, thiếu thì không dựng (`src/video/planner.ts` brandBoard, QA mục brand chặn).
+- Tự làm video (`src/video/auto.ts`, bước `video_auto` trong tick): khi `auto_mode` bật, ngày `auto_days` (0=CN…6=T7, giờ VN) từ `auto_hour` tạo 1 việc W30/ngày. Đề bài: kế hoạch A01 (`video_plan`, công cụ `video_len_lich`), hết thì xoay vòng template đủ cảnh quay.
+- Đăng Fanpage (`src/video/publish.ts`, outbox): khi `publish_facebook` bật, CEO duyệt → đăng bản điểm QA cao nhất; tải tệp từ worker bằng URL ký, đối chiếu sha256 trước khi gửi Meta. Caption = caption A01 (đã kiểm số liệu) + hotline.
+
+## Cài đặt VPS (CEO chạy)
+```
+curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/claude/project-thread-pvvdhe/deploy/video/install-video-worker.sh | sudo bash
+```
+Dán `VIDEO_WORKER_TOKEN` in ra vào Vercel. Nhập tư liệu: chép vào `/var/lib/kmc-video/inbox` rồi `docker exec kmc-video-worker npx tsx src/video/worker/import.ts --owned --tags ...`. Kéo thả tư liệu + xem video trên KMC: mở HTTPS cho worker bằng
+```
+curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/dev/deploy/video/enable-https.sh | sudo bash
+```
+(Caddy cổng 10443 → 127.0.0.1:8787, giữ khi chạy lại `kavix caddy`), rồi đặt `video_studio.worker_public_url` = địa chỉ in ra. Trình duyệt tải thẳng lên worker bằng liên kết KMC ký cho từng tệp (30 phút), không qua Vercel; tối đa 2 GB/tệp.
+
+## Kiểm thử
+`npx vitest run tests/video_studio.test.ts` (18 ca: kịch bản, số liệu, ghép cảnh, dựng, QA, URL ký, luồng DB đầy đủ tới CEO duyệt). E2E thật: `VIDEO_E2E=1 VIDEO_RUNTIME_DIR=... HYPERFRAMES_BIN=... npx vitest run tests/video_e2e.test.ts` → `/tmp/ve2e/report.json` + mp4.

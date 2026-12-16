@@ -1,0 +1,36 @@
+<html data-composition-variables='[{"id": "line", "type": "string", "label": "Câu mở", "default": "Cáp chống cháy nhập khẩu", "maxLength": 60}, {"id": "highlight", "type": "string", "label": "Phần nhấn (nền đỏ)", "default": "GIÁ CAO?", "maxLength": 30}, {"id": "dur", "type": "number", "label": "Độ dài cảnh (giây)", "default": 4, "min": 1, "max": 60}]'>
+<body>
+<template>
+  <style>
+    /*@KIT_BASE*/
+    #hook-wrap { position: absolute; left: 10%; right: 10%; top: 30%; text-align: center; }
+    @media (orientation: portrait) { #hook-wrap { left: 12%; right: 18%; top: 21%; } }
+    #hook-line { font-size: 6.6vmin; font-weight: 800; line-height: 1.15; text-shadow: 0 0.4vmin 2vmin rgba(0,0,0,0.6); }
+    #hook-hi { display: inline-block; margin-top: 2vmin; padding: 1vmin 3vmin; background: var(--k-red); font-size: 9vmin; font-weight: 800; line-height: 1.1; border-radius: 1vmin; }
+    #hook-hi:empty { display: none; }
+  </style>
+  <div id="root" data-composition-id="hook" data-width="1920" data-height="1080">
+    <div id="hook-wrap">
+      <div id="hook-line"></div>
+      <div id="hook-hi"></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const root = document.getElementById("root");
+      const v = window.__hyperframes.getVariables();
+      const set = (sel, val) => { const el = root.querySelector(sel); if (el) el.textContent = val == null ? "" : String(val); return el; };
+      const d = Number(v.dur) || 4;
+      const out = Math.max(0.9, d - 0.35);
+      const tl = gsap.timeline({ paused: true });
+      set("#hook-line", v.line); set("#hook-hi", v.highlight);
+      tl.fromTo("#hook-line", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, 0.1);
+      tl.fromTo("#hook-hi", { opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1, duration: 0.35, ease: "back.out(2)" }, 0.5);
+      tl.to("#hook-wrap", { opacity: 0, duration: 0.3 }, out);
+      tl.seek(0);
+      window.__timelines["hook"] = tl;
+    })();
+  </script>
+</template>
+</body>
+</html>

@@ -54,6 +54,10 @@ export const PERMISSIONS = {
   "audit.read": ["ceo", "admin"],
   "dlq.replay": ["ceo", "admin"],
   "user.manage": ["ceo", "admin"],
+  // Bảng giá Kavix (giá bán trực tiếp đã duyệt). Ban hành giá: CEO hoặc tài khoản được cấp quyền BoD theo ID (kiểm ở DB).
+  // Dữ liệu đối thủ / So sánh F120 KHÔNG cấp theo vai trò: chỉ tài khoản có quyền 'intel' theo ID (kmc.pricing_access).
+  "pricing.read": ["ceo", "admin", "sales"],
+  "pricing.edit": ["ceo", "admin"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

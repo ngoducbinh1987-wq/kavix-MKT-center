@@ -8,6 +8,7 @@ import { syncSalesInbox } from "./messenger";
 import { salesCycle } from "./sales_ai";
 import { zaloProvider } from "./zalo/provider";
 import { zaloTick } from "./zalo/sync";
+import { careTick } from "@/crm/care/engine";
 
 const LY_DO_VI: Record<string, string> = {
   can_sales_nhan: "cần Sales nhận", gia_do_sales: "giá do Sales quyết", theo_doi_bao_gia: "theo dõi báo giá đã gửi", sap_lay_hang: "sắp đến thời điểm lấy hàng",
@@ -45,5 +46,7 @@ export async function salesTick(orgId: string, now = new Date()) {
       `${r.display_name ?? "Khách"}${r.trong_cua_so_24h ? "" : " — ngoài 24 giờ Messenger: gọi/Zalo"}`, `/sales?c=${r.conversation_id}`, `sales-fu:${r.conversation_id}:${r.ly_do}:${day}`);
     return rows.length;
   });
+  // CRM Customer Care: gom lịch sử, đóng việc đã xong, khách đến hạn → việc cho Sales / tin chờ duyệt (AI chỉ khi CEO bật sales_ai.care_ai).
+  out.care = await careTick(orgId, now).catch((e) => ({ error: (e as Error).message.slice(0, 300) }));
   return out;
 }
