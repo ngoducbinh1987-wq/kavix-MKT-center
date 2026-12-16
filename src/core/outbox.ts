@@ -2,7 +2,11 @@ import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
 import { killSwitchActive, wpLiveAllowed } from "./control";
 import { renderMarkdownToHtml } from "./content";
-import { fbConfigFromEnv, publishPost } from "./adapters/facebook";
+import { fbConfigFromEnv, publishPhotoPost, publishPost } from "./adapters/facebook";
+
+/** Lời bài ảnh: bài ảnh không có khung xem trước link → đặt đường dẫn bài kavix.vn cuối lời. */
+export const photoCaption = (body: string, link: string | null, hotline?: string | null) =>
+  [body.trim(), [link ? `👉 Đọc chi tiết: ${link}` : "", hotline ? `📞 Hotline/Zalo: ${hotline}` : ""].filter(Boolean).join("\n")].filter(Boolean).join("\n\n");
 import { upsertPost, wpCategoryFor, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
 import { dispatchSalesMessage } from "@/v41/send";
 
@@ -116,7 +120,20 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
           await withOrg(ctx, (c) => blockSocial(c, orgId, o, stop));
           continue;
         }
-        const res = await publishPost(cfg!, { message: v.body, link: o.payload?.link ?? null });
+        // Bài có ảnh đã chỉnh (CEO 16/12/2026): dựng lại ảnh, đối chiếu mã băm đã duyệt, đăng dạng ảnh + lời + đường dẫn. Ảnh lệch → chặn, không đăng ảnh khác.
+        let res: { id: string; link: string; reconciled: boolean };
+        if (v.meta?.photo) {
+          let jpeg: Buffer, hotline: string | undefined;
+          try {
+            hotline = (await withOrg(ctx, (c) => c.query("select value->>'hotline' h from kmc.org_settings where key = 'video_studio'"))).rows[0]?.h as string | undefined;
+            if (!hotline) throw new Error("Chưa cài hotline");
+            jpeg = await (await import("@/social/photo")).rebuildApproved(v.meta.photo, hotline);
+          } catch (e) {
+            await withOrg(ctx, (c) => blockSocial(c, orgId, o, `Không đăng: ${(e as Error).message}`.slice(0, 500)));
+            continue;
+          }
+          res = await publishPhotoPost(cfg!, { message: photoCaption(v.body, o.payload?.link ?? v.meta?.link ?? null, hotline), jpeg });
+        } else res = await publishPost(cfg!, { message: v.body, link: o.payload?.link ?? null });
         await withOrg(ctx, async (c) => {
           await c.query("update kmc.outbox set status = 'sent', external_id = $2, last_error = null where id = $1", [o.id, res.id]);
           await c.query("update kmc.publications set status = 'published', external_id = $1, url = $2, published_at = now() where idempotency_key = $3 and channel = 'facebook'", [res.id, res.link, o.idempotency_key]);

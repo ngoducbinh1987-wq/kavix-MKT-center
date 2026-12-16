@@ -7,9 +7,10 @@ import { saveFacebookDraft, scheduleSocial } from "@/core/social";
 import { fbConfigFromEnv } from "@/core/adapters/facebook";
 import { performanceLessons } from "@/core/performance";
 import type { Finding } from "@/core/qa/rules";
+import { buildPostPhoto, featuredImageUrl, fetchSourceImage, previewJpeg, PhotoCheck, PHOTO_CHECK_INSTRUCTIONS, type PhotoCheckResult } from "@/social/photo";
 
 /** image: bài có ảnh đại diện (featured_media). Không có thì Facebook lấy logo trang làm ảnh xem trước, bị cắt xấu (CEO 15/12/2026). */
-export interface Article { link: string; title: string; date: string; text: string; image?: boolean }
+export interface Article { link: string; title: string; date: string; text: string; image?: boolean; media_id?: number }
 const MAX_WAITING = 3;
 
 const plain = (h: string) => h.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&#0?38;|&amp;/g, "&").replace(/&#8211;|&#8212;/g, "–").replace(/&#82(16|17|20|21);|&quot;/g, "\"").replace(/\s+/g, " ").trim();
@@ -18,7 +19,7 @@ export async function siteArticles(base = process.env.WP_PRODUCTION_URL || "http
   const r = await fetch(`${base.replace(/\/+$/, "")}/wp-json/wp/v2/posts?per_page=30&_fields=link,title,date,content,featured_media`, { signal: AbortSignal.timeout(20_000), headers: { Accept: "application/json" } });
   if (!r.ok) throw new Error(`kavix.vn trả HTTP ${r.status}`);
   return ((await r.json()) as { link: string; title: { rendered: string }; date: string; content: { rendered: string }; featured_media?: number }[])
-    .map((p) => ({ link: p.link, title: plain(p.title.rendered), date: p.date, text: plain(p.content.rendered), image: (p.featured_media ?? 0) > 0 }));
+    .map((p) => ({ link: p.link, title: plain(p.title.rendered), date: p.date, text: plain(p.content.rendered), image: (p.featured_media ?? 0) > 0, media_id: p.featured_media ?? 0 }));
 }
 
 /** Bài mới nhất chưa dùng, có ảnh đại diện; tin theo ngày (giá đồng hôm nay…) quá 3 ngày thì bỏ vì số đã cũ. */
@@ -56,6 +57,9 @@ export const a06Facebook: Handler = async (h) => {
   if (!art) return out({ status: "succeeded", summary: "Chưa soạn: kavix.vn không còn bài nào (có ảnh đại diện) chưa dùng cho Facebook (0 lần gọi AI)." });
   if (art.image === false) return out({ status: "needs_review", summary: `Chưa soạn bài Facebook từ "${art.title}": bài trên kavix.vn chưa có ảnh đại diện, Facebook sẽ hiện logo bị cắt. Gắn ảnh thật cho bài rồi chạy lại (0 lần gọi AI).`.slice(0, 600), warnings: ["FB_NO_IMAGE"] });
 
+  // CEO 16/12/2026: ảnh bài = ảnh thật của bài kavix.vn, chỉnh bằng code (khung 4:5, sáng, logo + hotline) + AI kiểm. Lỗi dựng ảnh → đăng dạng link như cũ.
+  const photo = await preparePhoto(h, art);
+
   let itemId: string | undefined, problems: string[] = [];
   for (let round = 0; round < 2; round++) {
     const gen = await h.llm<z.infer<typeof Post>>({
@@ -72,9 +76,13 @@ export const a06Facebook: Handler = async (h) => {
     const extra: Finding[] = bad.length ? [{ rule: "FB_NUMBER", severity: "fail", message: `Số không có trong bài gốc: ${bad.join(", ")}` }] : [];
     if (/https?:\/\//.test(message)) extra.push({ rule: "FB_URL", severity: "fail", message: "Không chèn đường dẫn vào lời bài" });
     const r = await h.db(async (c) => {
-      const s = await saveFacebookDraft(c, h.orgId, { articleTitle: art.title, link: art.link, message, generatedBy: gen.mode, taskId: h.task.id, itemId, extraFindings: extra });
+      if (photo.meta?.ai && !photo.meta.ai.ok) extra.push({ rule: "FB_PHOTO", severity: "warn", message: `AI kiểm ảnh: ${photo.meta.ai.issues.join("; ") || "ảnh chưa đạt"}` });
+      if (photo.note) extra.push({ rule: "FB_PHOTO", severity: "warn", message: photo.note });
+      const s = await saveFacebookDraft(c, h.orgId, { articleTitle: art.title, link: art.link, message, generatedBy: gen.mode, taskId: h.task.id, itemId, extraFindings: extra, photo: photo.meta });
       // CEO 10/12/2026 23:43: "tự viết, tự đăng bài trên facebook" → bài đã qua QA được duyệt theo ủy quyền thường trực (org_settings.fb_autopublish), xếp lịch đăng như CEO duyệt.
-      const auto = s.approvalId ? (await c.query("select (value->>'enabled')::boolean e from kmc.org_settings where key = 'fb_autopublish'")).rows[0]?.e === true : false;
+      // Ảnh chưa được AI xác nhận đạt → không tự duyệt, CEO xem ảnh.
+      const photoOk = !photo.meta || photo.meta.ai?.ok === true;
+      const auto = s.approvalId && photoOk ? (await c.query("select (value->>'enabled')::boolean e from kmc.org_settings where key = 'fb_autopublish'")).rows[0]?.e === true : false;
       if (s.approvalId && auto) {
         await c.query(`update kmc.approvals set status = 'approved', approver_id = (select id from kmc.users where role = 'ceo' and status = 'active' order by created_at limit 1),
                          decided_at = now(), decision_note = 'Tự duyệt theo ủy quyền CEO 10/12/2026 (fb_autopublish)' where id = $1 and status = 'pending'`, [s.approvalId]);
@@ -90,3 +98,30 @@ export const a06Facebook: Handler = async (h) => {
   await h.db((c) => c.query("update kmc.content_items set status = 'blocked' where id = $1", [itemId]));
   return out({ status: "needs_review", summary: `Bài Facebook từ "${art.title}" chưa đạt luật kiểm sau 2 lần: ${problems.join("; ")}`.slice(0, 600), warnings: problems });
 };
+
+export interface PhotoMeta { src_url: string; sha256: string; version: number; width: number; height: number; src_width: number; src_height: number; sharpness: number; ai: PhotoCheckResult | null }
+
+/** Dựng ảnh đăng bài + AI kiểm. Tắt (org_settings social_photo.enabled) hoặc lỗi → không có ảnh, bài đăng dạng link như trước. */
+async function preparePhoto(h: Parameters<Handler>[0], art: Article): Promise<{ meta: PhotoMeta | null; note?: string }> {
+  const cfg = await h.db(async (c) => ({
+    on: (await c.query("select (value->>'enabled')::boolean e from kmc.org_settings where key = 'social_photo'")).rows[0]?.e === true,
+    hotline: (await c.query("select value->>'hotline' h from kmc.org_settings where key = 'video_studio'")).rows[0]?.h as string | undefined,
+  }));
+  if (!cfg.on) return { meta: null };
+  if (!cfg.hotline) return { meta: null, note: "Chưa cài hotline (video_studio.hotline) — đăng dạng link, chưa có ảnh chỉnh" };
+  try {
+    const url = await featuredImageUrl(art.media_id ?? 0);
+    if (!url) return { meta: null, note: "Không lấy được ảnh đại diện của bài trên kavix.vn — đăng dạng link" };
+    const p = await buildPostPhoto(await fetchSourceImage(url), { hotline: cfg.hotline });
+    const prev = (await previewJpeg(p.jpeg)).toString("base64");
+    const g = await h.llm<PhotoCheckResult>({
+      tier: "cheap", maxTokens: 400, instructions: PHOTO_CHECK_INSTRUCTIONS, data: { tieu_de_bai: art.title },
+      images: [{ media_type: "image/jpeg", data: prev }], schema: PhotoCheck, toolName: "photo_check",
+      mock: () => ({ ok: true, issues: [], description: "(mô phỏng)" }),
+    });
+    const ai = g.mode === "unavailable" || g.mode === "mock" ? null : g.output;
+    return { meta: { src_url: url, sha256: p.sha256, ...p.meta, ai }, note: ai ? undefined : "AI chưa kiểm được ảnh — chờ CEO xem ảnh" };
+  } catch (e) {
+    return { meta: null, note: `Không dựng được ảnh (${(e as Error).message.slice(0, 150)}) — đăng dạng link` };
+  }
+}
