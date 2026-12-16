@@ -1,6 +1,7 @@
 /* V4.3 — luồng đầu-cuối trên DB kiểm thử: cờ, tạo ảnh (1 hoặc 3 concept), SKU mơ hồ, tìm kiếm tiếng Việt, đa dạng (chống lặp 30 ngày),
    backlog từ kế hoạch nội dung (không trùng), lô hàng loạt (lỗi từng mục độc lập), Playbook (chỉ người duyệt). Không gọi AI thật (AI_MODE=mock). */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import sharp from "sharp";
 import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, asDefiner } from "./helpers";
 import { putBytes } from "@/creative/storage";
@@ -219,6 +220,29 @@ describe("V4.3 P11 (CEO 16/12 23:38): ảnh Creative Studio cho bài Facebook", 
     const low = await creativePhotoForArticle(org, art, { actor, mock: (ch) => mr(ch, [], { ...HIGH, total_score: 70, scores: { technical_accuracy: 12, brand_compliance: 10, visual_aesthetics: 10, marketing_effectiveness: 10, creativity: 6, content_relevance: 8, typography_layout: 8, image_quality: 4 } }) });
     expect(low.meta).toBeNull();
     expect(low.note).toMatch(/A14/);
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "social_posts", false));
+  });
+});
+
+describe("V4.3 P12 (CEO 16/12 23:47): ảnh đại diện bài website", () => {
+  it("cờ tắt → không làm gì; bài chung không SKU vẫn có ảnh 1200×628 do A14 duyệt; lần sau dùng lại ảnh đã gắn", async () => {
+    const { websiteFeaturedImage } = await import("@/creative/social");
+    const { mockReviewFrom: mr } = await import("@/creative/review");
+    const item = await withOrg(ctx(), async (c) => (await c.query("insert into kmc.content_items (org_id, channel, content_type, title, created_by) values ($1,'website','blog','Nhà máy KAVIX','agent:A04') returning id", [org])).rows[0].id as string);
+    const art = { id: item, title: "Cáp chống cháy cho tòa nhà cao tầng", text: "Yêu cầu cáp tín hiệu chống cháy trong hệ thống báo cháy tòa nhà, lắp đặt trong thang cáp." };
+    const off = await websiteFeaturedImage(org, art);
+    expect(off.img).toBeNull();
+    expect(off.note).toBeUndefined();
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "social_posts", true));
+    const r = await websiteFeaturedImage(org, art, { mock: (ch) => mr(ch, [], HIGH) });
+    expect(r.note).toBeUndefined();
+    expect(r.img?.generated).toBe(true);
+    expect(r.img?.jpeg.subarray(0, 2).toString("hex")).toBe("ffd8");
+    const meta = await sharp(r.img!.jpeg).metadata();
+    expect([meta.width, meta.height]).toEqual([1200, 628]);
+    const again = await websiteFeaturedImage(org, art, { mock: () => { throw new Error("không được gọi lại A14"); } });
+    expect(again.img?.generated).toBe(false);
+    expect(again.img?.asset_id).toBe(r.img!.asset_id);
     await withOrg(ctx(), (c) => setFlag(c, org, actor, "social_posts", false));
   });
 });

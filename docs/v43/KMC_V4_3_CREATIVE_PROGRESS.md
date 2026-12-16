@@ -35,3 +35,8 @@ Cập nhật: 16/12/2026. Branch `claude/project-thread-pwvp65`. KHÔNG deploy, 
 - `src/creative/social.ts`: creativePhotoForArticle → startDesign(from_article, SKU) → submitForReview (A14) → meta `kind: creative`; outbox + trang duyệt + /api/content/versions/[vid]/photo đọc ảnh Studio.
 - Cờ mới `social_posts` (mặc định tắt). Test 706 pass.
 - Website/Zalo/TikTok: xem D43-18.
+- 16/12 23:50: PR #46 gộp (dev cb652c9), cờ `social_posts` bật trên prod.
+
+## P12 (17/12 00:00) — ảnh đại diện bài website
+- `ensureFeaturedImage` (adapter WordPress), `websiteFeaturedImage` (creative/social), outbox publish_website gọi sau upsertPost (D43-19). `startDesign` thêm `noProduct` (ảnh chung không đoán SKU).
+- Zalo OA, TikTok: vẫn chưa kết nối (D43-18).

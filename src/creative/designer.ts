@@ -62,13 +62,13 @@ export function detectChannel(text: string): string | null {
 }
 
 /** Nạp bối cảnh thiết kế. SKU mơ hồ (nhiều mã khớp) → trả needs_input để người dùng chọn, KHÔNG tự đoán. */
-export async function loadDesignContext(c: PoolClient, i: { request: string; mode: Mode; sku?: string | null; channel?: string | null; article?: string | null; settings: CreativeSettings }):
+export async function loadDesignContext(c: PoolClient, i: { request: string; mode: Mode; sku?: string | null; channel?: string | null; article?: string | null; noProduct?: boolean; settings: CreativeSettings }):
   Promise<{ ok: true; ctx: DesignContext } | { ok: false; needs_input: { reason: string; options: { code: string; name: string }[] } }> {
   let product: MesProduct | null = null;
   const text = i.request + (i.article ? `\n${i.article.slice(0, 2000)}` : "");
   const mentions = /[A-Z0-9]{2,6}-KV[A-Z0-9]+/i.test(text) || /f120|tin hieu|homesafe|ctrl|dieu khien|awg|\d\s*x\s*\d|mm2|mm²/.test(strip(text));
   if (i.sku) product = (await findProducts(c, "", i.sku))[0] ?? null;
-  else if (mentions) {
+  else if (mentions && !i.noProduct) {   // noProduct: ảnh chung (ảnh đại diện bài website nhiều mã) — không vẽ sản phẩm, không đoán SKU
     let found = (await findProducts(c, text)).filter((p) => p.spec_status === "RELEASED");
     // "2x1.5", "2 x 1,5", "2×1.5mm2": số lõi × tiết diện → lọc mã có KV<tiết diện> và đúng số lõi theo MES.
     const nx = strip(text).match(/(\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?)/);
