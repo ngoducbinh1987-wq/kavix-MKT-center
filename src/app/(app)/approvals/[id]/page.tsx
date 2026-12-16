@@ -72,6 +72,12 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
           <section className="card"><h2>Nội dung v{d.v.version}</h2>
             <div className="muted">Meta: {d.v.meta?.meta_title} — {d.v.meta?.meta_description}</div>
             <div className="divider" />
+            {a.action_type === "publish_social" && d.v.meta?.photo && (
+              <div style={{ marginBottom: 12 }}>
+                <img src={`/api/content/versions/${d.v.id}/photo`} alt="Ảnh đăng kèm bài (đã chỉnh, logo + hotline)" style={{ maxWidth: 360, width: "100%", borderRadius: 8 }} />
+                <div className="muted">Ảnh đăng kèm: khung 4:5, đã cân sáng, logo + hotline. AI kiểm: {d.v.meta.photo.ai ? (d.v.meta.photo.ai.ok ? "đạt" : `chưa đạt (${(d.v.meta.photo.ai.issues ?? []).join("; ")})`) : "chưa kiểm"}. Ảnh gốc: <a href={d.v.meta.photo.src_url} target="_blank" rel="noreferrer">kavix.vn</a></div>
+              </div>
+            )}
             {a.action_type === "publish_social" ? <div className="preview" style={{ whiteSpace: "pre-wrap" }}>{d.v.body}</div> : <div className="preview" dangerouslySetInnerHTML={{ __html: renderMarkdownToHtml(d.v.body) }} />}
           </section>
           {d.prev && <section className="card"><h2>Khác biệt so với v{d.prev.version}</h2><Diff before={d.prev.body} after={d.v.body} /></section>}

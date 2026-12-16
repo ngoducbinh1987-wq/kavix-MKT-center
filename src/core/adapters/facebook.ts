@@ -56,6 +56,32 @@ export async function publishPost(cfg: FbConfig, a: { message: string; link?: st
   return { id: r.id, link: `https://www.facebook.com/${r.id}`, reconciled: false };
 }
 
+/** Bài ảnh (CEO 16/12/2026): tải ảnh đã chỉnh lên trang kèm lời bài (có đường dẫn trong lời). Tra bài trùng trước khi đăng. */
+export async function publishPhotoPost(cfg: FbConfig, a: { message: string; jpeg: Buffer }): Promise<{ id: string; link: string; reconciled: boolean }> {
+  const pg = await page(cfg);
+  const old = await findPost(cfg, pg.token, a.message);
+  if (old) return { ...old, reconciled: true };
+  const form = new FormData();
+  form.append("message", a.message);
+  form.append("published", "true");
+  form.append("source", new Blob([new Uint8Array(a.jpeg)], { type: "image/jpeg" }), "kavix.jpg");
+  let res: Response;
+  try {
+    res = await fetch(`${FB_GRAPH}/${cfg.pageId}/photos`, { method: "POST", headers: { Authorization: `Bearer ${pg.token}` }, body: form, signal: AbortSignal.timeout(60_000) });
+  } catch (e) {
+    throw new UnknownOutcomeError(`Facebook không trả lời: ${e instanceof Error ? e.message : e}`);
+  }
+  const body = (await res.json().catch(() => null)) as { id?: string; post_id?: string; error?: GraphError } | null;
+  if (!res.ok || !body || body.error) {
+    const msg = `Facebook ${res.status}${body?.error?.code ? ` (mã ${body.error.code})` : ""}: ${body?.error?.message ?? "lỗi không rõ"}`;
+    if (res.ok || res.status >= 500 || body?.error?.is_transient) throw new UnknownOutcomeError(msg);
+    throw new Error(msg);
+  }
+  const id = body.post_id ?? body.id;
+  if (!id) throw new UnknownOutcomeError("Facebook nhận ảnh nhưng không trả mã bài");
+  return { id, link: `https://www.facebook.com/${id}`, reconciled: false };
+}
+
 /** Kiểm tra quyền, không đăng gì. */
 export async function testPage(cfg: FbConfig): Promise<{ ok: boolean; detail: string }> {
   const pg = await page(cfg);
