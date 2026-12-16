@@ -142,3 +142,51 @@ describe("V4.3 Playbook", () => {
     expect(st).toEqual({ status: "active", approved_by: actor });
   });
 });
+
+describe("V4.3 P10 (CEO 16/12): nền không chữ in sẵn + trần Gemini 3 lượt/ngày", () => {
+  it("ảnh nền thật phải qua kiểm của A13; ảnh có chữ in sẵn không được chọn làm nền", async () => {
+    const { ensureBackgroundsChecked } = await import("@/creative/bg_check");
+    const { loadDesignContext } = await import("@/creative/designer");
+    await withOrg(ctx(), (c) => c.query("update kmc.media_assets set analysis = analysis - 'creative_bg' where category = 'factory'"));
+    const off = await ensureBackgroundsChecked(org, { ...(await withOrg(ctx(), creativeSettings)), ai_editing: false });
+    expect(off.checked).toBe(0);
+    const bgOf = async () => withOrg(ctx(), async (c) => {
+      const r = await loadDesignContext(c, { request: "Ảnh quảng cáo F120 2x1.5", mode: "ad_design", sku: "F120-KV15S2LZ", settings: await creativeSettings(c) });
+      return r.ok ? r.ctx.background : "needs_input";
+    });
+    expect(await bgOf()).toBeNull();                                         // chưa kiểm → không dùng
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "ai_editing", true));
+    const r = await ensureBackgroundsChecked(org, await withOrg(ctx(), creativeSettings));
+    expect(r.checked).toBeGreaterThan(0);
+    expect((await bgOf())).not.toBeNull();                                   // mock: cảnh thoáng → dùng được
+    await withOrg(ctx(), (c) => c.query(`update kmc.media_assets set analysis = jsonb_set(analysis, '{creative_bg,ok}', 'false') || jsonb_build_object('x', 1) where category = 'factory'`));
+    expect(await bgOf()).toBeNull();                                         // có chữ in sẵn → bỏ
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "ai_editing", false));
+  });
+
+  it("Gemini: lượt thứ 4 trong ngày bị chặn ở máy chủ; lỗi không tính phí trả lại lượt", async () => {
+    const { generateBackground } = await import("@/creative/providers");
+    const sharp = (await import("sharp")).default;
+    await asDefiner(async (c) => {
+      for (const scope of ["ai:day", "ai:month", "ai:agent:A13:day"])
+        await c.query("insert into kmc.budgets (org_id, scope, limit_amount, period_start, approved_by) values ($1,$2,100000,kmc.budget_period($2),'ceo:test') on conflict (org_id, scope, period_start) do update set limit_amount = 100000", [org, scope]);
+      await c.query(`update kmc.org_settings set value = value || $2 where org_id = $1 and key = 'creative_studio'`, [org, JSON.stringify({ ai_generation: true,
+        image_providers: [{ id: "gemini", enabled: true, model: "gemini-nano-banana-2.1", price_vnd_per_image: 1400, price_verified_by: "user:ceo", price_verified_at: "2026-12-16" }] })]);
+    });
+    process.env.GEMINI_API_KEY = "test-key-not-real";
+    const png = (await sharp({ create: { width: 64, height: 80, channels: 3, background: "#203040" } }).png().toBuffer()).toString("base64");
+    let calls = 0;
+    const ok = (async () => { calls++; return new Response(JSON.stringify({ responseId: `r${calls}`, candidates: [{ content: { parts: [{ inlineData: { data: png } }] } }] }), { status: 200 }); }) as unknown as typeof fetch;
+    const bad = (async () => { calls++; return new Response(JSON.stringify({ error: { message: "overloaded" } }), { status: 503 }); }) as unknown as typeof fetch;
+    try {
+      const s = await withOrg(ctx(), creativeSettings);
+      const req = { prompt: "empty modern factory hall", width: 1080, height: 1350 };
+      await expect(generateBackground(org, s, req, { purpose: "creative:background", f: bad })).rejects.toThrow(/503/);
+      for (let i = 0; i < 3; i++) expect((await generateBackground(org, s, { ...req, prompt: `${req.prompt} ${i}` }, { purpose: "creative:background", f: ok })).provider).toBe("gemini");
+      await expect(generateBackground(org, s, { ...req, prompt: "4th" }, { purpose: "creative:background", f: ok })).rejects.toThrow(/Hết lượt hôm nay \(gemini 3\/3\)/);
+      expect(calls).toBe(4);                                                 // lượt 4 không gửi tới Google
+      const spent = await withOrg(ctx(), async (c) => Number((await c.query("select spent from kmc.budgets where scope = 'ai:agent:A13:day' and period_start = kmc.budget_period('ai:agent:A13:day')")).rows[0].spent));
+      expect(spent).toBe(4200);                                              // 3 × 1.400 đ; lượt lỗi không tính
+    } finally { delete process.env.GEMINI_API_KEY; }
+  });
+});

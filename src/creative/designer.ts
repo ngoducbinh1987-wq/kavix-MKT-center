@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { PoolClient } from "pg";
 import { generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
+import { BG_CANDIDATE_SQL, BG_OK_SQL } from "./bg_check";
 import { withOrg } from "@/lib/db";
 import { findProducts, mesFacts, numbersNotInFacts, type MesProduct } from "@/agents/technical";
 import { certsNotInFacts } from "./checks";
@@ -108,8 +109,7 @@ export async function loadDesignContext(c: PoolClient, i: { request: string; mod
     }
   }
   const bg = (await c.query(
-    `select id, title from kmc.media_assets where kind = 'image' and approved and status <> 'archived' and rights in ('owned','licensed')
-        and (category in ('factory','application','background') or subject in ('factory','project'))
+    `select id, title from kmc.media_assets where ${BG_CANDIDATE_SQL} and ${BG_OK_SQL}
       order by usage_count, last_used_at nulls first, created_at desc limit 1`)).rows[0] ?? null;
   const pb = (await c.query("select rules from kmc.creative_playbook where status = 'active' limit 1")).rows[0]?.rules as { rule: string }[] | undefined;
   const hotline = (await c.query("select value->>'hotline' h from kmc.org_settings where key = 'video_studio'")).rows[0]?.h ?? null;

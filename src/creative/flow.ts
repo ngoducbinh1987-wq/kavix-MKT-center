@@ -7,7 +7,8 @@ import { creativeSettings, type CreativeSettings } from "./settings";
 import { loadDesignContext, runDesigner, Brief, Concept, type DesignResult } from "./designer";
 import { createDesign, saveVersion } from "./store";
 import { putBytes } from "./storage";
-import { generateBackground, imageProviderStatus } from "./providers";
+import { generateBackground, imageProviderStatus, imageUsageToday } from "./providers";
+import { ensureBackgroundsChecked } from "./bg_check";
 import { styleOf } from "./styles";
 import { FORMATS, DesignDoc, type Mode } from "./types";
 import { buildDoc } from "./templates";
@@ -46,6 +47,8 @@ export async function startDesign(ctx: Ctx, i: StartInput, o: { settings?: Creat
   const size = parseFormat(i.format);
   const s = o.settings ?? (await withOrg(ctx, creativeSettings));
   if (!s.enabled) throw new AppError("CREATIVE_OFF", "Creative Studio đang tắt — bật ở tab Tài nguyên thương hiệu > Cờ tính năng");
+  // Ảnh nền thật phải qua kiểm "không chữ in sẵn" (A13 nhìn ảnh, 1 lần/tư liệu, có cache). Lỗi kiểm → không dùng nền thật (an toàn).
+  const bgc = await ensureBackgroundsChecked(ctx.orgId, s).catch(() => ({ cost_vnd: 0 }));
   const loaded = await withOrg(ctx, (c) => loadDesignContext(c, { request: i.request, mode: i.mode, sku: i.sku ?? null, channel: i.channel ?? null, article: i.article ?? null, settings: s }));
   if (!loaded.ok) {
     const briefId = await withOrg(ctx, async (c) => (await c.query(
@@ -58,11 +61,11 @@ export async function startDesign(ctx: Ctx, i: StartInput, o: { settings?: Creat
   const pick = i.concepts === "all" ? d.out.concepts.map((_, k) => k) : typeof i.concepts === "number" ? [Math.min(Math.max(0, i.concepts), d.out.concepts.length - 1)] : [Math.min(d.out.chosen, d.out.concepts.length - 1)];
 
   // Nền AI (tùy chọn): chỉ khi cờ + nhà cung cấp + giá đã xác minh; template có ô nền; phong cách cho phép (bg_prompt); không có ảnh nền thật.
-  let aiBg: { asset_id: string; provider: string; model: string } | null = null; let bgNote: string | null = null; let cost = d.cost_vnd;
+  let aiBg: { asset_id: string; provider: string; model: string } | null = null; let bgNote: string | null = null; let cost = d.cost_vnd + bgc.cost_vnd;
   const first = d.out.concepts[pick[0]];
   const wantsAi = !dctx.background && AI_BG_TEMPLATES.has(first.template_id) && !!(first.bg_prompt || styleOf(first.style_id).bg_prompt);
   if (wantsAi) {
-    const st = imageProviderStatus(s, "generate");
+    const st = imageProviderStatus(s, "generate", await withOrg(ctx, imageUsageToday));
     if (!st.ready) bgNote = `Nền phẳng (không tạo nền AI: ${st.reasons.join("; ")})`;
     else {
       try {

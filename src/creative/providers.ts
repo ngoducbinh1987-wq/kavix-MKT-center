@@ -6,7 +6,7 @@ import sharp from "sharp";
 import { withOrg } from "@/lib/db";
 import { AppError } from "@/lib/util";
 import type { CreativeSettings, ImageProviderCfg } from "./settings";
-import { usableImageProvider } from "./settings";
+import { usableImageProviders, providerDailyMax } from "./settings";
 import { gate, idemKey, linkReservation } from "@/rm/gate";
 
 export interface ImageRequest { prompt: string; width: number; height: number; image?: Buffer | null; mask?: Buffer | null }
@@ -66,28 +66,53 @@ async function callGemini(cfg: ImageProviderCfg, req: ImageRequest, key: string,
 
 const KEY_ENV: Record<string, string> = { openai: "OPENAI_API_KEY", gemini: "GEMINI_API_KEY" };
 
-/** Trạng thái sẵn sàng (cho giao diện): lý do không dùng được, không lộ khóa. */
-export function imageProviderStatus(s: CreativeSettings, purpose: "generate" | "edit"): { ready: boolean; provider: ImageProviderCfg | null; reasons: string[] } {
+/** Lượt đã dùng hôm nay (giờ VN) theo nhà cung cấp: mỗi lượt giữ chỗ ghi 1 audit 'creative.image_slot'; lỗi không tính phí ghi 'creative.image_slot_release'. */
+export async function imageUsageToday(c: import("pg").PoolClient): Promise<Record<string, number>> {
+  const rows = (await c.query(
+    `select detail->>'provider' p, sum(case when action = 'creative.image_slot' then 1 else -1 end)::int n from kmc.audit_logs
+      where action in ('creative.image_slot','creative.image_slot_release')
+        and created_at >= (date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh')
+      group by 1`)).rows as { p: string; n: number }[];
+  return Object.fromEntries(rows.map((r) => [r.p, Math.max(0, r.n)]));
+}
+
+/** Trạng thái sẵn sàng (cho giao diện + luồng): chọn nhà cung cấp theo thứ tự cài đặt (GPT trước, Gemini sau),
+    chỉ lấy nhà cung cấp có khóa máy chủ và còn lượt trong ngày. Không lộ khóa. */
+export function imageProviderStatus(s: CreativeSettings, purpose: "generate" | "edit", used: Record<string, number> = {}): { ready: boolean; provider: ImageProviderCfg | null; reasons: string[] } {
   const reasons: string[] = [];
   if (!s.enabled) reasons.push("Creative Studio đang tắt");
   if (purpose === "generate" && !s.ai_generation) reasons.push("Cờ 'Tạo ảnh AI' đang tắt");
   if (purpose === "edit" && !s.ai_generation) reasons.push("Cờ 'Tạo ảnh AI' đang tắt (sửa nền bằng AI dùng cùng ngân sách)");
-  const p = usableImageProvider(s);
-  if (!p) reasons.push("Chưa có nhà cung cấp ảnh được bật với model + giá/ảnh đã xác minh (Cài đặt Creative Studio)");
-  else if (!process.env[KEY_ENV[p.id]]) reasons.push(`Thiếu ${KEY_ENV[p.id]} trên máy chủ`);
-  return { ready: reasons.length === 0, provider: p, reasons };
+  const usable = usableImageProviders(s);
+  const withKey = usable.filter((p) => !!process.env[KEY_ENV[p.id]]);
+  const free = withKey.filter((p) => { const m = providerDailyMax(p); return m === null || (used[p.id] ?? 0) < m; });
+  if (!usable.length) reasons.push("Chưa có nhà cung cấp ảnh được bật với model + giá/ảnh đã xác minh (Cài đặt Creative Studio)");
+  else if (!withKey.length) reasons.push(`Thiếu ${usable.map((p) => KEY_ENV[p.id]).join("/")} trên máy chủ`);
+  else if (!free.length) reasons.push(`Hết lượt hôm nay (${withKey.map((p) => `${p.id} ${used[p.id] ?? 0}/${providerDailyMax(p)}`).join(", ")}) — dùng nền thật/nền phẳng`);
+  return { ready: reasons.length === 0, provider: free[0] ?? withKey[0] ?? usable[0] ?? null, reasons };
 }
 
 /** Gọi tạo/sửa nền. Đặt chỗ ngân sách trước, đối soát sau; mọi lượt (kể cả lỗi) ghi vào kmc.llm_calls. */
 export async function generateBackground(orgId: string, s: CreativeSettings, req: ImageRequest, o: { taskId?: string | null; purpose: string; f?: Fetch }): Promise<ImageResult> {
-  const st = imageProviderStatus(s, req.image ? "edit" : "generate");
-  if (!st.ready || !st.provider) throw new AppError("IMAGE_PROVIDER_UNAVAILABLE", st.reasons.join("; "));
-  const p = st.provider, key = process.env[KEY_ENV[p.id]]!, price = Number(p.price_vnd_per_image);
   const ctx = { orgId, actor: "agent:A13", role: "kmc_worker" as const };
+  const st = imageProviderStatus(s, req.image ? "edit" : "generate", await withOrg(ctx, imageUsageToday));
+  if (!st.ready || !st.provider) throw new AppError("IMAGE_PROVIDER_UNAVAILABLE", st.reasons.join("; "));
+  const p = st.provider, key = process.env[KEY_ENV[p.id]]!, price = Number(p.price_vnd_per_image), cap = providerDailyMax(p);
   // AI Resource Manager: ảnh mới phải dự trù cả lượt GPT duyệt (A14). SHADOW chỉ ghi; ENFORCE hoãn/chặn trước khi giữ chỗ.
   const rm = await gate({ orgId, agentId: "A13", purpose: o.purpose, taskId: o.taskId ?? null, provider: p.id, model: p.model ?? null, kind: "image", estCostVnd: price,
     idempotencyKey: idemKey("img", o.taskId ?? null, o.purpose, req.prompt, String(req.width), String(req.height), req.image ? "edit" : "gen"), reviewEstVnd: s.gpt_review ? s.review_max_cost_vnd : 0 });
-  const rid: string = await withOrg(ctx, async (c) => (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) id", [["ai:day", "ai:month", "ai:agent:A13:day"], rm?.extraScopes ?? [], Math.ceil(price)])).rows[0].id);
+  // Trần lượt/ngày cưỡng chế ở máy chủ: khóa theo nhà cung cấp + đếm lại trong CÙNG giao dịch với giữ chỗ ngân sách (2 yêu cầu đồng thời không vượt trần).
+  const rid: string = await withOrg(ctx, async (c) => {
+    if (cap !== null) {
+      await c.query("select pg_advisory_xact_lock(hashtext($1))", [`creative_image_slot:${orgId}:${p.id}`]);
+      const n = (await imageUsageToday(c))[p.id] ?? 0;
+      if (n >= cap) throw new AppError("IMAGE_DAILY_CAP", `${p.id} đã dùng ${n}/${cap} lượt hôm nay (trần CEO duyệt)`);
+    }
+    const id = (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) id", [["ai:day", "ai:month", "ai:agent:A13:day"], rm?.extraScopes ?? [], Math.ceil(price)])).rows[0].id as string;
+    await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'agent:A13','creative.image_slot','budget_reservation',$2,$3)",
+      [orgId, id, JSON.stringify({ provider: p.id, model: p.model, purpose: o.purpose, cap })]);
+    return id;
+  });
   await linkReservation(orgId, rm?.id, rid);
   const t0 = Date.now();
   const log = (c: import("pg").PoolClient, mode: string, cost: number, err: string | null, id: string | null) => c.query(
@@ -106,6 +131,9 @@ export async function generateBackground(orgId: string, s: CreativeSettings, req
     const unknown = (e as Error).name === "TimeoutError" || /aborted|timeout/i.test((e as Error).message);
     await withOrg(ctx, async (c) => {
       await c.query(unknown ? "select kmc.settle_budget($1, null)" : "select kmc.release_budget($1)", [rid]);
+      // Lỗi chắc chắn không tính phí → trả lại lượt; timeout (chưa rõ phí) vẫn tính lượt.
+      if (!unknown) await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'agent:A13','creative.image_slot_release','budget_reservation',$2,$3)",
+        [orgId, rid, JSON.stringify({ provider: p.id })]);
       await log(c, "real", 0, unknown ? "TIMEOUT_COST_UNKNOWN" : "PROVIDER_ERROR", null);
     });
     throw e;

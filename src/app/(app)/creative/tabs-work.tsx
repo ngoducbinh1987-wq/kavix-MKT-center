@@ -3,10 +3,10 @@ import Link from "next/link";
 import { db } from "@/lib/session";
 import { Empty, When } from "@/components/ui";
 import CreativeEditor from "@/components/CreativeEditor";
-import { creativeSettings, FLAG_LABEL, FLAGS } from "@/creative/settings";
+import { creativeSettings, FLAG_LABEL, FLAGS, agentModelLabel } from "@/creative/settings";
 import { creativeKpis } from "@/creative/learning";
 import { missingBrandResources } from "@/creative/brand";
-import { imageProviderStatus } from "@/creative/providers";
+import { imageProviderStatus, imageUsageToday } from "@/creative/providers";
 import { skillsFor } from "@/creative/skills";
 import { FORMATS, MODE_LABEL, CATEGORIES, CATEGORY_LABEL, type Mode } from "@/creative/types";
 import { TEMPLATE_BY_ID } from "@/creative/templates";
@@ -23,14 +23,15 @@ const CHANNELS: [string, string][] = [["facebook", "Facebook"], ["facebook_story
 async function designerStatus(u: U) {
   return db(u, async (c) => {
     const s = await creativeSettings(c);
-    const a13 = (await c.query("select enabled, provider, model from kmc.agent_configs where agent_id = 'A13'")).rows[0];
-    const a14 = (await c.query("select enabled, provider, model from kmc.agent_configs where agent_id = 'A14'")).rows[0];
-    const designerAi = s.enabled && s.ai_editing && a13?.enabled && a13?.provider;
+    const a13 = await agentModelLabel(c, "A13");
+    const a14 = (await c.query("select enabled, provider, model from kmc.agent_configs where agent_id = 'A14' and is_current")).rows[0];
+    // A13 không cần provider riêng: gateway đi theo tuyến bậc kmc.model_routes (cheap → strong). Hiển thị đúng model sẽ chạy.
+    const designerAi = s.enabled && s.ai_editing && a13.enabled && !!a13.label;
     const reviewAi = s.enabled && s.gpt_review && a14?.enabled && a14?.provider === "openai";
     return {
-      s, designer: designerAi ? `AI Designer (Claude ${a13.model ?? ""}) — cần ngân sách ai:agent:A13:day` : `Quy tắc, 0 đ (${!s.enabled ? "Studio tắt" : !s.ai_editing ? "cờ AI Designer tắt" : !a13?.enabled ? "A13 chưa bật" : "A13 chưa chọn model"})`,
-      reviewer: reviewAi ? `GPT Art Director (A14 ${a14.model ?? ""}) — cần ngân sách ai:agent:A14:day` : `Chưa bật — ảnh chờ ở trạng thái "Chờ GPT" (${!s.gpt_review ? "cờ GPT kiểm duyệt tắt" : !a14?.enabled ? "A14 chưa bật" : "A14 chưa cấu hình"})`,
-      image: imageProviderStatus(s, "generate"),
+      s, designer: designerAi ? `AI Designer A13 (${a13.label}) — trừ ngân sách ai:agent:A13:day` : `Quy tắc, 0 đ (${!s.enabled ? "Studio tắt" : !s.ai_editing ? "cờ AI Designer tắt" : !a13.enabled ? "A13 chưa bật" : "chưa có tuyến model cho A13"})`,
+      reviewer: reviewAi ? `GPT Art Director (A14 ${a14.model ?? ""}) — trừ ngân sách ai:agent:A14:day` : `Chưa bật — ảnh chờ ở trạng thái "Chờ GPT" (${!s.gpt_review ? "cờ GPT kiểm duyệt tắt" : !a14?.enabled ? "A14 chưa bật" : "A14 chưa cấu hình"})`,
+      image: imageProviderStatus(s, "generate", await imageUsageToday(c)),
     };
   });
 }

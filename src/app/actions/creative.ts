@@ -298,12 +298,15 @@ export async function imageProviderAction(f: FormData) {
     if (model && !/^[a-z0-9][a-z0-9._-]{1,79}$/i.test(model)) throw new AppError("BAD_INPUT", "Tên model không hợp lệ");
     const price = Number(str(f, "price", 12).replace(/[.\s]/g, "")) || null;
     const enabled = str(f, "enabled", 3) === "1";
+    const capRaw = str(f, "max_per_day", 4).trim();
+    const max_per_day = capRaw === "" ? null : Number(capRaw);
+    if (max_per_day !== null && (!Number.isInteger(max_per_day) || max_per_day < 0 || max_per_day > 500)) throw new AppError("BAD_INPUT", "Lượt/ngày phải là số nguyên 0–500 (để trống = mặc định)");
     if (enabled && (!model || !price)) throw new AppError("BAD_INPUT", "Bật nhà cung cấp cần model + giá/ảnh (VNĐ) đã xác minh trên trang giá chính thức");
     await db(u, async (c) => {
       const s = await creativeSettings(c);
-      const list = s.image_providers.map((p) => (p.id === id ? { ...p, enabled, model, price_vnd_per_image: price, price_verified_by: price ? actorOf(u) : null, price_verified_at: price ? new Date().toISOString() : null } : p));
+      const list = s.image_providers.map((p) => (p.id === id ? { ...p, enabled, model, price_vnd_per_image: price, price_verified_by: price ? actorOf(u) : null, price_verified_at: price ? new Date().toISOString() : null, max_per_day } : p));
       await c.query(`update kmc.org_settings set value = value || $1, updated_by = $2, updated_at = now() where key = 'creative_studio'`, [JSON.stringify({ image_providers: list }), actorOf(u)]);
-      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'creative.image_provider','org_setting','creative_studio',$3)", [u.orgId, actorOf(u), JSON.stringify({ id, enabled, model, price })]);
+      await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'creative.image_provider','org_setting','creative_studio',$3)", [u.orgId, actorOf(u), JSON.stringify({ id, enabled, model, price, max_per_day })]);
     });
     return "Đã lưu nhà cung cấp ảnh";
   }, u);

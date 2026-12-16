@@ -2,10 +2,10 @@
 import { Fragment } from "react";
 import { db } from "@/lib/session";
 import { Empty, When } from "@/components/ui";
-import { creativeSettings, FLAGS, FLAG_LABEL } from "@/creative/settings";
+import { creativeSettings, FLAGS, FLAG_LABEL, agentModelLabel, providerDailyMax } from "@/creative/settings";
 import { creativeKpis, learningSummary, MIN_EVIDENCE } from "@/creative/learning";
 import { loadBrandKit, brandColors, missingBrandResources } from "@/creative/brand";
-import { imageProviderStatus } from "@/creative/providers";
+import { imageProviderStatus, imageUsageToday } from "@/creative/providers";
 import { supabaseStorageReady, dbStorageUsedMb } from "@/creative/storage";
 import { SKILLS } from "@/creative/skills";
 import {
@@ -76,7 +76,8 @@ export async function BrandTab({ u, perm }: { u: U; perm: Perm }) {
       refs: (await c.query(`select r.id, r.sku, r.version, r.asset_id, r.mask_method, r.status, r.view, r.notes, r.approved_by, r.created_at, a.title from kmc.product_references r join kmc.media_assets a on a.id = r.asset_id order by r.sku, r.version desc limit 60`)).rows,
       candidates: (await c.query("select id, title from kmc.media_assets where kind = 'image' and source in ('upload','drive','repo','brand_asset') and status <> 'archived' and (category in ('product','original') or subject = 'product') order by created_at desc limit 40")).rows,
       products: (await c.query("select code from kmc.mes_products where spec_status = 'RELEASED' order by code")).rows.map((r) => r.code as string),
-      agents: (await c.query("select agent_id, enabled, provider, model from kmc.agent_configs where agent_id in ('A13','A14') order by agent_id")).rows,
+      agents: [{ agent_id: "A13", ...(await agentModelLabel(c, "A13")) }, { agent_id: "A14", ...(await agentModelLabel(c, "A14")) }],
+      imgUsed: await imageUsageToday(c),
       budgets: (await c.query("select scope, limit_amount, spent, approved_by from kmc.budgets where scope in ('ai:agent:A13:day','ai:agent:A14:day') and period_start = (now() at time zone 'Asia/Ho_Chi_Minh')::date")).rows,
       usage: Object.fromEntries((await c.query("select key, count(*)::int n from kmc.creative_versions v, jsonb_object_keys(v.skill_versions) key group by key")).rows.map((r) => [r.key, r.n])) as Record<string, number>,
       registry: (await c.query("select skill_id, version from kmc.skills_registry where skill_id = any($1::text[])", [SKILLS.map((x) => x.id)])).rows.map((r) => `${r.skill_id}@${r.version}`),
@@ -84,7 +85,7 @@ export async function BrandTab({ u, perm }: { u: U; perm: Perm }) {
     };
   });
   const col = brandColors(d.kit);
-  const img = imageProviderStatus(d.s, "generate");
+  const img = imageProviderStatus(d.s, "generate", d.imgUsed);
   return (
     <>
       {d.missing.length > 0 && (
@@ -169,7 +170,7 @@ export async function BrandTab({ u, perm }: { u: U; perm: Perm }) {
           })}
         </ul>
         <dl className="kv" style={{ marginTop: 8 }}>
-          {d.agents.map((a) => <Fragment key={a.agent_id}><dt>{a.agent_id === "A13" ? "A13 AI Creative Designer" : "A14 AI Art Director"}</dt><dd>{a.enabled ? "Bật" : "Tắt"} · {a.provider ?? "chưa chọn nhà cung cấp"} {a.model ?? ""} (cấu hình ở Nhân sự AI)</dd></Fragment>)}
+          {d.agents.map((a) => <Fragment key={a.agent_id}><dt>{a.agent_id === "A13" ? "A13 AI Creative Designer" : "A14 AI Art Director"}</dt><dd>{a.enabled ? "Bật" : "Tắt"} · {a.label ?? "chưa có tuyến model"} (cấu hình ở Nhân sự AI)</dd></Fragment>)}
           <dt>Ngân sách hôm nay</dt><dd>{d.budgets.length ? d.budgets.map((b) => `${b.scope}: ${vnd(Number(b.spent))}/${vnd(Number(b.limit_amount))}${b.approved_by ? "" : " (chưa duyệt)"}`).join(" · ") : "Chưa có ngân sách ai:agent:A13:day / ai:agent:A14:day → mọi lượt gọi AI tự chặn (Ngân sách & chi phí)"}</dd>
           <dt>Nền AI</dt><dd>{img.ready ? "Sẵn sàng" : img.reasons.join("; ")}</dd>
           <dt>Kho ảnh</dt><dd>{supabaseStorageReady() ? "Supabase Storage (riêng tư)" : `Trong DB: ${d.dbMb.toFixed(1)}/${d.s.db_storage_cap_mb} MB (chưa có SUPABASE_SERVICE_ROLE_KEY phía máy chủ)`}</dd>
@@ -180,9 +181,10 @@ export async function BrandTab({ u, perm }: { u: U; perm: Perm }) {
             <b style={{ minWidth: 70 }}>{p.id === "openai" ? "OpenAI" : "Gemini"}</b>
             <input name="model" defaultValue={p.model ?? ""} placeholder="model (theo trang giá chính thức)" size={22} />
             <input name="price" defaultValue={p.price_vnd_per_image ?? ""} placeholder="giá VNĐ/ảnh" size={10} inputMode="numeric" />
+            <input name="max_per_day" defaultValue={p.max_per_day ?? ""} placeholder={providerDailyMax(p) === null ? "lượt/ngày: theo ngân sách" : `lượt/ngày: ${providerDailyMax(p)}`} size={14} inputMode="numeric" aria-label="Tối đa lượt/ngày" />
             <label className="check"><input type="checkbox" name="enabled" value="1" defaultChecked={p.enabled} /> Bật</label>
             <button className="btn small">Lưu</button>
-            <span className="muted" style={{ fontSize: 12 }}>{p.price_verified_by ? `giá xác minh bởi ${p.price_verified_by.startsWith("user:") ? "người dùng" : p.price_verified_by}` : "chưa xác minh giá"}</span>
+            <span className="muted" style={{ fontSize: 12 }}>{p.price_verified_by ? `giá xác minh bởi ${p.price_verified_by.startsWith("user:") ? "người dùng" : p.price_verified_by}` : "chưa xác minh giá"} · hôm nay {d.imgUsed[p.id] ?? 0}{providerDailyMax(p) === null ? " lượt" : `/${providerDailyMax(p)} lượt`}</span>
           </form>
         ))}
       </section>
