@@ -3,6 +3,9 @@
 --   meta:notice — ghi chú nội bộ khách không thấy: "Đã phát hiện và thu thập thông tin về khách hàng tiềm năng", "X đã trả lời một quảng cáo."
 --   meta:auto   — lời chào sẵn của quảng cáo tin nhắn: "Chào X! Chúng tôi có thể giúp gì cho bạn?"
 --                 và lời chào mới từ 13/12 22:01: "Kavix cảm ơn anh/chị đã liên hệ. Anh/Chị vui lòng để lại số điện thoại, tên công ty và mặt hàng quan tâm…"
+--                 lời chào từ 16/12/2026 (quảng cáo + tin trả lời tự động của Trang): "Cảm ơn bạn đã quan tâm tới (sản phẩm) Kavix. Chúng tôi là nhà sản xuất cáp tín hiệu chống cháy, cáp điều khiển…"
+--                 và câu mặc định của Meta: "Xin chào, cảm ơn bạn đã liên hệ với chúng tôi. Chúng tôi đã nhận được tin nhắn của bạn và sẽ sớm trả lời."
+-- Áp lên hệ thống thật: CEO duyệt 16/12/2026 22:03 ("làm cả 2" — sửa lỗi KMC đếm tin tự động Meta là Sales trả lời).
 -- Việc làm: (1) lưu bản sao để khôi phục; (2) đổi các tin đó sang author_kind 'system' + author_ref meta:*;
 -- (3) tính lại last_outbound_at; (4) hội thoại bị chuyển "Sales tiếp quản" CHỈ vì các tin này (không có tin người thật nào) → trả về 'supervised'.
 -- Không xóa dữ liệu. Rollback: db/rollback/0048_down.sql.
@@ -20,14 +23,18 @@ create temporary table _meta_auto as
 select m.id, m.conversation_id,
   case when btrim(m.body) ~* '^(chào|xin chào) [^!?.]{1,40}! chúng tôi có thể giúp gì cho bạn\??$'
          or btrim(m.body) ~* '^hi [^!?.]{1,40}! how can we help( you)?\??$'
-         or btrim(m.body) ~* '^kavix cảm ơn anh/chị đã liên hệ\. anh/chị vui lòng để lại số điện thoại, tên công ty và mặt hàng quan tâm' then 'meta:auto' else 'meta:notice' end as ref
+         or btrim(m.body) ~* '^kavix cảm ơn anh/chị đã liên hệ\. anh/chị vui lòng để lại số điện thoại, tên công ty và mặt hàng quan tâm'
+         or btrim(m.body) ~* '^cảm ơn bạn đã quan tâm tới (sản phẩm )?kavix\. chúng tôi là nhà sản xuất cáp tín hiệu chống cháy, cáp điều khiển'
+         or btrim(m.body) ~* '^xin chào, cảm ơn bạn đã liên hệ với chúng tôi\. chúng tôi đã nhận được tin nhắn của bạn và sẽ sớm trả lời\.?$' then 'meta:auto' else 'meta:notice' end as ref
 from kmc.sales_messages m
 where m.direction = 'out' and m.author_kind = 'human' and m.status = 'sent'
   and (btrim(m.body) ~* '^(đã phát hiện và thu thập thông tin về khách hàng tiềm năng|lead (was )?detected( and (captured|collected))?)\.?$'
     or btrim(m.body) ~* '^.{1,80} (đã trả lời một quảng cáo|replied to an ad)\.?$'
     or btrim(m.body) ~* '^(chào|xin chào) [^!?.]{1,40}! chúng tôi có thể giúp gì cho bạn\??$'
     or btrim(m.body) ~* '^hi [^!?.]{1,40}! how can we help( you)?\??$'
-    or btrim(m.body) ~* '^kavix cảm ơn anh/chị đã liên hệ\. anh/chị vui lòng để lại số điện thoại, tên công ty và mặt hàng quan tâm');
+    or btrim(m.body) ~* '^kavix cảm ơn anh/chị đã liên hệ\. anh/chị vui lòng để lại số điện thoại, tên công ty và mặt hàng quan tâm'
+    or btrim(m.body) ~* '^cảm ơn bạn đã quan tâm tới (sản phẩm )?kavix\. chúng tôi là nhà sản xuất cáp tín hiệu chống cháy, cáp điều khiển'
+    or btrim(m.body) ~* '^xin chào, cảm ơn bạn đã liên hệ với chúng tôi\. chúng tôi đã nhận được tin nhắn của bạn và sẽ sớm trả lời\.?$');
 
 insert into kmc_meta.v41_0048_backup (kind, id, author_kind, author_ref)
 select 'message', m.id, m.author_kind, m.author_ref from kmc.sales_messages m join _meta_auto a on a.id = m.id

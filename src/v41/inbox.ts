@@ -17,7 +17,8 @@ const MODES_AI_ALLOWED = ["supervised", "auto"];
 
 /** Tin Meta tự tạo trong hội thoại phía Trang — KHÔNG phải nhân viên trả lời (phát hiện 13/12/2026):
  *  - META_NOTICE_REF: ghi chú nội bộ khách không thấy ("Đã phát hiện và thu thập thông tin về khách hàng tiềm năng", "X đã trả lời một quảng cáo.").
- *  - META_AUTO_REF: tin tự động khách có thấy (lời chào sẵn của quảng cáo tin nhắn: "Chào X! Chúng tôi có thể giúp gì cho bạn?", từ 13/12 22:01 "Kavix cảm ơn anh/chị đã liên hệ…").
+ *  - META_AUTO_REF: tin tự động khách có thấy (lời chào sẵn của quảng cáo tin nhắn: "Chào X! Chúng tôi có thể giúp gì cho bạn?", từ 13/12 22:01 "Kavix cảm ơn anh/chị đã liên hệ…",
+ *    từ 16/12 "Cảm ơn bạn đã quan tâm tới (sản phẩm) Kavix…" — lời chào quảng cáo + tin trả lời tự động của Trang).
  *  Cả hai: lưu author_kind 'system', không chuyển Sales tiếp quản, không tính là "đã trả lời khách". AI vẫn đọc tin META_AUTO_REF để không chào lại. */
 export const META_NOTICE_REF = "meta:notice";
 export const META_AUTO_REF = "meta:auto";
@@ -31,6 +32,10 @@ const META_AUTOS = [
   /^hi [^!?.]{1,40}! how can we help( you)?\??$/iu,
   // Lời chào mới CEO đặt 13/12/2026 22:01 cho quảng cáo tin nhắn.
   /^kavix cảm ơn anh\/chị đã liên hệ\. anh\/chị vui lòng để lại số điện thoại, tên công ty và mặt hàng quan tâm\b/iu,
+  // CEO 16/12/2026 21:53: lời chào quảng cáo tin nhắn ("…tới Kavix.") và tin trả lời tự động của Trang ("…tới sản phẩm Kavix.").
+  /^cảm ơn bạn đã quan tâm tới (sản phẩm )?kavix\. chúng tôi là nhà sản xuất cáp tín hiệu chống cháy, cáp điều khiển/iu,
+  // Câu mặc định của Meta cho tin trả lời tự động (bật nhầm vài phút ngày 16/12/2026 trước khi đổi nội dung).
+  /^xin chào, cảm ơn bạn đã liên hệ với chúng tôi\. chúng tôi đã nhận được tin nhắn của bạn và sẽ sớm trả lời\.?$/iu,
 ];
 const norm = (t: string) => t.trim().normalize("NFC");
 export const isMetaNotice = (text: string) => META_NOTICES.some((re) => re.test(norm(text)));

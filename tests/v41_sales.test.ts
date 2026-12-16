@@ -213,6 +213,11 @@ describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
     expect(metaAutoRef("Bùi Thành Tín đã trả lời một quảng cáo.")).toBe("meta:notice");
     expect(metaAutoRef("Chào Bùi! Chúng tôi có thể giúp gì cho bạn?")).toBe("meta:auto");
     expect(metaAutoRef("Kavix cảm ơn anh/chị đã liên hệ. Anh/Chị vui lòng để lại số điện thoại, tên công ty và mặt hàng quan tâm, sẽ có bạn phụ trách kinh doanh của Kavix liên hệ và tư vấn anh/chị trong thời gian ngắn nhất.")).toBe("meta:auto");
+    // Lời chào từ 16/12/2026: quảng cáo tin nhắn (296 ký tự) + tin trả lời tự động của Trang (bản đầy đủ) + câu mặc định của Meta.
+    expect(metaAutoRef("Cảm ơn bạn đã quan tâm tới Kavix. Chúng tôi là nhà sản xuất cáp tín hiệu chống cháy, cáp điều khiển tiên phong ứng dụng công nghệ Silicone Rubber Composite, nhà máy tại Đông Hưng - Hưng Yên.\n\nBạn cần tìm hiểu sản phẩm vui lòng liên hệ Zalo 0965639719 - Nguyễn Bình Giang, Trưởng phòng kinh doanh.")).toBe("meta:auto");
+    expect(metaAutoRef("Cảm ơn bạn đã quan tâm tới sản phẩm Kavix. Chúng tôi là nhà sản xuất cáp tín hiệu chống cháy, cáp điều khiển tiên phong ứng dụng công nghệ Silicone Rubber Composite, có nhà máy đặt tại Đông Hưng - Hưng Yên.\n\nBạn có nhu cầu tìm hiểu sản phẩm vui lòng liên hệ Zalo 0965639719 - Nguyễn Bình Giang, Trưởng phòng kinh doanh Kavix.")).toBe("meta:auto");
+    expect(metaAutoRef("Xin chào, cảm ơn bạn đã liên hệ với chúng tôi. Chúng tôi đã nhận được tin nhắn của bạn và sẽ sớm trả lời.")).toBe("meta:auto");
+    expect(metaAutoRef("Cảm ơn bạn đã quan tâm tới Kavix, em gửi bảng giá F120 nhé")).toBeNull();
     expect(metaAutoRef("Kavix cảm ơn anh đã liên hệ, em gửi báo giá ngay ạ")).toBeNull();
     expect(metaAutoRef("Chào anh, anh quan tâm sản phẩm cáp nào bên em ah")).toBeNull();
     expect(metaAutoRef("Bạn cho xin sdt, tên công ty để sales bên mình gửi báo giá nhé")).toBeNull();

@@ -2,6 +2,11 @@
 
 Cập nhật: 13/12/2026 (giờ Việt Nam). Branch `claude/project-thread-49djmr`. Thiết kế + audit: `README.md`. Quyết định: `DECISIONS.md`.
 
+## CẬP NHẬT 16/12/2026 — Tin tự động Meta không còn bị tính là Sales trả lời (CEO duyệt 22:03: "làm cả 2")
+- PR #2 (13/12) chưa từng gộp → 3 ngày qua lời chào quảng cáo, "Đã phát hiện…", "X đã trả lời một quảng cáo." vẫn lưu `human / page:inbox` (47 hội thoại).
+- Branch `claude/v41-meta-auto-16-12` = PR #2 (cherry-pick lên dev mới) + nhận diện thêm lời chào 16/12 (quảng cáo "Cảm ơn bạn đã quan tâm tới Kavix…", tin trả lời tự động của Trang "…tới sản phẩm Kavix…") và câu mặc định Meta "Xin chào, cảm ơn bạn đã liên hệ với chúng tôi…".
+- Migration 0048 (chưa áp nơi nào trước đó) cập nhật mẫu mới; rollback `db/rollback/0048_down.sql`. Gồm cả sửa lỗi 2 của PR #2 (max_tokens 2.000, trần lượt mạnh 2.500 đ) mà CEO đã duyệt 13/12 18:13.
+
 ## Đã xong (code + kiểm thử trên DB thử, CHƯA lên production)
 - P0 audit (README §1).
 - P1: Skill 13 `sales-execution` (src/v4/skills.ts), Sales Playbook v1.0 dự thảo (src/v41/playbook.ts), hồ sơ khách 16 trường có trạng thái (src/v41/profile.ts).
