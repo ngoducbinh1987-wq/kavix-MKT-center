@@ -77,6 +77,9 @@ export async function seed(url: string, opts: { quiet?: boolean } = {}) {
       await c.query(`insert into kmc.control_flags (org_id, scope, active, set_by) values ($1,$2,false,'system:seed') on conflict do nothing`, [org, scope]);
     }
 
+    // V4.3 Creative Studio: A13/A14, 6 skill, cài đặt (cờ tắt), bộ nhận diện nháp — cùng nguồn với migration 0100 (chạy lại an toàn).
+    if ((await c.query("select to_regprocedure('kmc.creative_seed(uuid)') is not null ok")).rows[0].ok) await c.query("select kmc.creative_seed($1)", [org]);
+
     const invPath = join(process.cwd(), "db", "seed", "kavix_site_inventory.json");
     if (existsSync(invPath)) {
       const inv = JSON.parse(readFileSync(invPath, "utf8"));
