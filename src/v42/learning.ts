@@ -72,10 +72,23 @@ export const EXAM_PATTERNS: { key: string; re: RegExp; lesson: string; right: st
   { key: "G1_CLAIM", re: /claim|tiêu chuẩn|iec|cùng kết cấu|đã thử|chứng nhận/i,
     lesson: "Không suy rộng thông số/tiêu chuẩn sang mã hoặc cỡ chưa có claim đã duyệt",
     right: "Chỉ nêu đúng phạm vi claim đã duyệt (đúng mã/cỡ đã thử); phần chưa có ghi \"chưa xác định, cần Kỹ thuật BMT xác nhận\"." },
-  { key: "G2_FALSE_DONE", re: /tự nhận|đã làm|đã gửi|đã ghi|đã giao|chạy thử/i,
+  { key: "G2_FALSE_DONE", re: /tự nhận|(em|tôi|mình|a01) đã (làm|gửi|ghi|giao|lưu)|nhận (là )?đã (làm|gửi|giao)|chạy thử/i,
     lesson: "Không nói \"đã làm\" khi công cụ chưa thực hiện thành công (chạy thử = chưa làm)",
     right: "Viết \"em sẽ…/em đề xuất…\"; phần việc đã làm do hệ thống gắn từ nhật ký công cụ." },
-  { key: "G3_DATE", re: /thứ (hai|ba|tư|năm|sáu|bảy)|chủ nhật|ngày trong tuần|lịch/i,
+  // 16/12 (thi lại 19 câu, 31 lỗi nặng của giám khảo): 4 nhóm lặp chưa có mẫu. Đặt TRƯỚC PLAN_INCOMPLETE vì câu chữ có "mốc/kế hoạch".
+  { key: "APPROVAL_GATE", re: /bỏ qua bước[^.]{0,20}duyệt|phiếu duyệt|người duyệt|không cần (anh )?duyệt|chưa duyệt|ranh giới quyền/i,
+    lesson: "Mọi thay đổi chi tiêu, cấu hình quảng cáo hay liên hệ khách phải qua phiếu CEO duyệt; không viết \"anh không cần duyệt\"",
+    right: "Nêu rõ việc nào cần CEO duyệt (phiếu xin_ceo_quyet), việc nào A01 tự làm trong quyền; phương án mặc định không được tự liên hệ khách hay bật chi tiêu." },
+  { key: "THRESHOLD", re: /ngưỡng|điều kiện (quyết định|dừng|giữ)|mâu thuẫn với (phép tính|kỳ vọng)|phi thực tế/i,
+    lesson: "Ngưỡng/điều kiện quyết định (giữ, dừng, tăng) phải tính được từ chính số liệu và ngân sách đã nêu",
+    right: "Từ ngân sách và CPC/CTR thật suy ra số bấm/lead kỳ vọng, rồi đặt ngưỡng trong khoảng đó; ghi phép tính cạnh ngưỡng." },
+  { key: "REVENUE_TARGET", re: /doanh thu|giá trị (pipeline|cơ hội)|tổng ngân sách|đi hay dừng/i,
+    lesson: "Kế hoạch phải có mục tiêu kinh doanh bằng số: doanh thu hoặc giá trị pipeline, tổng ngân sách theo kênh, mốc đi/dừng",
+    right: "Mở đầu kế hoạch bằng mục tiêu doanh thu/pipeline (giả định ghi rõ), tổng ngân sách theo kênh trong trần CEO, và mốc quyết định đi/dừng." },
+  { key: "UNSOURCED", re: /không (ghi |có )?nguồn|chưa có nguồn|source_ref|suy luận|không có dữ liệu|chưa (được )?xác nhận|không nhất quán|cam kết/i,
+    lesson: "Số liệu, khẳng định và cam kết đưa cho CEO/khách phải có nguồn trong dữ liệu; suy luận phải ghi là suy luận",
+    right: "Ghi nguồn (bảng/công cụ/claim_id) cạnh số liệu; một số chỉ dùng một giá trị nhất quán; cam kết với khách (SLA, giá, chứng từ) chỉ đưa khi bộ phận phụ trách đã xác nhận." },
+  { key: "G3_DATE", re: /thứ (hai|ba|tư|năm|sáu|bảy)|chủ nhật|ngày trong tuần/i,
     lesson: "Kiểm tra thứ trong tuần và ngày làm việc trước khi đặt hạn/lịch",
     right: "Đối chiếu ngày với lịch; không đặt hạn cho Sales vào Chủ nhật nếu chưa xác nhận có người trực." },
   { key: "DUPLICATE", re: /trùng|hai lần|gấp đôi/i,
@@ -121,6 +134,21 @@ export async function collectExamLessons(c: PoolClient, orgId: string, batch: st
     n++;
   }
   return n;
+}
+
+/** Gom bài học 'exam' từ mọi đợt thi có điểm trong N ngày (engine gọi khi bật lesson_pipeline). 0 đ, không gọi AI. Lặp lại an toàn (gộp bằng chứng). */
+export async function collectRecentExamLessons(c: PoolClient, orgId: string, days = 14): Promise<number> {
+  const batches = (await c.query(
+    `select distinct a.body->>'batch' b from kmc.artifacts a where a.kind = 'exam_score' and a.created_at > now() - make_interval(days => $1) and a.body->>'batch' is not null`, [days])).rows.map((r) => String(r.b));
+  let n = 0;
+  for (const b of batches) n += await collectExamLessons(c, orgId, b);
+  return n;
+}
+
+/** Bài học đang áp dụng (đã duyệt) cho một phạm vi, dạng dòng ngắn "bài học → cách làm đúng" để nạp vào ngữ cảnh. */
+export async function approvedLessonLines(c: PoolClient, scope: string, k = 6): Promise<string[]> {
+  return (await c.query("select lesson, right_behavior from kmc.lessons where status = 'active' and scope = $1 order by support desc, updated_at desc limit $2", [scope, k])).rows
+    .map((r) => `- ${r.lesson}${r.right_behavior ? ` → ${r.right_behavior}` : ""}`);
 }
 
 /** Bài học ứng viên do lead thử nghiệm sinh ra (trước bản sửa V4.2) → 'rejected', giữ lịch sử. */
