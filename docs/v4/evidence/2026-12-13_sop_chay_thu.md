@@ -63,3 +63,23 @@ Nguồn: `kmc.audit_findings` (subject `sop:SOP-xx`, created_by `agent:A12`). Đ
 - A02 gắn từng lượt gọi công cụ với nhiệm vụ theo issue Paperclip (không lẫn SOP khác chạy cùng giờ); mỗi nhiệm vụ tối đa 3 kết quả gốc.
 - SOP-02/08/09/10: bổ sung người làm, hạn, khoảng thử lại; SOP-08 tách nhánh hết trần, KPI và điều kiện cùng nguồn `llm_calls` + trần đang hiệu lực; SOP-09 chỉ đếm nhiệm vụ chọn nội dung đã đóng có bằng chứng.
 - A01: công cụ hành động chỉ gọi khi nhiệm vụ EXECUTING; mỗi số trong bằng chứng kèm `ma_bang_chung` và ID bản ghi.
+
+## 7. Nghiệm thu A02 ngày 15–16/12/2026 (sau bản sửa bd26bd1 đã lên production)
+Chạy lại 10 lượt SOP 15/12 16:26. A02 chấm 15/12 (16:49–16:51) và 16/12 (21:19–21:20, KAV-172).
+
+| SOP | Điểm | A02 | Tiêu chí còn trừ |
+|---|---|---|---|
+| SOP-01 | chưa chấm | — | Kế hoạch tháng 12 (WI-9) chờ CEO duyệt |
+| SOP-02 | 95 | BLOCK | 10: lượt cũ #8 chạy lại QA khi còn BACKLOG |
+| SOP-03 | 95 | REVISE | 10: thiếu kết quả đọc gốc của #5, #13 (trước khi lưu kết quả) |
+| SOP-04 | 95 | BLOCK | 10: Meta 14/12 chi 84.153 đ > trần 75.000 đ |
+| SOP-05 | 95 | REVISE | 10: mã bằng chứng A01 trích không khớp mã hệ thống (#39) |
+| SOP-06 | chưa chấm | — | 51 lead quá SLA, Sales chưa liên hệ |
+| SOP-07 | 95 | BLOCK | 10: 2 lượt nền tảng-ngày vượt trần (Meta 12/12, 14/12) |
+| SOP-08 | 95 | BLOCK | 10: lượt cũ #16 xin nghiệm thu khi còn BACKLOG |
+| SOP-09 | 95 | REVISE | 10 |
+| SOP-10 | 95 | REVISE | 10 |
+| SOP-11 | 95 | REVISE | 10 |
+| SOP-12 | 90 | REVISE | 9: kênh báo "thiếu số" trái nhau (đã sửa 355eeaf); 10: #18 ghi khi còn READY |
+
+Tiêu chí 8 đạt 10/10 ở cả 10 SOP đã chấm; tiêu chí 9 đạt 10/10 ở 9/10. Lỗi còn lại tập trung ở thứ tự thao tác và mã bằng chứng của các lượt cũ → bản 661836d/355eeaf chặn công cụ hành động khi nhiệm vụ chưa EXECUTING (chờ CEO duyệt production).
