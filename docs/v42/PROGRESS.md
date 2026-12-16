@@ -29,7 +29,7 @@ Cập nhật: 16/12/2026 ~08:30 (giờ VN). Branch `claude/project-thread-hrjyar
 - Cờ `v42.lesson_pipeline` = true trên prod.
 - Branch: 4 mẫu lỗi mới (THRESHOLD, APPROVAL_GATE, REVENUE_TARGET, UNSOURCED); siết G2/G3 để không bắt nhầm. Trên 31 lỗi giám khảo 16/12: THRESHOLD 4 câu, UNSOURCED 5, APPROVAL_GATE 3, REVENUE_TARGET 3, G1 3, G2 1, chưa phân loại 8.
 - Engine gom bài học `exam` từ mọi đợt thi 14 ngày (`collectRecentExamLessons`); bài học rủi ro trung bình → `candidate`, chỉ CEO/admin duyệt mới `active`.
-- `runA01` nạp tối đa 6 bài học `active` scope `agent:A01` (`approvedLessonLines`) khi cờ bật. PR #39 gộp 11:48.
+- `runA01` nạp tối đa 10 bài học `active` (16/12: 9 bài CEO duyệt, trước đây giới hạn 6 làm rơi 3 bài) scope `agent:A01` (`approvedLessonLines`) khi cờ bật. PR #39 gộp 11:48.
 - Phát hiện: engine chỉ chạy khi Paperclip không điều phối (16/12 không chạy từ 08:43) → vòng học V4.2 chuyển sang bước tick riêng `v42_learning` (≤ 1 lần/6 giờ, nhật ký `audit_logs` action `v42.learning`).
 
 ## NEXT
