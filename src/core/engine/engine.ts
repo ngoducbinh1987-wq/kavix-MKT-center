@@ -14,6 +14,8 @@ import { scoreLead, productFit, nextActionFor, companyNextAction, LEAD_RULE_VERS
 import { ensureGoals, goalStatus, ictDate, METRICS, type GoalStatus } from "./goals";
 import { runAllEvals, failingAgents, SUITE_VERSION } from "@/core/evals/suites";
 import { collectLessons, promoteLessons, measureLessonEffects } from "./learning";
+import { v42Flags } from "@/v42/settings";
+import { collectFailureLessons, rejectTestLeadLessons, collectRecentExamLessons } from "@/v42/learning";
 import { analyzePerformance } from "@/core/performance";
 import { checkHealth } from "./health";
 import { ensureQuarterPlan, ensureMonthPlan, ensureDayPlan, diagnoseGoal } from "./director";
@@ -372,6 +374,13 @@ export async function runEngine(orgId: string, opts: { force?: boolean; now?: Da
     res.actions_code += await rescoreLeads(c);
     res.actions_code += await enrichCompanies(c);
     res.actions_code += await collectLessons(c, orgId);
+    // V4.2 (cờ v42.lesson_pipeline, mặc định tắt): gom lỗi gọi AI lặp lại thành việc sửa code cho A10; bỏ bài học từ lead thử nghiệm. 0 đ, không gọi AI.
+    if ((await v42Flags(c)).lesson_pipeline) {
+      const fl = await collectFailureLessons(c, orgId);
+      const rj = await rejectTestLeadLessons(c);
+      const ex = await collectRecentExamLessons(c, orgId);
+      if (fl || rj || ex) res.notes.push(`V4.2: ${fl} cụm lỗi gọi AI lặp lại cần sửa code; loại ${rj} bài học từ lead thử nghiệm; ${ex} nhóm lỗi bài thi A01 (chờ duyệt)`);
+    }
     // 14/12/2026: bài học từ số liệu từng bài đăng (web + Facebook); áp dụng qua promoteLessons như bài học khác.
     const perf = await analyzePerformance(c, orgId);
     res.actions_code += perf.candidates;

@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { withOrg } from "@/lib/db";
 import { generateStructured, type AgentConfigRow } from "@/core/ai/gateway";
+import { salesKnowledge, knowledgeForPrompt } from "@/v42/knowledge";
 import { detectIntents, needsStrongModel, type Intent } from "./guard";
 import { PLAYBOOK_V1, sectionsFor, renderSections, type Playbook } from "./playbook";
 import { profileForPrompt, SLOTS, type Profile } from "./profile";
@@ -153,6 +154,7 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
   const recentText = s.hist.filter((h) => h.direction === "in").slice(-3).map((h) => h.body).join("\n");
   const intents = detectIntents(recentText);
   const facts = await approvedFacts(orgId, recentText, intents);
+  const kb = await salesKnowledge(orgId, recentText); // V4.2, cờ v42.sales_knowledge (mặc định tắt → [])
   const pb = renderSections(sectionsFor(s.playbook, intents));
   const convo = s.hist.map((h) => `[${vnTime(h.platform_at)}] ${h.direction === "in" ? "KHÁCH" : "KAVIX"}: ${h.body}`).join("\n");
   const tinhHuong = situation(s.cv, s.last, s.hist, s.lead, s.notes);
@@ -168,6 +170,7 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
         tinh_huong: tinhHuong, cham_soc: s.hint ?? { xin_so_dien_thoai: false, xin_chuyen_zalo: false, ly_do: "chưa gắn hồ sơ CRM" }, khach: s.cv.display_name ?? "chưa rõ tên", kenh: s.cv.channel, giai_doan: s.cv.stage, y_dinh_phat_hien: intents,
         tom_tat_truoc: s.cv.summary ?? "(chưa có)", ho_so: profileForPrompt(s.cv.profile as Profile),
         du_lieu_da_duyet: facts.map((f) => `[${f.id}] ${f.text}`),
+        ...(kb.length ? { tri_thuc_noi_bo: knowledgeForPrompt(kb) } : {}),
         hoc_tu_nguoi_that: {
           huong_dan: "Học giọng văn, độ dài, cách xưng hô từ tin nhân viên thật; tránh lặp lỗi đã bị sửa/từ chối. Không chép nội dung riêng của khách khác.",
           tin_nhan_vien_that: s.hoc.filter((x) => x.k === "mau").map((x) => x.a),
@@ -189,7 +192,7 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
     const inH = out.next_action.in_hours;
     const res = await submitDraft(c, orgId, convId, {
       body: out.reply, basedOnMsgId: s.last.id, author: "sales_ai", allowedFacts: facts.map((f) => f.text),
-      aiMeta: { model, cost_vnd: cost, latency_ms: Date.now() - t0, intents, facts_used: out.facts_used, tinh_huong: out.tinh_huong ?? null, playbook: s.playbookVersion, tier: strong ? "strong" : "cheap" },
+      aiMeta: { model, cost_vnd: cost, latency_ms: Date.now() - t0, intents, facts_used: out.facts_used, knowledge_used: kb.map((x) => x.id), tinh_huong: out.tinh_huong ?? null, playbook: s.playbookVersion, tier: strong ? "strong" : "cheap" },
       slots: out.slots, handover: out.handover.needed ? out.handover.reason || "Sales AI đề nghị chuyển Sales" : null,
       nextAction: { text: out.next_action.text, at: inH != null ? new Date(Date.now() + inH * 3600_000).toISOString() : null }, stage: out.stage,
     });

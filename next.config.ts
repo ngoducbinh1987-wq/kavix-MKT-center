@@ -18,6 +18,8 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["pg"],
+  // Creative Studio V4.3: logo gốc + phông Be Vietnam Pro (OFL) đọc từ đĩa khi dựng ảnh trên máy chủ (sharp).
+  outputFileTracingIncludes: { "/**": ["./assets/creative/**", "./public/creative/fonts/**"] },
   // PDF báo giá bản đã duyệt tải lên qua form (Zalo cá nhân). Vercel giới hạn thân yêu cầu 4,5 MB → 4 MB.
   experimental: { serverActions: { bodySizeLimit: "4mb" } },
   async headers() {

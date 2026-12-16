@@ -20,6 +20,7 @@ export default async function MorePage() {
     { href: "/dashboard", label: "Dashboard kinh doanh", sub: "KPI kinh doanh", show: true },
     { href: "/ceo-tasks", label: "Việc CEO giao", sub: "Việc anh giao A01 và báo cáo trả lời", show: true },
     { href: "/content", label: "Content Studio", sub: "Brief, nháp, QA, xuất bản", show: true },
+    { href: "/creative", label: "Creative Studio", sub: "Thiết kế ảnh, thư viện ảnh, GPT kiểm duyệt, ảnh sản phẩm gốc", show: true },
     { href: "/ads", label: "Quảng cáo", sub: "Google Ads, Meta: trần chi, chiến dịch, đề xuất chờ duyệt, chuyển đổi", show: true },
     { href: "/analytics", label: "Chiến dịch & số liệu", sub: "UTM, GSC/GA4, chi phí, doanh thu", show: true },
     { href: "/pricing/kavix", label: "Bảng giá", sub: "Giá Kavix đã duyệt; So sánh F120 (chỉ tài khoản được cấp quyền)", show: can(u.role, "pricing.read") },

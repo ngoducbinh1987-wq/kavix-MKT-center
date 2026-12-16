@@ -4,6 +4,7 @@ import { lastPaperclipBeat } from "@/v3/orchestrator";
 import { withOrg, withSystem } from "@/lib/db";
 import { AppError, randomToken, sha256 } from "@/lib/util";
 import { redactSecretsInText } from "@/lib/audit";
+import { RmDecisionError } from "@/rm/gate";
 import { generateStructured, ProviderRejected, DeferredToBatch, type AgentConfigRow, type CallInfo } from "@/core/ai/gateway";
 import { processBatches } from "@/core/ai/batch";
 import { AgentOutputSchema, notificationBody, sanitizeProposals, type AgentOutput } from "@/core/ai/schema";
@@ -21,7 +22,7 @@ const TASK_TIMEOUT_MS = Number(process.env.TASK_TIMEOUT_MS ?? 5 * 60_000);
 class CancelledError extends Error {}
 
 /** Errors that must not be retried: they need a human (budget, price, config, permissions). */
-const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|OUTPUT_TRUNCATED|OUTPUT_TOO_LONG_SYNC|PROVIDER_TIMEOUT|USAGE_MISSING|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|EVAL_CAP)/;
+const BLOCKING_CODES = /^(BUDGET_|PRICE_UNKNOWN|TASK_NO_COST_ALLOWANCE|TASK_COST_CAP|SCHEMA_INVALID|NO_TOOL_OUTPUT|OUTPUT_TRUNCATED|OUTPUT_TOO_LONG_SYNC|PROVIDER_TIMEOUT|USAGE_MISSING|RESERVATION_|LLM_CALL_LIMIT|CONTEXT_TOO_LARGE|EVAL_CAP|RM_BLOCK|RM_HANDOFF)/;
 /** Hạn mức NGÀY (cả phòng hoặc một nhân sự) tự mở lại lúc 0 giờ: chờ rồi chạy tiếp, không báo CEO từng việc. */
 export const DAY_CAP = /BUDGET_EXCEEDED:ai:(day|agent:A\d\d:day)/;
 /** 00:02–00:22 giờ Việt Nam kế tiếp (rải ra để không dồn cùng lúc). */
@@ -163,6 +164,11 @@ export async function runTask(task: TaskRow) {
       // waiting for the provider Batch API: not a failure, does not consume an attempt
       await finalize(async (c) => { await c.query("update kmc.tasks set status = 'queued', attempts = greatest(0, attempts - 1), lease_owner = null, last_error = $2, next_run_at = now() + make_interval(secs => $3) where id = $1", [task.id, "Đang chờ kết quả Batch API (rẻ hơn, không gấp)", BATCH_POLL_SEC]); });
       await finishRun("blocked", "DEFERRED_BATCH", msg);
+    } else if (e instanceof RmDecisionError && e.code === "RM_DEFER") {
+      // Resource Manager hoãn (cửa sổ, quota Max, hạn mức nền, ưu tiên CEO…): không phải lỗi, không tốn lượt thử; giữ nguyên đầu vào (checkpoint).
+      const at = e.nextCheckAt ?? new Date(Date.now() + 15 * 60_000);
+      await finalize(async (c) => { await c.query("update kmc.tasks set status = 'queued', attempts = greatest(0, attempts - 1), lease_owner = null, last_error = $2, next_run_at = $3 where id = $1", [task.id, `Hoãn theo Resource Manager: ${msg}`.slice(0, 500), at]); });
+      await finishRun("blocked", "RM_DEFER", msg);
     } else if (DAY_CAP.test(msg)) {
       const at = nextBudgetDay();
       await finalize(async (c) => {

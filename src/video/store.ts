@@ -3,11 +3,11 @@
 import type { PoolClient } from "pg";
 import { AppError, canonicalJson, sha256 } from "@/lib/util";
 import { addVersion, createContentItem, latestVersion, runContentQa } from "@/core/content";
-import { requestApproval } from "@/core/approvals";
+import { executeAction, requestApproval } from "@/core/approvals";
 import { killSwitchActive } from "@/core/control";
 import { mesFacts, type MesProduct } from "@/agents/technical";
 import { KIT_VERSION } from "./compose";
-import { assembleStoryboard, checkScript, completeCta, checkStoryboard, specRows, type Fact, type VideoScript } from "./planner";
+import { assembleStoryboard, brandBoard, checkScript, completeCta, checkStoryboard, hotlineContact, postCaption, specRows, type Fact, type VideoScript } from "./planner";
 import { USABLE_RIGHTS, type ShotCandidate } from "./matcher";
 import { scoreVideo, type RenderMetrics } from "./qa";
 import { StoryboardSchema, type Aspect, type Storyboard } from "./storyboard";
@@ -18,8 +18,15 @@ export const ANALYZER_VERSION = 1;
 export interface VideoSettings {
   auto_mode: boolean; daily_max_videos: number; max_cost_vnd_per_video: number; qa_min_score: number;
   tts: "off" | "fpt"; default_aspects: Aspect[]; cta_contact: string | null; cta_text: string | null;
+  /** Hotline Kavix in trên mọi video (CEO 15/12/2026). Chưa có = không dựng video (fail closed). */
+  hotline: string | null;
+  /** Duyệt xong thì tự đăng video lên Fanpage (qua outbox, vẫn cần CEO duyệt từng video). Tắt = chỉ xuất tay. */
+  publish_facebook: boolean;
+  /** Lịch tự làm video khi auto_mode bật: thứ trong tuần (0=CN … 6=T7, giờ VN) và giờ bắt đầu. */
+  auto_days: number[]; auto_hour: number;
 }
-const DEFAULTS: VideoSettings = { auto_mode: false, daily_max_videos: 5, max_cost_vnd_per_video: 5000, qa_min_score: 90, tts: "off", default_aspects: ["9:16"], cta_contact: null, cta_text: null };
+const DEFAULTS: VideoSettings = { auto_mode: false, daily_max_videos: 5, max_cost_vnd_per_video: 5000, qa_min_score: 90, tts: "off", default_aspects: ["9:16"], cta_contact: null, cta_text: null,
+  hotline: null, publish_facebook: false, auto_days: [2, 4, 6], auto_hour: 8 };
 
 export async function videoSettings(c: PoolClient): Promise<VideoSettings> {
   const r = await c.query("select value from kmc.org_settings where key = 'video_studio'");
@@ -44,7 +51,7 @@ export async function loadFacts(c: PoolClient, productCode?: string | null) {
     }
   }
   const s = await videoSettings(c);
-  return { facts: claims, specs, specText, contact: [s.cta_contact, s.cta_text].filter(Boolean).join(" ") };
+  return { facts: claims, specs, specText, contact: [s.hotline ? `Hotline/Zalo ${s.hotline}` : "", s.cta_contact, s.cta_text].filter(Boolean).join(" ") };
 }
 
 /** Cảnh quay dùng được (tư liệu đã phân tích, có quyền, đã duyệt). path theo sha để worker tải đúng tệp. */
@@ -108,6 +115,8 @@ export async function createVideo(c: PoolClient, orgId: string, actor: string, i
   const ks = await killSwitchActive(c, "video");
   if (ks.active) return { status: "blocked", problems: [`Dừng khẩn cấp đang bật: ${ks.reason ?? ""}`] };
   const settings = await videoSettings(c);
+  const hotline = (settings.hotline ?? "").trim();
+  if (!hotline) return { status: "blocked", problems: ["Chưa cài hotline Kavix (video_studio.hotline) — video bắt buộc có hotline"] };
   const today = Number((await c.query(
     `select count(distinct content_item_id) n from kmc.video_jobs where kind = 'render' and created_at >= date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh'`)).rows[0].n);
   if (today >= settings.daily_max_videos) return { status: "blocked", problems: [`Đã đủ ${settings.daily_max_videos} video hôm nay (giới hạn cài đặt)`] };
@@ -125,7 +134,7 @@ export async function createVideo(c: PoolClient, orgId: string, actor: string, i
       boards.push(p.data);
     }
   } else if (inp.script) {
-    const fixed = completeCta(t, inp.script, { ctaText: settings.cta_text, contact: settings.cta_contact });
+    const fixed = completeCta(t, inp.script, { ctaText: settings.cta_text, contact: hotlineContact(hotline, settings.cta_contact) });
     const script = fixed.script;
     if (fixed.note) warnings.push(fixed.note);
     problems.push(...checkScript(t, script, facts, opts).problems);
@@ -142,6 +151,11 @@ export async function createVideo(c: PoolClient, orgId: string, actor: string, i
       }
     }
   } else problems.push("Thiếu kịch bản hoặc storyboard");
+  // Nhận diện bắt buộc: hotline dưới logo + số điện thoại ở cảnh kết (ghi đè, AI không tự viết số).
+  for (let k = 0; k < boards.length; k++) {
+    if (!boards[k].beats.some((b) => b.scene === "cta")) problems.push(`Bản ${boards[k].aspect}/${boards[k].variant}: thiếu cảnh kết (CTA) có hotline`);
+    boards[k] = brandBoard(boards[k], hotline, settings.cta_contact);
+  }
 
   // Tư liệu thật tối thiểu + quyền sử dụng
   for (const sb of boards) {
@@ -162,7 +176,8 @@ export async function createVideo(c: PoolClient, orgId: string, actor: string, i
   const assetRefs = [...new Set(boards.flatMap((b) => b.beats.map((x) => x.media?.asset_id).filter((x): x is string => !!x)))];
   const version = await addVersion(c, orgId, item.id, {
     title: inp.title ?? first.title, body: scriptText(first),
-    meta: { video: { template_id: t.id, template_version: t.version, mode: inp.mode, product_code: inp.product_code ?? null, renders: boards.map((b) => ({ aspect: b.aspect, variant: b.variant, spec_hash: specHashOf(b) })) }, sku: inp.product_code ?? null, cta: settings.cta_text ?? undefined },
+    meta: { video: { template_id: t.id, template_version: t.version, mode: inp.mode, product_code: inp.product_code ?? null,
+      caption: postCaption({ caption: inp.script?.caption, title: inp.title ?? first.title, ctaText: settings.cta_text, hotline, web: settings.cta_contact }), renders: boards.map((b) => ({ aspect: b.aspect, variant: b.variant, spec_hash: specHashOf(b) })) }, sku: inp.product_code ?? null, cta: settings.cta_text ?? undefined },
     claim_ids: claimIds, asset_refs: assetRefs,
   }, actor);
   const qa = await runContentQa(c, orgId, version.id, actor);
@@ -284,36 +299,53 @@ export async function finalizeVersion(c: PoolClient, orgId: string, versionId: s
   const v = (await c.query("select * from kmc.content_versions where id = $1", [versionId])).rows[0];
   const latest = await latestVersion(c, v.content_item_id);
   if (latest?.id !== versionId) return null;
-  const done = jobs.filter((j) => j.status === "succeeded");
-  const findings = jobs.flatMap((j) => j.status !== "succeeded" ? [{ rule: "V_RENDER", severity: "fail", message: `Bản ${j.aspect}/${j.variant} render lỗi` }]
-    : [...(j.qa?.blockers ?? []).map((b: string) => ({ rule: "V_BLOCK", severity: "fail", message: `${j.aspect}/${j.variant}: ${b}` })),
-       ...(!j.qa?.pass ? [{ rule: "V_SCORE", severity: "fail", message: `${j.aspect}/${j.variant}: ${j.qa_score}/100 < ngưỡng` }] : [{ rule: "V_SCORE", severity: "info", message: `${j.aspect}/${j.variant}: ${j.qa_score}/100` }])]);
-  const verdict = done.length && !findings.some((f) => f.severity === "fail") ? "pass" : "fail";
+  // Bản A/B là phương án thay thế nhau: đạt nếu ≥ 1 bản qua QA; chỉ bản đạt được trình duyệt, bản trượt ghi cảnh báo.
+  const passed = jobs.filter((j) => j.status === "succeeded" && j.qa?.pass && !(j.qa?.blockers ?? []).length);
+  const findings = jobs.flatMap((j) => j.status !== "succeeded" ? [{ rule: "V_RENDER", severity: passed.length ? "warn" : "fail", message: `Bản ${j.aspect}/${j.variant} render lỗi` }]
+    : [...(j.qa?.blockers ?? []).map((b: string) => ({ rule: "V_BLOCK", severity: passed.length ? "warn" : "fail", message: `${j.aspect}/${j.variant}: ${b} (không trình duyệt bản này)` })),
+       ...(!j.qa?.pass ? [{ rule: "V_SCORE", severity: passed.length ? "warn" : "fail", message: `${j.aspect}/${j.variant}: ${j.qa_score}/100 < ngưỡng (không trình duyệt bản này)` }] : [{ rule: "V_SCORE", severity: "info", message: `${j.aspect}/${j.variant}: ${j.qa_score}/100` }])]);
+  const verdict = passed.length ? "pass" : "fail";
+  const done = passed;
   await c.query(
     `insert into kmc.qa_checks (org_id, artifact_type, artifact_ref, hash, rule_version, verdict, findings, mode, created_by) values ($1,'video_render',$2,$3,$4,$5,$6,'rules','system:video-qa')`,
     [orgId, versionId, v.hash, `video-qa-v1-kit${KIT_VERSION}`, verdict, JSON.stringify(findings)]);
   await c.query("update kmc.content_items set status = $2 where id = $1 and status in ('draft','qa_pass','qa_fail','blocked')", [v.content_item_id, verdict === "pass" ? "qa_pass" : "qa_fail"]);
   if (verdict !== "pass") return { verdict, approval: null };
   const cost = done.reduce((s, j) => s + Number(j.cost_vnd), 0);
+  const item = (await c.query("select channel from kmc.content_items where id = $1", [v.content_item_id])).rows[0] as { channel: string } | undefined;
   const ap = await requestApproval(c, {
     orgId, actionType: "publish_social", targetType: "content_item", targetId: v.content_item_id, hash: v.hash, requestedByAgent: "A01",
     scope: { kind: "video", renders: done.map((j) => ({ job_id: j.id, aspect: j.aspect, variant: j.variant, sha256: j.output_sha256, qa_score: j.qa_score })), cost_vnd: cost },
-    summary: `Video "${v.title}": ${done.length} bản (${done.map((j) => `${j.aspect}/${j.variant} ${j.qa_score}đ`).join(", ")}), chi phí ${cost} đ. Duyệt = cho phép xuất bản (tải về đăng tay).`,
+    summary: `Video "${v.title}": ${done.length} bản (${done.map((j) => `${j.aspect}/${j.variant} ${j.qa_score}đ`).join(", ")}), chi phí ${cost} đ. ${(await videoSettings(c)).publish_facebook && item?.channel === "facebook" ? "Duyệt = tự đăng bản điểm cao nhất lên Fanpage (kèm bản tải về)." : "Duyệt = cho phép xuất bản (tải về đăng tay)."}`,
   });
   return { verdict, approval: ap.id };
 }
 
-/** CEO duyệt video: chưa có tích hợp đăng video tự động → ghi bản xuất (manual_export) để Marketing tải về đăng. Không gọi Facebook. */
+/** CEO duyệt video: luôn ghi bản xuất tay (manual_export) để tải về; nếu bật publish_facebook và kênh Facebook thì
+ *  xếp đăng bản điểm QA cao nhất lên Fanpage qua outbox (kiểm lại phê duyệt + mã băm + nút dừng ngay trước khi đăng). */
 export async function approveVideo(c: PoolClient, orgId: string, actor: string, approvalId: string) {
   const ap = (await c.query("select * from kmc.approvals where id = $1", [approvalId])).rows[0];
   const v = await latestVersion(c, ap.target_id);
   if (!v || v.hash !== ap.artifact_hash) throw new AppError("SUPERSEDED", "Video đã đổi sau khi gửi duyệt", 409);
   const item = (await c.query("select channel from kmc.content_items where id = $1", [ap.target_id])).rows[0];
-  for (const r of (ap.scope?.renders ?? []) as { job_id: string; sha256: string }[]) {
+  const renders = (ap.scope?.renders ?? []) as { job_id: string; sha256: string; aspect: string; variant: string; qa_score: number }[];
+  for (const r of renders) {
     await c.query(`insert into kmc.publications (org_id, content_item_id, version_id, channel, environment, approval_id, status, idempotency_key)
       values ($1,$2,$3,$4,'manual_export',$5,'approved',$6) on conflict do nothing`, [orgId, ap.target_id, v.id, item.channel, approvalId, `video:${r.job_id}:${r.sha256.slice(0, 16)}`]);
   }
-  await c.query("update kmc.content_items set status = 'approved' where id = $1", [ap.target_id]);
+  const settings = await videoSettings(c);
+  let scheduled = false;
+  const pref = (a: string) => ["9:16", "1:1", "16:9"].indexOf(a);
+  const best = [...renders].sort((a, b) => b.qa_score - a.qa_score || pref(a.aspect) - pref(b.aspect) || a.variant.localeCompare(b.variant))[0];
+  if (settings.publish_facebook && item.channel === "facebook" && best) {
+    const key = `fbvideo:${ap.target_id}:${best.sha256.slice(0, 16)}`;
+    await executeAction(c, orgId, actor, { action_type: "publish_social", target_id: ap.target_id, artifact_hash: v.hash, scope: { channel: "social", env: "production" },
+      idempotency_key: key, approval_id: approvalId, payload: { kind: "video", version_id: v.id, job_id: best.job_id, sha256: best.sha256 } });
+    await c.query(`insert into kmc.publications (org_id, content_item_id, version_id, channel, environment, approval_id, status, idempotency_key, scheduled_at)
+      values ($1,$2,$3,'facebook','production',$4,'scheduled',$5,now()) on conflict (channel, idempotency_key) do nothing`, [orgId, ap.target_id, v.id, approvalId, key]);
+    scheduled = true;
+  }
+  await c.query("update kmc.content_items set status = $2 where id = $1", [ap.target_id, scheduled ? "scheduled" : "approved"]);
   await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,$2,'video.approve','content_item',$3,$4)",
-    [orgId, actor, ap.target_id, JSON.stringify({ approval_id: approvalId })]);
+    [orgId, actor, ap.target_id, JSON.stringify({ approval_id: approvalId, facebook: scheduled ? best.job_id : null })]);
 }

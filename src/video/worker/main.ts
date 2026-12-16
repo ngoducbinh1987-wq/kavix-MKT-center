@@ -112,7 +112,9 @@ export async function render(j: RenderJob, heartbeat: (p: Record<string, unknown
   const checkFile = path.join(DATA, "renders", `${j.job.spec_hash.slice(0, 32)}.check.json`);
   fs.mkdirSync(path.join(DATA, "renders"), { recursive: true });
   if (!fs.existsSync(outFile)) {                                     // cache: cùng spec_hash đã render → dùng lại
-    const v = await voiceOver(sb, dir); sb = v.sb; chars = v.chars;
+    // Giọng đọc lỗi (vd. hết 100.000 ký tự miễn phí/tháng của FPT.AI) → vẫn dựng video không lời, không chặn, không phát sinh tiền.
+    try { const v = await voiceOver(sb, dir); sb = v.sb; chars = v.chars; }
+    catch (e) { await heartbeat({ step: "voice_skipped", reason: String((e as Error).message).slice(0, 200) }); }
     await heartbeat({ step: "compose" });
     const cp = compileProject(sb, loadKit(env.VIDEO_KIT_DIR));
     const byPath = new Map(j.media.map((m) => [m.project_path, media(m.storage_path)]));

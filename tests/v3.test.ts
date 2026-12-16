@@ -57,7 +57,8 @@ describe("7 vị trí — giữ nguyên 11 mã cũ", () => {
     expect(rows.length).toBe(11);
     for (const r of rows) expect(positionOf(r.agent_id)?.id).toBe(r.position_id);
     expect(Number((await q<{ v: string }>(org, "select sum(month_cap_vnd) v from kmc.positions"))[0].v)).toBe(2_000_000);
-    expect((await q(org, "select 1 from kmc.agent_configs where is_current")).length).toBe(11);
+    // A12 (V4), A13/A14 (V4.3 Creative Studio) là chức danh mới, không thuộc 7 vị trí V3.
+    expect((await q(org, "select 1 from kmc.agent_configs where is_current and agent_id not in ('A12','A13','A14')")).length).toBe(11);
   });
   it("mọi kỹ năng của vị trí đều có thật", () => { for (const p of POSITIONS) for (const s of p.skills) expect(SKILLS.map((x) => x.id)).toContain(s); });
 });

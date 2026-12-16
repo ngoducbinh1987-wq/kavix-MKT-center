@@ -4,6 +4,7 @@ import { can } from "@/lib/rbac";
 import { PageHead, Empty, When, Flash } from "@/components/ui";
 import { TEMPLATES, SHOT_TAGS } from "@/video/templates";
 import { videoSettings } from "@/video/store";
+import { loadPlan } from "@/video/auto";
 import { signGet } from "@/video/sign";
 import VideoUpload from "@/components/VideoUpload";
 import { createVideoAction, reviewAssetAction, reanalyzeAssetAction } from "@/app/actions/video";
@@ -18,6 +19,7 @@ export default async function VideoStudioPage({ searchParams }: { searchParams: 
   const edit = can(u.role, "content.edit");
   const d = await db(u, async (c) => ({
     s: await videoSettings(c),
+    plan: (await loadPlan(c)).filter((b) => b.status === "planned").slice(0, 10),
     worker: (await c.query("select value->>'worker_public_url' url from kmc.org_settings where key = 'video_studio'")).rows[0]?.url as string | null,
     assets: (await c.query(`select a.id, a.kind, a.title, a.status, a.rights, a.approved, a.tags, a.product_codes, a.summary, a.duration_s, a.width, a.height, a.error, a.created_at,
         (select count(*) from kmc.media_shots s where s.asset_id = a.id and s.analysis_version = a.analysis_version and s.usable)::int shots,
@@ -41,6 +43,10 @@ export default async function VideoStudioPage({ searchParams }: { searchParams: 
         <ul className="list">
           <li>Video Worker (VPS): {base ? "đã cấu hình" : "chưa mở HTTPS (chạy deploy/video/enable-https.sh trên VPS)"}</li>
           <li>Giọng đọc tiếng Việt (FPT.AI): {d.s.tts === "fpt" ? "bật" : "tắt — video không lời, chữ trên hình thay phụ đề"}</li>
+          <li>Hotline trên video (dưới logo góc trên phải + cảnh kết): {d.s.hotline ?? "chưa cài — không dựng được video"}</li>
+          <li>Tự làm video: {d.s.auto_mode ? `bật — ${d.s.auto_days.map((x) => (x === 0 ? "CN" : `T${x + 1}`)).join(", ")} từ ${d.s.auto_hour}:00, theo kế hoạch A01 (${d.plan.length} đề bài chờ), hết đề bài thì xoay vòng template đủ cảnh quay` : "tắt"}</li>
+          <li>Đăng Fanpage sau khi CEO duyệt: {d.s.publish_facebook ? "tự đăng bản điểm QA cao nhất" : "tắt — tải về đăng tay"}</li>
+          {d.plan.map((b) => <li key={b.id} className="muted">Kế hoạch: {TEMPLATES[b.template_id]?.name ?? b.template_id} · {b.topic}{b.date ? ` · ${b.date}` : ""}</li>)}
           <li>Tối đa {d.s.daily_max_videos} video/ngày · trần {d.s.max_cost_vnd_per_video.toLocaleString("vi-VN")} đ/video · QA tối thiểu {d.s.qa_min_score}/100 · chế độ tự động: {d.s.auto_mode ? "bật" : "tắt"}</li>
         </ul>
       </section>
