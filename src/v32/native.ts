@@ -11,6 +11,8 @@ import { runAgentLoop, type LoopResult } from "@/core/ai/agent_loop";
 import { brainSettings } from "./settings";
 import { complexity, detectDomains } from "./intent";
 import { ictDate } from "@/lib/util";
+import { v42Flags } from "@/v42/settings";
+import { checkA01Reply, revisionRequest, A01_GUARD_VERSION } from "@/v42/a01_guard";
 
 export const NATIVE_VERSION = "a01-native-v2-2026-12-11";
 /** Kiến thức ngành (mục 1–5); bỏ mục 6 "150–350 từ" vì giới hạn độ dài làm câu trả lời mỏng (so sánh 11/12: kém Claude trực tiếp về độ sâu). */
@@ -82,11 +84,24 @@ export async function runA01(h: HandlerCtx, inp: NativeInput): Promise<NativeRes
   const request = inp.mode === "chat" ? `Tin nhắn mới nhất của CEO: ${inp.request}\n\nTrả lời và làm luôn việc CEO chỉ đạo (nếu có).`
     : inp.mode === "review" ? inp.request : `CEO giao việc: ${inp.request}`;
   const maxCost = Number(h.task.max_cost_vnd) > 0 ? Math.max(Number(h.task.max_cost_vnd), 8000) : 12000;
+  // V4.2: kiểm tra code câu trả lời cuối (cờ v42.a01_guard, mặc định tắt) — claim duyệt lấy nguyên văn từ DB, không từ prompt.
+  const guard = await h.db(async (c) => (await v42Flags(c)).a01_guard
+    ? (await c.query("select statement from kmc.claims where status = 'approved' and (valid_until is null or valid_until >= current_date)")).rows.map((r) => String(r.statement))
+    : null);
+  const finalCheck = guard === null ? undefined : (text: string) => {
+    const done = evidence.filter((e) => ["done", "approval", "human", "duplicate"].includes(e.status)).length;
+    const issues = checkA01Reply(text, { today: new Date(), approvedClaims: guard, dry: inp.dry, actionsDone: done });
+    return issues.length ? { issues: issues.map((x) => `${x.rule}: ${x.quote}`), request: revisionRequest(issues) } : null;
+  };
   const loop = await runAgentLoop({
     orgId: h.orgId, taskId: h.task.id, agentId: "A01", purpose: `a01_native_${inp.mode}`, provider: "anthropic", model: m.model, deep: m.deep,
     system: A01_SYSTEM, context, request, tools, maxTurns: inp.maxTurns ?? (m.model.includes("haiku") ? 2 : 10), maxOutputTokens: m.deep ? 12000 : 8000, maxCostVnd: maxCost,
-    mockReply: inp.mockReply,
+    mockReply: inp.mockReply, finalCheck, maxRevisions: 1,
   });
+  const g = loop.guard;
+  if (g) await h.db((c) => c.query(
+    "insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'agent:A01','v42.a01_guard','task',$2,$3)",
+    [h.orgId, h.task.id, JSON.stringify({ version: A01_GUARD_VERSION, first: g.first.length, remaining: g.remaining.length, revisions: g.revisions, rules: g.first.map((x) => x.split(":")[0]) })]));
   h.usage.costVnd += loop.costVnd; h.usage.real += loop.turns; h.usage.model = loop.model;
   return { ...loop, evidence, complexity: cx, reply: loop.text };
 }

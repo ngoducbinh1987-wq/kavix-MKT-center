@@ -17,6 +17,9 @@
 ## CRM khách hàng + AI chăm sóc (branch claude/project-thread-02vxmf)
 - Thiết kế, kênh, chu kỳ, quyền: `docs/crm/README.md`. Migration 0080, 0081. Code `src/crm/*`, trang `/crm/leads` (một trang + chấm điểm lead-v2), `/crm/care`. Quyết định D41-12..16.
 
+## KMC V4.2 Học liên tục (branch claude/project-thread-hrjyar)
+- Checkpoint: `docs/v42/PROGRESS.md`; baseline `docs/v42/BASELINE.md`; thiết kế `docs/v42/README.md`; quyết định `docs/v42/DECISIONS.md`. Migration 0090. Code `src/v42/*`, cờ org_settings `v42` (mặc định tắt). Commit `V4.2 P<n>: ...`.
+
 ## AI Creative Studio V4.3 (branch claude/project-thread-pwvp65)
 - Thiết kế, cấu hình, rollback: `docs/v43/README.md`; tiến độ `docs/v43/KMC_V4_3_CREATIVE_PROGRESS.md`; quyết định `docs/v43/DECISIONS.md`; benchmark `docs/v43/BENCHMARK.md`. Migration 0100. Code `src/creative/*`, trang `/creative`. A13 Designer (Claude), A14 Art Director (GPT); sản phẩm luôn là ảnh thật (Product Lock). Commit `V4.3 P<n>: ...`.
 
