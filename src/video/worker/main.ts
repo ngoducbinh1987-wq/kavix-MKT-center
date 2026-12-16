@@ -1,5 +1,5 @@
 /* KMC Video Worker — chạy trên VPS trong Docker (không chạy trên Vercel).
-   Không có mật khẩu DB, không có khóa AI: chỉ VIDEO_WORKER_TOKEN để gọi API KMC; AZURE_TTS_KEY/AZURE_TTS_REGION (hoặc FPT_TTS_API_KEY cũ, tùy chọn) cho giọng đọc.
+   Không có mật khẩu DB, không có khóa AI: chỉ VIDEO_WORKER_TOKEN để gọi API KMC; GOOGLE_TTS_API_KEY / AZURE_TTS_KEY / FPT_TTS_API_KEY (tùy chọn) cho giọng đọc.
    Vòng lặp: nhận việc → phân tích tư liệu (FFmpeg) hoặc render (HyperFrames) → đo → báo kết quả. Có lease/heartbeat, thử lại giới hạn,
    tiếp tục từ bước đã xong (cache theo spec_hash), dừng khi KMC bật dừng khẩn cấp. Tiến trình con chạy với môi trường tối thiểu. */
 import fs from "node:fs";
@@ -10,7 +10,7 @@ import { StoryboardSchema, totalDuration, type Storyboard } from "../storyboard"
 import { summarizeCheck, type RenderMetrics } from "../qa";
 import { writeProject, runtimeFromEnv } from "./project";
 import { blackAndFreeze, gradeFor, loudness, measure, normalizeAudio, probe, run, sceneCuts, segmentShots, shotQuality, thumbnail } from "./ff";
-import { azureTts, fptTts, monthlyBudget, placeClips, wordTimes } from "./tts";
+import { azureTts, fptTts, googleTts, monthlyBudget, placeClips, wordTimes } from "./tts";
 import { startFileServer } from "./server";
 
 const env = process.env;
@@ -23,9 +23,12 @@ const TTS_KEY = env.FPT_TTS_API_KEY ?? "";
 const AZ_KEY = env.AZURE_TTS_KEY ?? "", AZ_REGION = (env.AZURE_TTS_REGION ?? "").trim().toLowerCase();
 const AZ_VOICE = env.AZURE_TTS_VOICE || "vi-VN-HoaiMyNeural";
 const AZ_CAP = Number(env.AZURE_TTS_MONTHLY_CHAR_CAP ?? "400000"); // F0 cho 500.000/tháng; chừa biên an toàn
+const G_KEY = env.GOOGLE_TTS_API_KEY ?? "", G_VOICE = env.GOOGLE_TTS_VOICE || "vi-VN-Chirp3-HD-Aoede";
+const G_CAP = Number(env.GOOGLE_TTS_MONTHLY_CHAR_CAP ?? "500000"); // free 1 triệu/tháng, vượt là tính tiền → trần một nửa
 type Speak = (text: string, out: string) => Promise<{ chars: number }>;
-/** Chọn nhà cung cấp: Azure F0 nếu có khóa + vùng, không thì FPT (khóa cũ), không thì không lời. */
+/** Chọn nhà cung cấp: Google Chirp 3 HD → Azure F0 → FPT (khóa cũ) → không lời. */
 function speaker(): Speak | null {
+  if (G_KEY) return (t, o) => googleTts(t, o, { key: G_KEY, voice: G_VOICE });
   if (AZ_KEY && AZ_REGION) return (t, o) => azureTts(t, o, { key: AZ_KEY, region: AZ_REGION, voice: AZ_VOICE });
   if (TTS_KEY) return (t, o) => fptTts(t, o, { apiKey: TTS_KEY });
   return null;
@@ -93,8 +96,8 @@ async function voiceOver(sb: Storyboard, dir: string): Promise<{ sb: Storyboard;
   const speak = speaker();
   if (!speak || !beats.length) return { sb, chars: 0 };
   const need = beats.reduce((n, b) => n + b.voice.trim().length, 0);
-  const budget = monthlyBudget(path.join(DATA, "tts-usage.json"), AZ_KEY ? AZ_CAP : Infinity);
-  if (!budget.canSpend(need)) throw new Error(`Đã dùng ${budget.used()} ký tự giọng đọc tháng này, chạm trần ${AZ_CAP} — dựng video không lời`);
+  const budget = monthlyBudget(path.join(DATA, "tts-usage.json"), G_KEY ? G_CAP : AZ_KEY ? AZ_CAP : Infinity);
+  if (!budget.canSpend(need)) throw new Error(`Đã dùng ${budget.used()} ký tự giọng đọc tháng này, chạm trần ${G_KEY ? G_CAP : AZ_CAP} — dựng video không lời`);
   const clips: { file: string; at: number }[] = [];
   const words: { text: string; start: number; end: number }[] = [];
   let at = 0, chars = 0;

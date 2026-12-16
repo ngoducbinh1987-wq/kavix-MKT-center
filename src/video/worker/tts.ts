@@ -1,4 +1,4 @@
-/* Giọng đọc tiếng Việt. Ưu tiên Azure AI Speech gói Free F0 (CEO chọn 16/12/2026: FPT.AI Console ngừng nhận đăng ký TTS từ 06/07/2026).
+/* Giọng đọc tiếng Việt. Thứ tự: Google Chirp 3: HD (CEO chọn 17/12/2026) → Azure AI Speech gói Free F0 (CEO chọn 16/12/2026: FPT.AI Console ngừng nhận đăng ký TTS từ 06/07/2026).
    F0: 0,5 triệu ký tự/tháng, 20 lượt/60 giây; hết hạn mức Azure trả 429, không tính tiền. Worker còn tự đặt trần ký tự/tháng thấp hơn.
    FPT.AI TTS v5 giữ làm đường cũ cho khóa đã có. Khóa chỉ nằm trên VPS (worker.env).
    Fail closed: không có khóa → video không lời (chữ trên hình thay phụ đề). */
@@ -69,6 +69,32 @@ export async function azureTts(text: string, out: string, o: AzureTtsOptions, f:
     throw new Error(`Azure TTS lỗi ${r.status}${r.status === 401 ? " (sai khóa hoặc vùng)" : r.status === 429 ? " (hết hạn mức F0 hoặc quá nhịp)" : ""}`);
   }
   throw new Error("Azure TTS: hết lượt thử");
+}
+
+export interface GoogleTtsOptions { key: string; voice?: string; rate?: number }
+/** Google Cloud TTS, giọng Chirp 3: HD tiếng Việt (CEO chọn 17/12/2026). Miễn phí 1 triệu ký tự/tháng; VƯỢT LÀ TÍNH TIỀN (30 USD/1 triệu)
+    → worker tự đặt trần thấp hơn (monthlyBudget). 429/5xx thử tối đa 3 lần; lỗi khác báo ngay. */
+export async function googleTts(text: string, out: string, o: GoogleTtsOptions, f: typeof fetch = fetch): Promise<{ chars: number }> {
+  const voice = o.voice || "vi-VN-Chirp3-HD-Aoede";
+  if (!/^vi-VN-Chirp3-HD-[A-Za-z]+$/.test(voice)) throw new Error("GOOGLE_TTS_VOICE phải là giọng vi-VN-Chirp3-HD-*");
+  const body = JSON.stringify({ input: { text }, voice: { languageCode: "vi-VN", name: voice }, audioConfig: { audioEncoding: "MP3", speakingRate: o.rate ?? 1 } });
+  for (let i = 0; i < 3; i++) {
+    let r: Response;
+    try {
+      r = await f("https://texttospeech.googleapis.com/v1/text:synthesize", { method: "POST", signal: AbortSignal.timeout(30_000), body, headers: { "X-Goog-Api-Key": o.key, "Content-Type": "application/json" } });
+    } catch (e) { if (i === 2) throw e; await sleep(2000 * 2 ** i); continue; }
+    if (r.ok) {
+      const j = (await r.json().catch(() => ({}))) as { audioContent?: string };
+      const buf = Buffer.from(j.audioContent ?? "", "base64");
+      if (buf.length < 1000) throw new Error("Google TTS trả tệp rỗng");
+      fs.writeFileSync(out, buf);
+      return { chars: text.length };
+    }
+    if ((r.status === 429 || r.status >= 500) && i < 2) { await sleep(5000 * (i + 1)); continue; }
+    const msg = ((await r.json().catch(() => ({}))) as { error?: { message?: string } }).error?.message ?? "";
+    throw new Error(`Google TTS lỗi ${r.status}${r.status === 403 ? " (khóa chưa bật Text-to-Speech API hoặc chưa gắn thanh toán)" : ""}: ${msg.slice(0, 150)}`);
+  }
+  throw new Error("Google TTS: hết lượt thử");
 }
 
 /** Trần ký tự/tháng do worker tự đếm (tệp trong /data), để không chạm hạn mức miễn phí. Vượt trần → không gọi, video không lời. */
