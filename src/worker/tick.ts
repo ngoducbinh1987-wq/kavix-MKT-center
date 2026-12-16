@@ -26,6 +26,7 @@ import { modelWeeklyRun } from "@/pricing/modelStore";
 import { videoAutoTick } from "@/video/auto";
 import { rmFundAlerts, runMorningReport } from "@/rm/report";
 import { rmSettings } from "@/rm/gate";
+import { runV42Learning } from "@/v42/learning";
 
 const START_WINDOW_MS = Number(process.env.TICK_START_WINDOW_MS ?? 100_000); // stop claiming new tasks after this
 const MAX_TASKS = Number(process.env.TICK_MAX_TASKS ?? 20);
@@ -100,6 +101,8 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
   // AI Resource Manager: cảnh báo quỹ 50/75/90/100% trong KMC + báo cáo 06:30 (code, 0 đ AI). Lỗi RM không ảnh hưởng bước khác.
   await step("rm", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:rm", role: "kmc_worker" }, async (c) => (await rmSettings(c)).mode === "off" ? 0 : (await rmFundAlerts(c, id)) + ((await runMorningReport(c, id)) ? 1 : 0)); return n; }, 0);
   await step("mes_sync", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await syncMes(id))?.products ?? 0; return n; }, 0);
+  // V4.2 (cờ v42.lesson_pipeline): gom bài học từ lỗi gọi AI + bài thi A01, ≤ 1 lần/6 giờ, chạy cả khi Paperclip điều phối (0 đ AI).
+  await step("v42_learning", async () => { let n = 0; for (const id of await defaultOrgIds()) { const r = await withOrg({ orgId: id, actor: "system:v42", role: "kmc_worker" }, (c) => runV42Learning(c, id)); if (r) n += r.failure + r.exam; } return n; }, 0);
   // KMC 2.0: phát hiện sự kiện + lập việc (SQL/rule, không gọi AI). Việc AI nó tạo chạy ngay ở bước dưới.
   const engine = !kmcPlans ? 0 : await step("engine", async () => { let n = 0; for (const id of await defaultOrgIds()) n += (await runEngine(id)).new_events; return n; }, 0);
   const tasks = await drainReady(t0, opts.windowMs ?? START_WINDOW_MS, opts.maxTasks ?? MAX_TASKS, errors);

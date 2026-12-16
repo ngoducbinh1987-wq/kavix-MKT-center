@@ -9,7 +9,7 @@ import { checkA01Reply, checkClaims, checkFalseDone, checkWeekdays, revisionRequ
 import { coerceToSchema, schemaIssueDetail, buildSystem } from "@/core/ai/gateway";
 import { runAgentLoop } from "@/core/ai/agent_loop";
 import { v42Flags, V42_DEFAULTS } from "@/v42/settings";
-import { riskClassOf, collectFailureLessons, collectExamLessons, collectRecentExamLessons, approvedLessonLines, rejectTestLeadLessons, approveLesson, examPatternOf } from "@/v42/learning";
+import { riskClassOf, collectFailureLessons, collectExamLessons, collectRecentExamLessons, approvedLessonLines, runV42Learning, rejectTestLeadLessons, approveLesson, examPatternOf } from "@/v42/learning";
 import { collectLessons, promoteLessons } from "@/core/engine/learning";
 import { salesKnowledgeWith, isTicketLike } from "@/v42/knowledge";
 import { CORE_RULES, CORE_RULES_VERSION } from "@/v42/core_rules";
@@ -275,6 +275,19 @@ describe("migration 0090 + learning loop", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain("Không suy rộng thông số");
     expect(lines[0]).toContain("→ Chỉ nêu đúng phạm vi claim");
+  });
+  it("vòng học chạy ở tick riêng (không cần engine): cờ tắt → không chạy; bật → chạy, ≤ 1 lần/6 giờ, có nhật ký", async () => {
+    const run = () => withOrg({ orgId: org, actor: "system:v42", role: "kmc_worker" }, (c) => runV42Learning(c, org));
+    await q(org, "insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'v42','{\"lesson_pipeline\":false}','approved','user:test') on conflict (org_id, key) do update set value = kmc.org_settings.value || excluded.value", [org]);
+    expect(await run()).toBeNull();
+    await q(org, "update kmc.org_settings set value = value || '{\"lesson_pipeline\":true}' where key = 'v42'");
+    const r = await run();
+    expect(r).not.toBeNull();
+    expect(r!.exam).toBeGreaterThanOrEqual(1);
+    expect(await run()).toBeNull(); // chưa đến lượt
+    const [log] = await q(org, "select detail from kmc.audit_logs where action = 'v42.learning' order by id desc limit 1");
+    expect(log.detail).toMatchObject({ exam: r!.exam });
+    await q(org, "update kmc.org_settings set value = value || '{\"lesson_pipeline\":false}' where key = 'v42'");
   });
   it("view quyết định CEO chỉ gồm quyết định/nguyên tắc/chiến lược CEO còn hiệu lực", async () => {
     await q(org, `insert into kmc.exec_memory (org_id, kind, text, source, hash, created_by) values
