@@ -69,9 +69,9 @@ async function check(page: Page, path: string, name: string, errors: string[]) {
   if (await ap.count()) {
     const href = await ap.getAttribute("href");
     await check(page, href!, "18-approval-detail", errors);
-    if (await page.locator("button:has-text('Duyệt phiên bản này')").count()) {
+    if (await page.locator("button:has-text('Duyệt đề xuất này')").count()) {
       await page.fill("textarea[name=note]", "Duyệt qua điện thoại (kiểm thử UI)");
-      await Promise.all([page.waitForURL(/ok=/), page.click("button:has-text('Duyệt phiên bản này')")]);
+      await Promise.all([page.waitForURL(/ok=/), page.click("button:has-text('Duyệt đề xuất này')")]);
       await page.screenshot({ path: `${OUT}/19-approval-done.png`, fullPage: true });
       flow2 = (await page.locator(".flash.ok").count()) ? "PASS" : "FAIL";
     } else flow2 = "SKIP (CEO không có quyền với yêu cầu này)";

@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Fragment } from "react";
 import { notFound } from "next/navigation";
 import { requirePage, db } from "@/lib/session";
 import { can, type Permission } from "@/lib/rbac";
@@ -8,9 +7,7 @@ import { renderMarkdownToHtml, latestVersion } from "@/core/content";
 import { Flash, PageHead, BackLink, Hidden, When, Chip, APPROVAL_STATUS, ACTION_LABEL, Diff } from "@/components/ui";
 import type { Finding } from "@/core/qa/rules";
 import { fmtVnd } from "@/lib/util";
-import { WORKFLOWS } from "@/core/workflows";
-
-const PARAM_LABEL: Record<string, string> = { keyword: "Từ khóa", audience: "Đối tượng", provinces: "Tỉnh", product_sku: "Mã SP", priority: "Ưu tiên" };
+import { describe, type Extra } from "./proposal";
 
 type P = Promise<{ id: string }>;
 type SP = Promise<Record<string, string | string[] | undefined>>;
@@ -34,34 +31,47 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
       cost = (await c.query("select coalesce(sum(r.cost_vnd),0) s from kmc.agent_runs r join kmc.tasks t on t.id = r.task_id where t.root_id = (select root_id from kmc.tasks where id = $1)", [item?.task_id])).rows[0]?.s;
     }
     if (a.target_type === "claim") claim = (await c.query("select cl.*, p.sku, p.name pname from kmc.claims cl left join kmc.products p on p.id = cl.product_id where cl.id = $1", [a.target_id])).rows[0];
-    return { a, v, prev, qa, claim, item, cost };
+    // CEO 17/12/2026: phiếu phải hiện rõ AI đề xuất gì → đọc thêm dữ liệu gốc của từng loại phiếu.
+    const x: Extra = { itemTitle: item?.title ?? null };
+    if (a.action_type === "tech_proposal" && a.target_type === "task") {
+      const t = (await c.query("select input_json from kmc.tasks where id = $1", [a.target_id])).rows[0];
+      x.fromTask = typeof t?.input_json?.from_task === "string" && /^[0-9a-f-]{36}$/.test(t.input_json.from_task) ? t.input_json.from_task : null;
+      x.techAnswer = (await c.query("select body->>'answer' ans from kmc.artifacts where task_id = $1 and kind = 'tech_answer' order by created_at desc limit 1", [a.target_id])).rows[0]?.ans ?? null;
+    }
+    if (a.target_type === "sales_message") x.message = (await c.query("select m.body, m.conversation_id, cv.display_name, cv.channel from kmc.sales_messages m left join kmc.sales_conversations cv on cv.id = m.conversation_id where m.id = $1", [a.target_id])).rows[0] ?? null;
+    if (a.target_type === "quote") x.quote = (await c.query("select * from kmc.quotes where id = $1", [a.target_id])).rows[0] ?? null;
+    if (a.target_type === "campaign" && a.action_type === "ads_change") x.ad = (await c.query("select platform, kind, target_external_id, payload, reason, daily_budget_vnd from kmc.ad_actions where id = $1", [a.target_id])).rows[0] ?? null;
+    if (a.target_type === "campaign" && a.scope?.campaign_id) x.campaign = (await c.query("select name from kmc.campaigns where id = $1", [a.scope.campaign_id])).rows[0] ?? null;
+    if (a.target_type === "company") x.company = (await c.query("select legal_name from kmc.companies where id = $1", [a.target_id])).rows[0] ?? null;
+    return { a, v, prev, qa, claim, item, cost, x };
   });
   if (!d) notFound();
   const { a } = d;
   const mayDecide = a.status === "pending" && can(u.role, `approval.decide.${a.action_type}` as Permission) && a.requested_by_user !== u.userId && !a.stale;
   const findings = (d.qa?.findings ?? []) as Finding[];
+  const dsc = describe(a, d.x);
 
   return (
     <>
       <Flash sp={sp} />
       <BackLink href="/approvals">Hộp phê duyệt</BackLink>
-      <PageHead title={a.summary} sub={<>{ACTION_LABEL[a.action_type]} · đề xuất bởi {a.requester ?? `Agent ${a.requested_by_agent}`} · <When d={a.created_at} /> · hết hạn <When d={a.expires_at} /></>}>
+      <PageHead title={a.summary} sub={<>{ACTION_LABEL[a.action_type] ?? a.action_type} · đề xuất bởi {a.requester ?? `Agent ${a.requested_by_agent}`} · <When d={a.created_at} /> · hết hạn <When d={a.expires_at} /></>}>
         <Chip map={APPROVAL_STATUS} value={a.status} />
       </PageHead>
       {a.stale && <div className="banner bad">Nội dung đã được sửa sau khi gửi duyệt. Yêu cầu này không còn hiệu lực.</div>}
 
-      <section className="card">
-        <h2>Phạm vi</h2>
-        <dl className="kv">
-          <dt>Đối tượng</dt><dd>{a.target_type === "content_item" ? <Link href={`/content/${a.target_id}`}>{d.item?.title}</Link> : a.target_type === "task" ? <Link href={`/tasks/${a.target_id}`}>Kế hoạch</Link> : a.target_type} </dd>
-          <dt>Hash</dt><dd><code>{a.artifact_hash}</code></dd>
-          <dt>Kênh / môi trường</dt><dd>{a.scope?.channel ?? "—"} / {a.scope?.env ?? "—"}{a.scope?.wp_status ? ` (WordPress: ${a.scope.wp_status === "draft" ? "bản nháp" : a.scope.wp_status})` : ""}</dd>
-          {a.action_type === "publish_social" && (<><dt>Đăng lên</dt><dd>Trang Facebook {a.scope?.page}, khung 09:00 thứ Ba/Năm/Bảy gần nhất còn trống</dd><dt>Đường dẫn kèm bài</dt><dd>{String(a.scope?.link ?? "—")}</dd></>)}
-          <dt>Một lần</dt><dd>{a.scope?.once ? "Có" : "Không"}</dd>
-          {d.cost !== null && (<><dt>Chi phí AI đã dùng</dt><dd>{fmtVnd(d.cost)}</dd></>)}
-          {a.approver && (<><dt>Người quyết định</dt><dd>{a.approver} · <When d={a.decided_at} />{a.decision_note && <div>{a.decision_note}</div>}</dd></>)}
-        </dl>
+      <section className="card attention">
+        <h2>Nội dung đề xuất</h2>
+        {dsc.body}
       </section>
+
+      {a.approver && (
+        <section className="card">
+          <h2>Đã quyết định</h2>
+          <p>{a.status === "approved" ? "Duyệt" : a.status === "rejected" ? "Từ chối" : a.status} · {a.approver} · <When d={a.decided_at} /></p>
+          {a.decision_note && <p style={{ whiteSpace: "pre-line" }}>{a.decision_note}</p>}
+        </section>
+      )}
 
       {d.v && (
         <>
@@ -85,29 +95,6 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
           {d.prev && <section className="card"><h2>Khác biệt so với v{d.prev.version}</h2><Diff before={d.prev.body} after={d.v.body} /></section>}
         </>
       )}
-      {a.action_type === "escalation" && (
-        <section className="card"><h2>Vướng mắc cần CEO quyết</h2>
-          <p style={{ whiteSpace: "pre-line" }}>{a.scope?.summary}</p>
-          <p className="muted">Agent {a.scope?.agent_id ?? "—"} · trạng thái {a.scope?.status} · <Link href={`/tasks/${a.scope?.root_id ?? a.target_id}`}>Xem chuỗi việc</Link></p>
-          {a.scope?.missing?.length ? (<><h3>Còn thiếu</h3><ul>{(a.scope.missing as string[]).map((m, i) => <li key={i}>{m}</li>)}</ul></>) : null}
-          {a.scope?.runnable?.length ? (<><h3>Duyệt sẽ chạy ngay</h3><ul>{(a.scope.runnable as { description: string }[]).map((r, i) => <li key={i}>{r.description}</li>)}</ul></>) : null}
-          {a.scope?.assign?.length ? (<><h3>Duyệt sẽ giao việc</h3><ul>{(a.scope.assign as { description: string; owner_role: string }[]).map((r, i) => <li key={i}>{r.description} <span className="muted">· {r.owner_role}</span></li>)}</ul></>) : null}
-          {a.scope?.waiting?.length ? (<><h3>Đang chờ duyệt ở mục khác</h3><ul>{(a.scope.waiting as string[]).map((r, i) => <li key={i}>{r}</li>)}</ul></>) : null}
-          {a.scope?.retry ? <p><b>Duyệt</b> = cho chạy lại bước bị dừng.</p> : null}
-          <p className="muted">Từ chối (ghi lý do) = dừng chuỗi việc này theo chỉ đạo của CEO.</p>
-        </section>
-      )}
-      {a.action_type === "run_plan" && (
-        <section className="card"><h2>Việc sẽ chạy khi duyệt</h2>
-          <dl className="kv">
-            <dt>Quy trình</dt><dd>{a.scope?.workflow_id} · {WORKFLOWS[a.scope?.workflow_id]?.name ?? "—"}</dd>
-            {Object.entries((a.scope?.params ?? {}) as Record<string, unknown>).map(([k, v]) => (<Fragment key={k}><dt>{PARAM_LABEL[k] ?? k}</dt><dd>{Array.isArray(v) ? v.join(", ") : String(v)}</dd></Fragment>))}
-            <dt>Thuộc kế hoạch</dt><dd><Link href={`/tasks/${a.target_id}`}>Xem kế hoạch của Giám đốc AI</Link></dd>
-            {a.scope?.run_root_id && (<><dt>Đang chạy</dt><dd><Link href={`/tasks/${a.scope.run_root_id}`}>Theo dõi tiến độ →</Link></dd></>)}
-          </dl>
-          <p className="muted">Duyệt = cho phép chạy ngay. Kết quả cuối (bài nháp, danh sách…) vẫn quay lại đây để anh duyệt trước khi đăng/gửi.</p>
-        </section>
-      )}
       {d.claim && (
         <section className="card"><h2>Claim cần duyệt</h2>
           <dl className="kv">
@@ -118,16 +105,25 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
         </section>
       )}
 
-      {mayDecide ? (
+      {mayDecide && dsc.decideAt ? (
         <section className="card">
           <h2>Quyết định</h2>
+          <div className="banner" style={{ background: "var(--ok-soft)", color: "var(--ink)" }}><b style={{ color: "var(--ok)" }}>Duyệt:</b> {dsc.approve}</div>
+          <p>Loại phiếu này duyệt tại màn hình hội thoại để KMC gửi đi ngay sau khi anh duyệt (duyệt ở đây chưa gửi được).</p>
+          <Link className="btn primary full" href={dsc.decideAt.href}>{dsc.decideAt.label}</Link>
+        </section>
+      ) : mayDecide ? (
+        <section className="card">
+          <h2>Quyết định</h2>
+          <div className="banner" style={{ background: "var(--ok-soft)", color: "var(--ink)" }}><b style={{ color: "var(--ok)" }}>Bấm Duyệt:</b> {dsc.approve}</div>
           <form action={decideApprovalAction} className="stack">
             <Hidden name="id" value={a.id} /><Hidden name="hash" value={a.artifact_hash} /><Hidden name="decision" value="approve" />
-            <textarea name="note" placeholder="Ghi chú khi duyệt (không bắt buộc)" maxLength={1000} />
-            <button className="primary full">Duyệt phiên bản này</button>
+            <textarea name="note" placeholder="Ghi chú hoặc chỉ đạo thêm khi duyệt (không bắt buộc)" maxLength={1000} />
+            <button className="primary full">Duyệt đề xuất này</button>
           </form>
           <details style={{ marginTop: 12 }}>
             <summary className="muted">Từ chối…</summary>
+            <p className="muted" style={{ margin: "4px 0" }}><b>Từ chối:</b> {dsc.reject}</p>
             <form action={decideApprovalAction} className="stack" style={{ marginTop: 8 }}>
               <Hidden name="id" value={a.id} /><Hidden name="hash" value={a.artifact_hash} /><Hidden name="decision" value="reject" />
               <textarea name="note" placeholder="Lý do từ chối (bắt buộc)" maxLength={1000} required minLength={5} />
@@ -138,6 +134,20 @@ export default async function ApprovalPage({ params, searchParams }: { params: P
       ) : a.status === "pending" && !a.stale ? (
         <p className="muted">{a.requested_by_user === u.userId ? "Bạn là người đề xuất nên không được tự duyệt." : "Vai trò của bạn không có quyền duyệt loại này."}</p>
       ) : null}
+
+      <details className="card" style={{ padding: "8px 14px" }}>
+        <summary className="muted">Thông tin kỹ thuật của phiếu</summary>
+        <dl className="kv" style={{ marginTop: 8 }}>
+          <dt>Loại phiếu</dt><dd>{ACTION_LABEL[a.action_type] ?? a.action_type}</dd>
+          <dt>Đối tượng</dt><dd>{a.target_type === "content_item" ? <Link href={`/content/${a.target_id}`}>{d.item?.title}</Link> : a.target_type === "task" ? <Link href={`/tasks/${a.target_id}`}>Việc của agent</Link> : a.target_type}</dd>
+          <dt>Kênh / môi trường</dt><dd>{a.scope?.channel ?? "—"} / {a.scope?.env ?? "—"}{a.scope?.wp_status ? ` (WordPress: ${a.scope.wp_status === "draft" ? "bản nháp" : a.scope.wp_status})` : ""}</dd>
+          {a.action_type === "publish_social" && a.scope?.link ? (<><dt>Đường dẫn kèm bài</dt><dd>{String(a.scope.link)}</dd></>) : null}
+          <dt>Chỉ dùng một lần</dt><dd>{a.scope?.once ? "Có" : "Không"}</dd>
+          {d.cost !== null && (<><dt>Chi phí AI đã dùng</dt><dd>{fmtVnd(d.cost)}</dd></>)}
+          <dt>Mã phiên bản (hash)</dt><dd><code style={{ fontSize: 12 }}>{a.artifact_hash}</code></dd>
+        </dl>
+        <p className="muted">Duyệt áp dụng cho đúng phiên bản này. Nội dung bị sửa sau khi gửi duyệt thì phiếu mất hiệu lực, phải duyệt lại.</p>
+      </details>
     </>
   );
 }
