@@ -20,18 +20,21 @@ export function nextSocialSlot(now: Date, taken: Date[]): Date {
   throw new AppError("NO_SLOT", "Lịch Facebook đã kín 120 ngày tới", 409);
 }
 
-export interface FacebookDraft { articleTitle: string; link: string; message: string; generatedBy: string; taskId: string | null; itemId?: string; extraFindings?: Finding[] }
+export interface FacebookDraft { articleTitle: string; link: string; message: string; generatedBy: string; taskId: string | null; itemId?: string; extraFindings?: Finding[];
+  /** Ảnh đã chỉnh (CEO 16/12/2026): đăng dạng ảnh + chữ + link; mã băm ảnh nằm trong phiên bản → duyệt đúng ảnh. */
+  photo?: { src_url: string; sha256: string } | null }
 
 /** Lưu nháp + chạy luật kiểm. Đạt thì gửi CEO duyệt; trượt thì giữ lại, không gửi. */
 export async function saveFacebookDraft(c: PoolClient, orgId: string, d: FacebookDraft) {
   const title = `Bài Facebook: ${d.articleTitle}`.slice(0, 200);
   const itemId: string = d.itemId ?? (await createContentItem(c, orgId, { channel: "facebook", content_type: "social_post", target_url: d.link, title, task_id: d.taskId, created_by: "agent:A06" })).id;
-  const v = await addVersion(c, orgId, itemId, { title, body: d.message, claim_ids: [], meta: { link: d.link, cta: "Xem bài trên kavix.vn", generated_by: d.generatedBy } }, "agent:A06");
+  const v = await addVersion(c, orgId, itemId, { title, body: d.message, claim_ids: [], meta: { link: d.link, cta: "Xem bài trên kavix.vn", generated_by: d.generatedBy, ...(d.photo ? { photo: d.photo } : {}) } }, "agent:A06");
   const qa = await runContentQa(c, orgId, v.id, "agent:A10", d.extraFindings ?? []);
   const problems = (qa.findings as Finding[]).filter((f) => f.severity === "fail").map((f) => f.message);
   if (qa.verdict !== "pass" || d.generatedBy === "mock") return { itemId, approvalId: null, problems };
   const ap = await requestApproval(c, { orgId, actionType: "publish_social", targetType: "content_item", targetId: itemId, hash: v.hash, ttlHours: 24 * 7, requestedByAgent: "A06",
-    scope: { channel: "social", env: "production", page: "Kavix Việt Nam", link: d.link, once: true }, summary: `Đăng Facebook: ${d.articleTitle}`.slice(0, 200) });
+    scope: { channel: "social", env: "production", page: "Kavix Việt Nam", link: d.link, once: true, ...(d.photo ? { photo_sha256: d.photo.sha256 } : {}) },
+    summary: `Đăng Facebook${d.photo ? " (ảnh đã chỉnh + logo, hotline)" : ""}: ${d.articleTitle}`.slice(0, 200) });
   return { itemId, approvalId: ap.id, problems };
 }
 

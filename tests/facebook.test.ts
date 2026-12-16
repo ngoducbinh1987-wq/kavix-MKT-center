@@ -171,4 +171,46 @@ describe("V3 — bài Facebook: CEO duyệt rồi mới đăng", () => {
     expect((await a06Facebook(h)).summary).toMatch(/chưa có mã/); process.env.FB_ACCESS_TOKEN = t;
     expect(seen).toHaveLength(2);
   });
+  it("ảnh đã chỉnh: AI chê ảnh → không tự duyệt; CEO duyệt → đăng dạng ảnh + lời + link + hotline; ảnh gốc đổi → chặn", async () => {
+    const { a06Facebook } = await import("@/agents/facebook");
+    const fs = await import("node:fs"); const sharp = (await import("sharp")).default;
+    let img = fs.readFileSync("public/img/kavix-site/nha-may-bmt-day-chuyen-boc-cap-1.jpg");
+    const set = (k: string, v: unknown) => q("insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,$2,$3,'approved','test') on conflict (org_id, key) do update set value = excluded.value", [org, k, JSON.stringify(v)]);
+    await set("social_photo", { enabled: true }); await set("fb_autopublish", { enabled: true }); await set("video_studio", { hotline: "0965 639 719" });
+    await q("update kmc.approvals set status = 'expired' where status = 'pending'");
+    const posts: { id: string; message: string }[] = []; const photoPosts: string[] = [];
+    const SRC = "https://kavix.vn/wp-content/uploads/2026/11/day-chuyen.jpg";
+    vi.stubGlobal("fetch", vi.fn(async (u: URL | string, init?: RequestInit) => {
+      const url = String(u); const json = (b: unknown) => new Response(JSON.stringify(b));
+      if (url.includes("/wp/v2/posts")) return json([{ link: "https://kavix.vn/anh-goc/", title: { rendered: "Ghi nhãn cáp khi thi công" }, date: "2026-11-02T08:00:00", featured_media: 77, content: { rendered: `<p>${"Ghi nhãn từng đầu cáp ngay khi kéo dây giúp nghiệm thu nhanh. ".repeat(40)}</p>` } }]);
+      if (url.includes("/wp/v2/media/77")) return json({ source_url: SRC });
+      if (url === SRC) return new Response(new Uint8Array(img));
+      if (init?.method === "POST") { const f = init.body as FormData; expect(url).toMatch(/\/photos$/); expect(f.get("source")).toBeInstanceOf(Blob); photoPosts.push(String(f.get("message"))); posts.push({ id: `${KAVIX_PAGE_ID}_p${posts.length + 1}`, message: String(f.get("message")) }); return json({ id: "anh1", post_id: posts.at(-1)!.id }); }
+      if (url.includes("published_posts")) return json({ data: posts });
+      return json({ id: KAVIX_PAGE_ID, name: "Kavix Việt Nam", access_token: "ma-trang" });
+    }));
+    const task = (await q<{ id: string }>("select id from kmc.tasks where workflow_id = 'W24' limit 1"))[0];
+    const calls: string[] = [];
+    const msg = "Sáng nay tổ thi công ở xưởng mới kéo xong tuyến tín hiệu tầng hầm. Mỗi đầu cáp đều được dán nhãn ngay lúc kéo, ghi số tuyến và vị trí tủ. Đến lúc nghiệm thu, giám sát chỉ cần đối chiếu sơ đồ là xong, không phải mở lại hộp nối nào. Thói quen nhỏ này tiết kiệm cả buổi chiều. Đọc bài đầy đủ ở đường dẫn kèm theo, cần hỏi thêm thì liên hệ KAVIX để được tư vấn kỹ thuật.";
+    const h = { orgId: org, task: { id: task?.id ?? null, input_json: {} }, db: <T,>(fn: (c: never) => Promise<T>) => withOrg(ctx("kmc_worker"), fn as never),
+      llm: async (a: { toolName: string; images?: unknown[] }) => { calls.push(a.toolName); return a.toolName === "photo_check" ? { mode: "real", output: { ok: false, issues: ["Ảnh hơi tối"], description: "Dây chuyền bọc cáp" } } : { mode: "real", output: { message: msg } }; } } as never;
+    const r = await a06Facebook(h);
+    expect(r.status).toBe("succeeded"); expect(calls).toEqual(["photo_check", "facebook_post"]);
+    const ap = (await q<{ id: string; status: string; scope: { photo_sha256: string } }>("select id, status, scope from kmc.approvals where action_type = 'publish_social' and status = 'pending'"));
+    expect(ap).toHaveLength(1); // AI chê ảnh → chờ CEO, không tự duyệt
+    const v = (await q<{ meta: { photo: { sha256: string; src_url: string; ai: { ok: boolean } } } }>("select meta from kmc.content_versions order by created_at desc limit 1"))[0];
+    expect(v.meta.photo).toMatchObject({ src_url: SRC, sha256: ap[0].scope.photo_sha256, ai: { ok: false } });
+    await decide(ap[0].id, "approved"); await due(); await dispatchOutbox(org);
+    expect(photoPosts).toHaveLength(1);
+    expect(photoPosts[0]).toBe(`${msg}\n\n👉 Đọc chi tiết: https://kavix.vn/anh-goc/\n📞 Hotline/Zalo: 0965 639 719`);
+    expect((await q("select status from kmc.publications where channel = 'facebook' order by created_at desc limit 1"))[0].status).toBe("published");
+    // Lần 2: ảnh gốc bị thay sau khi duyệt → không đăng ảnh khác.
+    await q("update kmc.org_settings set value = '{\"enabled\":false}' where key = 'fb_autopublish'");
+    const d = await draft(0, { message: msg.replace("Sáng nay", "Chiều qua").replace("tầng hầm", "khu kho").split(" ").reverse().join(" "), link: "https://kavix.vn/anh-2/", photo: { src_url: SRC, sha256: ap[0].scope.photo_sha256 } });
+    img = await sharp(img).flop().jpeg().toBuffer();
+    await decide(d.approvalId!, "approved"); await due(); await dispatchOutbox(org);
+    expect(photoPosts).toHaveLength(1);
+    expect((await q("select status from kmc.publications where content_item_id = $1", [d.itemId]))[0].status).not.toBe("published");
+    await set("social_photo", { enabled: false });
+  });
 });

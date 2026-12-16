@@ -16,12 +16,32 @@ import { notifyRoles } from "@/agents/ctx";
 import { appUrl } from "@/core/mailer";
 import { remember, recall, recordOutcome, memLine } from "./memory";
 import { sha256 } from "@/lib/util";
+import { checkClaims } from "@/v42/a01_guard";
 
 export interface Evidence { tool: string; status: "done" | "approval" | "human" | "duplicate" | "dry" | "refused"; detail: string; link?: string; rootId?: string; approvalId?: string; workflowId?: string }
 export interface ToolCtx {
   orgId: string; taskId: string; ownerUserId: string | null; actor: string; threadId?: string | null; dry?: boolean;
   db<T>(fn: (c: PoolClient) => Promise<T>): Promise<T>;
   evidence: Evidence[];
+  /** V4.2 (cờ a01_guard): claim kỹ thuật đã duyệt. Có giá trị → chặn công cụ chuyển lời suy rộng claim cho Agent/người/bộ nhớ. */
+  claimGuard?: string[] | null;
+}
+
+/** Công cụ đưa chữ của A01 ra ngoài (Agent, người, bộ nhớ) — kiểm claim TRƯỚC khi chạy, không sửa được sau khi đã giao. */
+const OUTWARD_TOOLS = new Set(["giao_viec", "chay_lai_viec", "giao_nguoi", "ghi_nho"]);
+function guardOutward(tools: AgentTool[], t: ToolCtx): AgentTool[] {
+  const claims = t.claimGuard;
+  if (!claims) return tools;
+  return tools.map((tool) => !OUTWARD_TOOLS.has(tool.name) ? tool : {
+    ...tool,
+    run: async (i: Record<string, unknown>) => {
+      const text = Object.values(i).filter((v) => typeof v === "string").join("\n");
+      const issues = checkClaims(text, claims);
+      if (!issues.length) return tool.run(i);
+      t.evidence.push({ tool: tool.name, status: "refused", detail: `Chặn (claim chưa duyệt): ${clip(issues[0].quote, 160)}` });
+      return { tu_choi: "Nội dung giao đi có câu suy rộng thông số/tiêu chuẩn chưa có claim đã duyệt. Sửa rồi gọi lại.", cau_sai: issues.map((x) => x.quote), cach_sua: issues[0].fix };
+    },
+  });
 }
 
 /** Quy trình Agent mà A01 được giao (workflow có sẵn; mô tả để Claude chọn đúng). */
@@ -74,7 +94,7 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
     return fn();
   };
 
-  return [
+  return guardOutward([
     /* ------------------------------ ĐỌC ------------------------------ */
     { name: "xem_quang_cao", description: "Số liệu quảng cáo thật Google + Facebook theo kỳ: chi, hiển thị, bấm, CTR, CPC, chuyển đổi/tin nhắn, lead CRM, lead đủ điều kiện, báo giá, đơn, doanh thu, so kỳ trước, trần chi, từng chiến dịch. Thêm chi_tiet=true để xem từ khóa, cụm từ tìm kiếm (Google), nhóm và mẫu quảng cáo (Facebook).",
       input_schema: S({ ky: str("hom-nay | hom-qua | 7-ngay | tuan-truoc | thang-nay | thang-truoc | 30-ngay"), tu: str("YYYY-MM-DD"), den: str("YYYY-MM-DD"), chi_tiet: { type: "boolean" } }),
@@ -257,7 +277,7 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
         ev({ tool: "danh_gia_quyet_dinh", status: "done", detail: `Đã ghi kết quả quyết định: ${clip(i.ket_qua, 160)}` });
         return { ok: true };
       })) },
-  ];
+  ], t);
 }
 
 async function adTool(c: PoolClient, t: ToolCtx, i: Record<string, unknown>, ev: (e: Evidence) => Evidence): Promise<unknown> {

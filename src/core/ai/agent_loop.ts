@@ -6,6 +6,7 @@ import { withOrg } from "@/lib/db";
 import { AppError } from "@/lib/util";
 import { assertWorthSpending } from "@/v3/value";
 import { v3Config } from "@/v3/config";
+import { gate, idemKey, linkReservation } from "@/rm/gate";
 import { costVnd, postJson, providerHeaders, providerUrl, thinkingFor, usageOf, ProviderRejected, aiMode, type Price } from "./gateway";
 
 export interface AgentTool {
@@ -35,12 +36,17 @@ export interface LoopInput {
   timeoutMs?: number;
   /** Tổng thời gian tối đa (mặc định 240 giây — việc chạy trong nhịp máy chủ 300 giây). Gần hết giờ → lượt kế tiếp buộc trả lời. */
   deadlineMs?: number;
+  /** V4.2: kiểm tra câu trả lời cuối bằng code. Có vấn đề → cho model sửa đúng các điểm đó, tối đa maxRevisions lượt (mặc định 1), không gọi công cụ. */
+  finalCheck?: (text: string) => { issues: string[]; request: string } | null;
+  maxRevisions?: number;
   /** Kiểm thử: thay cho lượt gọi API thật. */
   mockReply?: (turn: number, toolResults: { name: string; result: string }[]) => { text?: string; toolCalls?: { name: string; input: Record<string, unknown> }[] };
 }
 
 export interface ToolTrace { name: string; input: Record<string, unknown>; result: string; ok: boolean; ms: number }
-export interface LoopResult { text: string; turns: number; costVnd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; model: string; trace: ToolTrace[]; stop: "end" | "max_turns" | "budget" | "mock"; requestIds: string[] }
+export interface LoopResult { text: string; turns: number; costVnd: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; model: string; trace: ToolTrace[]; stop: "end" | "max_turns" | "budget" | "mock"; requestIds: string[];
+  /** V4.2: kết quả kiểm tra code (trước sửa / còn lại sau sửa). Không có finalCheck → undefined. */
+  guard?: { first: string[]; remaining: string[]; revisions: number } }
 
 type Block = { type: string; [k: string]: unknown };
 const MAX_RESULT = 12_000;
@@ -74,6 +80,18 @@ async function runTools(calls: { id: string; name: string; input: Record<string,
   return out;
 }
 
+/** Chạy finalCheck trên res.text; còn lượt sửa → trả lời nhắn sửa, hết lượt/không lỗi → null. Ghi kết quả vào res.guard. */
+function checkFinal(i: LoopInput, res: LoopResult): string | null {
+  if (!i.finalCheck) return null;
+  const g = i.finalCheck(res.text);
+  const issues = g?.issues ?? [];
+  if (!res.guard) res.guard = { first: issues, remaining: issues, revisions: 0 };
+  else res.guard.remaining = issues;
+  if (!issues.length || res.guard.revisions >= (i.maxRevisions ?? 1)) return null;
+  res.guard.revisions++;
+  return g!.request;
+}
+
 export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
   const trace: ToolTrace[] = [];
   const maxTurns = i.maxTurns ?? 8;
@@ -83,10 +101,16 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
   if (aiMode() !== "real" || i.mockReply) {
     if (aiMode() === "off" && !i.mockReply) throw new AppError("AI_OFF", "AI đang tắt");
     const results: { name: string; result: string }[] = [];
-    for (let turn = 1; turn <= maxTurns; turn++) {
+    let mockLimit = maxTurns;
+    for (let turn = 1; turn <= mockLimit; turn++) {
       const r = i.mockReply ? i.mockReply(turn, results) : { text: `[MÔ PHỎNG] ${i.request.slice(0, 200)}` };
       res.turns = turn;
-      if (!r.toolCalls?.length) { res.text = r.text ?? ""; res.stop = "mock"; return res; }
+      if (!r.toolCalls?.length) {
+        res.text = r.text ?? "";
+        const fix = checkFinal(i, res);
+        if (fix) { results.push({ name: "__kiem_tra_tu_dong", result: fix }); if (turn === mockLimit) mockLimit++; continue; }
+        res.stop = "mock"; return res;
+      }
       const blocks = await runTools(r.toolCalls.map((c, k) => ({ id: `m${turn}_${k}`, ...c })), i.tools, trace);
       blocks.forEach((b, k) => results.push({ name: r.toolCalls![k].name, result: String(b.content) }));
     }
@@ -108,7 +132,11 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
 
   const started = Date.now();
   const deadline = i.deadlineMs ?? 240_000;
-  for (let turn = 1; turn <= maxTurns; turn++) {
+  let limit = maxTurns;
+  let textOnly = false;
+  /** Lượt bị cắt cụt (max_tokens) mà chưa có chữ → 1 lượt cứu: không suy nghĩ mở rộng, không công cụ (lỗi R04 thi lại 16/12: câu trả lời rỗng). */
+  let noThink = false;
+  for (let turn = 1; turn <= limit; turn++) {
     res.turns = turn;
     // Ước chi lượt này (đầu vào tính theo giá thường cho chắc) → giữ chỗ ngân sách trước khi gọi.
     const inTok = estTokens(JSON.stringify(messages)) + estTokens(i.system) + estTokens(JSON.stringify(tools));
@@ -127,16 +155,20 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
     }
     // Cổng giá trị V3 (trần tháng của vị trí, trần tiền tự đánh giá) — cùng luật với mọi lượt gọi AI khác.
     await withOrg({ orgId: i.orgId, actor: `agent:${i.agentId}` }, async (c) => assertWorthSpending(c, await v3Config(c), i.agentId, i.purpose, i.taskId, est));
+    // AI Resource Manager: đánh giá một lần ở lượt đầu (cả vòng là một việc). SHADOW chỉ ghi; ENFORCE hoãn/chặn trước khi giữ chỗ.
+    const rm = turn === 1 ? await gate({ orgId: i.orgId, agentId: i.agentId, purpose: i.purpose, taskId: i.taskId ?? null, provider: i.provider, model: i.model, kind: "text",
+      estCostVnd: Math.min(i.maxCostVnd, est * maxTurns), idempotencyKey: idemKey("loop", i.agentId, i.purpose, i.taskId ?? null, i.request.slice(0, 500)) }) : null;
     const rid: string = await withOrg({ orgId: i.orgId, actor: `agent:${i.agentId}` }, async (c) =>
-      (await c.query("select kmc.reserve_budget_v2($1, '{}', $2, null) as id", [["ai:day", "ai:month", `ai:agent:${i.agentId}:day`], est])).rows[0].id);
+      (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [["ai:day", "ai:month", `ai:agent:${i.agentId}:day`], rm?.extraScopes ?? [], est])).rows[0].id);
+    if (rm) await linkReservation(i.orgId, rm.id, rid);
     const t0 = Date.now();
     let resp: { json: unknown; requestId: string | null };
     try {
       // Lượt cuối: buộc trả lời bằng chữ (không gọi thêm công cụ) để luôn có câu trả lời cho CEO.
       const elapsed = Date.now() - started;
-      const last = forceFinal || turn === maxTurns || elapsed > deadline * 0.7;
+      const last = forceFinal || textOnly || turn === limit || elapsed > deadline * 0.7;
       resp = await postJson(providerUrl(i.provider, "/v1/messages"), providerHeaders(i.provider), {
-        model: i.model, max_tokens: outCap, system, tools, messages, ...(forceFinal && /opus-5-5/.test(i.model) ? { output_config: { effort: "low" } } : thinkingFor(i.model, (i.deep ?? false) && !forceFinal)),
+        model: i.model, max_tokens: outCap, system, tools, messages, ...((forceFinal || noThink) && /opus-5-5/.test(i.model) ? { output_config: { effort: "low" } } : thinkingFor(i.model, (i.deep ?? false) && !forceFinal && !noThink)),
         ...(last ? { tool_choice: { type: "none" } } : {}),
       }, Math.max(30_000, Math.min(i.timeoutMs ?? 170_000, deadline + 60_000 - elapsed)));
     } catch (e) {
@@ -155,10 +187,23 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
     const content = r.content ?? [];
     const text = content.filter((b) => b.type === "text").map((b) => String(b.text ?? "")).join("\n").trim();
     const calls = content.filter((b) => b.type === "tool_use").map((b) => ({ id: String(b.id), name: String(b.name), input: (b.input ?? {}) as Record<string, unknown> }));
+    if (r.stop_reason === "max_tokens" && !text && !noThink) {
+      // Bỏ khối bị cắt (thường là suy nghĩ/công cụ dở dang), hỏi lại cùng hội thoại: chỉ trả lời bằng chữ.
+      noThink = true; textOnly = true;
+      if (turn === limit) limit++;
+      continue;
+    }
     if (r.stop_reason !== "tool_use" || !calls.length) {
       res.text = text;
       res.stop = "end";
-      return res;
+      const fix = r.stop_reason === "max_tokens" ? null : checkFinal(i, res);
+      if (!fix) return res;
+      // Sửa có giới hạn: 1 lượt chữ, không công cụ; giữ câu trả lời cũ nếu lượt sửa bị chặn ngân sách.
+      messages.push({ role: "assistant", content: content.filter((b) => b.type === "text" || b.type === "thinking" || b.type === "redacted_thinking") });
+      messages.push({ role: "user", content: [{ type: "text", text: fix }] });
+      textOnly = true;
+      if (turn === limit) limit++;
+      continue;
     }
     messages.push({ role: "assistant", content });
     const results = await runTools(calls, i.tools, trace);

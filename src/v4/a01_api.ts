@@ -7,6 +7,7 @@ import { z } from "zod";
 import { withOrg } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { killSwitchActive } from "@/core/control";
+import { gate } from "@/rm/gate";
 import { a01Tools, type Evidence } from "@/v32/tools";
 import type { AgentTool } from "@/core/ai/agent_loop";
 import { createWorkItem, transition, NewWorkItem, STATES, TRANSITIONS, needsIndependentReview, type State } from "./workitems";
@@ -132,6 +133,16 @@ export async function runTool(orgId: string, name: string, call: z.infer<typeof 
     // Lệnh hành động bị cổng thứ tự từ chối: ghi nhật ký để A02 thấy cổng hoạt động.
     if ("gate" in pre) await audit({ orgId, actor: ACTOR }, "v4.a01.tool", "paperclip_run", call.run_id, "error", { tool: name, issue_id: call.issue_id ?? null, error: pre.stop, cong_thu_tu: "tu_choi" });
     return { ok: false, error: pre.stop, evidence };
+  }
+  // AI Resource Manager: phiên A01 dùng chung quota Claude Max với CEO. Đánh giá ở lượt công cụ đầu tiên của phiên.
+  // SHADOW chỉ ghi; ENFORCE nhóm "max" → hoãn phiên nền (A01 kết thúc lượt, Paperclip chạy lại sau).
+  if (pre.seq === 1) {
+    try {
+      await gate({ orgId, agentId: "A01", purpose: "a01_session", taskId: pre.session!.id, provider: "anthropic", model: null, kind: "session", estCostVnd: 0,
+        idempotencyKey: `a01:${call.run_id}`, weight: "heavy" }, ACTOR);
+    } catch (e) {
+      return { ok: false, error: `Tạm hoãn phiên theo Resource Manager — hãy gọi ket_thuc_luot ngay, không làm tiếp. ${(e as Error).message}`.slice(0, 500), evidence };
+    }
   }
   const tool = toolsFor(orgId, pre.session!, evidence).find((t) => t.name === name);
   if (!tool) return { ok: false, error: `Không có công cụ ${name}`, evidence };

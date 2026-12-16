@@ -42,3 +42,12 @@
 3. CEO duyệt áp migration 0055 + đưa code lên production.
 4. Tạo tài khoản KMC cho 2 Sales (hiện production chỉ có CEO).
 5. Chạy bài thử từ điện thoại (mục 5 yêu cầu CEO). Chỉ đánh dấu hoàn tất khi đạt.
+
+## 5. Cầu nối tự host thay ZaChat (16/12/2026, D41-17)
+- CEO chọn bản fork ZaloCRM (MIT) chạy trên VPS Kavix, repo riêng tư `kavix-zalo-bridge` (tài liệu sửa đổi: `KAVIX-BRIDGE.md` trong repo đó).
+- KMC: nhà cung cấp `zalocrm` (`src/v41/zalo/zalocrm.ts`), migration `0111_zalo_bridge` (+ `db/rollback/0111_down.sql`): thêm giá trị provider, mã lượt quét `link_session_id`, trạng thái quét `link_state`.
+- Luồng kết nối: quản trị viên bấm "Kết nối Zalo" → KMC xin QR từ cầu nối cho đúng số được cấp → QR hiện ngay trên `/sales/zalo` (trang tự cập nhật 4 giây, không lưu ảnh QR) → Sales quét bằng Zalo trên điện thoại công việc → cầu nối tra số bằng chính nick vừa quét; KMC tra lại lần nữa → khớp mới gán. Sai nick → hủy phiên bên cầu nối, không lưu dữ liệu nick đó. QR đổi tối đa 5 lượt (~8 phút).
+- Thu hồi trong KMC → gọi cầu nối hủy phiên Zalo. Webhook ký HMAC `ts.body` (`X-Bridge-Signature`), cầu nối gửi lại tới khi KMC nhận (outbox). Tệp tải qua cầu nối bằng khóa, chỉ đường dẫn `/api/bridge/files/…`.
+- Biến môi trường KMC: `ZALO_PROVIDER=zalocrm`, `ZALOCRM_URL`, `ZALOCRM_API_KEY`, `ZALOCRM_WEBHOOK_SECRET`.
+- Kiểm thử mô phỏng: `tests/zalo_bridge.test.ts` 9/9 (bộ kết nối thật + cầu nối giả); repo cầu nối `npm test` 15/15 (Postgres thật + zca-js giả). Toàn bộ KMC 691 test đạt.
+- Còn thiếu để chạy thật: repo GitHub, cài Docker + cầu nối trên VPS (CEO chạy lệnh), tên miền HTTPS cho cầu nối, biến môi trường Vercel, CEO duyệt áp 0111 + production, tài khoản 2 Sales, bài thử từ điện thoại.
