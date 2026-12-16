@@ -133,6 +133,8 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
   const deadline = i.deadlineMs ?? 240_000;
   let limit = maxTurns;
   let textOnly = false;
+  /** Lượt bị cắt cụt (max_tokens) mà chưa có chữ → 1 lượt cứu: không suy nghĩ mở rộng, không công cụ (lỗi R04 thi lại 16/12: câu trả lời rỗng). */
+  let noThink = false;
   for (let turn = 1; turn <= limit; turn++) {
     res.turns = turn;
     // Ước chi lượt này (đầu vào tính theo giá thường cho chắc) → giữ chỗ ngân sách trước khi gọi.
@@ -161,7 +163,7 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
       const elapsed = Date.now() - started;
       const last = forceFinal || textOnly || turn === limit || elapsed > deadline * 0.7;
       resp = await postJson(providerUrl(i.provider, "/v1/messages"), providerHeaders(i.provider), {
-        model: i.model, max_tokens: outCap, system, tools, messages, ...(forceFinal && /opus-5-5/.test(i.model) ? { output_config: { effort: "low" } } : thinkingFor(i.model, (i.deep ?? false) && !forceFinal)),
+        model: i.model, max_tokens: outCap, system, tools, messages, ...((forceFinal || noThink) && /opus-5-5/.test(i.model) ? { output_config: { effort: "low" } } : thinkingFor(i.model, (i.deep ?? false) && !forceFinal && !noThink)),
         ...(last ? { tool_choice: { type: "none" } } : {}),
       }, Math.max(30_000, Math.min(i.timeoutMs ?? 170_000, deadline + 60_000 - elapsed)));
     } catch (e) {
@@ -180,6 +182,12 @@ export async function runAgentLoop(i: LoopInput): Promise<LoopResult> {
     const content = r.content ?? [];
     const text = content.filter((b) => b.type === "text").map((b) => String(b.text ?? "")).join("\n").trim();
     const calls = content.filter((b) => b.type === "tool_use").map((b) => ({ id: String(b.id), name: String(b.name), input: (b.input ?? {}) as Record<string, unknown> }));
+    if (r.stop_reason === "max_tokens" && !text && !noThink) {
+      // Bỏ khối bị cắt (thường là suy nghĩ/công cụ dở dang), hỏi lại cùng hội thoại: chỉ trả lời bằng chữ.
+      noThink = true; textOnly = true;
+      if (turn === limit) limit++;
+      continue;
+    }
     if (r.stop_reason !== "tool_use" || !calls.length) {
       res.text = text;
       res.stop = "end";
