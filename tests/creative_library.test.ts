@@ -6,7 +6,8 @@ import { computeBacklog, previewBatch } from "@/creative/backlog";
 import { deriveRules } from "@/creative/learning";
 import { SKILLS, skillsFor, skillVersions } from "@/creative/skills";
 import { providerSize, safeBackgroundPrompt, imageProviderStatus } from "@/creative/providers";
-import { CREATIVE_DEFAULTS, usableImageProvider } from "@/creative/settings";
+import { CREATIVE_DEFAULTS, usableImageProvider, providerDailyMax } from "@/creative/settings";
+import { bgOk } from "@/creative/bg_check";
 import { finalizeReview, GptReview, isVague } from "@/creative/review";
 import { buildDoc } from "@/creative/templates";
 import { DesignDoc } from "@/creative/types";
@@ -129,6 +130,28 @@ describe("V4.3 skills + adapter ảnh AI", () => {
     delete process.env.OPENAI_API_KEY;
     expect(imageProviderStatus(s, "generate").reasons.join(" ")).toMatch(/OPENAI_API_KEY/);
     expect(imageProviderStatus(CREATIVE_DEFAULTS, "generate").ready).toBe(false);
+  });
+  it("CEO 16/12: Gemini tối đa 3 lượt/ngày; GPT được ưu tiên trước Gemini; hết lượt → không gọi", () => {
+    expect(providerDailyMax({ id: "gemini" })).toBe(3);
+    expect(providerDailyMax({ id: "gemini", max_per_day: 1 })).toBe(1);
+    expect(providerDailyMax({ id: "openai" })).toBeNull();
+    const pv = (id: "openai" | "gemini") => ({ id, enabled: true, model: `${id}-img`, price_vnd_per_image: 1400, price_verified_by: "user:ceo", price_verified_at: "2026-12-16" });
+    const s = { ...CREATIVE_DEFAULTS, enabled: true, ai_generation: true, image_providers: [pv("openai"), pv("gemini")] };
+    process.env.GEMINI_API_KEY = "test-gemini"; process.env.OPENAI_API_KEY = "test-openai";
+    try {
+      expect(imageProviderStatus(s, "generate").provider?.id).toBe("openai");
+      delete process.env.OPENAI_API_KEY;                                     // GPT chưa có khóa → Gemini
+      expect(imageProviderStatus(s, "generate", { gemini: 2 }).provider?.id).toBe("gemini");
+      const full = imageProviderStatus(s, "generate", { gemini: 3 });
+      expect(full.ready).toBe(false);
+      expect(full.reasons.join(" ")).toMatch(/Hết lượt hôm nay \(gemini 3\/3\)/);
+    } finally { delete process.env.GEMINI_API_KEY; delete process.env.OPENAI_API_KEY; }
+  });
+  it("ảnh nền: có chữ in sẵn / là tài liệu / không phải cảnh thoáng → không dùng", () => {
+    expect(bgOk({ has_printed_text: false, is_document: false, clean_scene: true })).toBe(true);
+    expect(bgOk({ has_printed_text: true, is_document: false, clean_scene: true })).toBe(false);
+    expect(bgOk({ has_printed_text: false, is_document: true, clean_scene: true })).toBe(false);
+    expect(bgOk({ has_printed_text: false, is_document: false, clean_scene: false })).toBe(false);
   });
   it("kích thước gửi nhà cung cấp: bội 16, giữ tỉ lệ, ≥ 655.360 điểm ảnh; prompt nền không chữ/sản phẩm", () => {
     for (const [w, h] of [[1080, 1350], [1200, 628], [1080, 1920], [800, 600]]) {

@@ -24,3 +24,9 @@ Cập nhật: 16/12/2026. Branch `claude/project-thread-pwvp65`. KHÔNG deploy, 
 3. `SUPABASE_SERVICE_ROLE_KEY` trên Vercel (nếu muốn lưu ảnh ra Storage).
 4. Duyệt bảng màu chính thức; tải ảnh sản phẩm gốc nền đồng màu cho từng SKU.
 5. Sau đó: chạy benchmark live có giới hạn chi phí.
+
+## P10 (16/12 23:15) — sau chạy thử thật
+- Bước 3 xong: Gemini `gemini-nano-banana-2.1`, 1.400 đ/ảnh, cờ Tạo ảnh AI bật, `GEMINI_API_KEY` trên Vercel (CEO tự thêm).
+- Chạy thử 1 ảnh F120-KV15S2LZ: A13 Haiku 56 đ; nền chọn trúng trang catalog có chữ → D43-16. Nhãn Designer hiển thị sai "A13 chưa chọn model" (A13 đi theo tuyến bậc model_routes) → sửa, dùng `agentModelLabel`.
+- Trần Gemini 3 lượt/ngày (D43-15), ô "lượt/ngày" + "hôm nay x/3" ở tab Tài nguyên thương hiệu.
+- Test: 705 pass / 4 skip; thêm 4 test (trần Gemini trên DB, chọn GPT trước, quy tắc nền, kiểm nền A13).
