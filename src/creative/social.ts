@@ -14,28 +14,33 @@ import type { CheckResult } from "./checks";
 
 /** Ảnh Studio gắn vào phiên bản bài (content_versions.meta.photo). sha256 là của tệp render đã được A14 duyệt. */
 export interface CreativePhotoMeta {
-  kind: "creative"; asset_id: string; doc_id: string; sha256: string; width: number; height: number; sku: string;
+  kind: "creative"; asset_id: string; doc_id: string; sha256: string; width: number; height: number; sku: string | null;
   ai: { ok: boolean; issues: string[]; description: string } | null;
 }
 
-export async function creativePhotoForArticle(orgId: string, art: { title: string; text: string }, o: { actor?: string; mock?: (checks: CheckResult) => GptReviewT } = {}):
+/** channel facebook: bắt buộc có ảnh gốc SKU (bài đã có ảnh kavix.vn làm dự phòng). website: ảnh đại diện 1200×628, không bắt buộc SKU
+    (bài chung → thiết kế từ ảnh nền thật đã kiểm + thương hiệu, không vẽ sản phẩm). */
+export async function creativePhotoForArticle(orgId: string, art: { title: string; text: string }, o: { actor?: string; channel?: "facebook" | "website"; mock?: (checks: CheckResult) => GptReviewT } = {}):
   Promise<{ meta: CreativePhotoMeta | null; note?: string; cost_vnd: number }> {
-  const actor = o.actor ?? "agent:A06";
+  const channel = o.channel ?? "facebook";
+  const needProduct = channel === "facebook";
+  const actor = o.actor ?? (channel === "facebook" ? "agent:A06" : "agent:A01");
   const ctx = { orgId, actor, role: "kmc_worker" as const };
   const pre = await withOrg(ctx, async (c) => {
     const s = await creativeSettings(c);
     if (!s.enabled || !s.social_posts) return { skip: "off" as const };
-    const r = await loadDesignContext(c, { request: art.title, mode: "from_article", article: art.text, channel: "facebook", settings: s });
-    if (!r.ok) return { skip: `Bài nhắc nhiều mã sản phẩm (${r.needs_input.options.length}) — không đoán SKU` };
+    const r = await loadDesignContext(c, { request: art.title, mode: "from_article", article: art.text, channel, settings: s });
+    if (!r.ok) return needProduct ? { skip: `Bài nhắc nhiều mã sản phẩm (${r.needs_input.options.length}) — không đoán SKU` } : { sku: null };
+    if (!needProduct) return { sku: r.ctx.photo?.approved ? r.ctx.sku : null };
     if (!r.ctx.sku) return { skip: "Bài không gắn mã sản phẩm cụ thể" };
     if (!r.ctx.photo?.approved) return { skip: `Chưa có ảnh gốc đã duyệt cho ${r.ctx.sku}` };
     return { sku: r.ctx.sku };
   });
   if ("skip" in pre) return { meta: null, note: pre.skip === "off" ? undefined : `Ảnh Studio: ${pre.skip} — dùng ảnh của bài`, cost_vnd: 0 };
-  const sku = pre.sku!;
+  const sku = pre.sku ?? null;
   let cost = 0;
   try {
-    const d = await startDesign(ctx, { request: `Ảnh bài Facebook: ${art.title}`.slice(0, 400), mode: "from_article", sku, channel: "facebook", article: art.text.slice(0, 6000), format: "1080x1350" });
+    const d = await startDesign(ctx, { request: `${channel === "facebook" ? "Ảnh bài Facebook" : "Ảnh đại diện bài website"}: ${art.title}`.slice(0, 400), mode: "from_article", sku, channel, article: art.text.slice(0, 6000), noProduct: !sku, format: channel === "facebook" ? "1080x1350" : "1200x628" });
     cost += d.cost_vnd;
     const first = d.designs[0];
     if (d.status !== "created" || !first) return { meta: null, note: "Ảnh Studio: chưa dựng được — dùng ảnh của bài", cost_vnd: cost };
@@ -66,4 +71,37 @@ export async function creativePhotoJpeg(c: PoolClient, meta: { asset_id: string;
   if (!a.approved || a.review_status !== "approved" || a.status === "archived") throw new Error("Ảnh Studio không còn ở trạng thái đã duyệt — không đăng");
   const b = await getBytes(c, a);
   return sharp(b).flatten({ background: "#ffffff" }).jpeg({ quality: 90, chromaSubsampling: "4:4:4" }).toBuffer();
+}
+
+/** Ảnh đại diện bài website (CEO 16/12/2026 23:47). Ưu tiên ảnh Studio người đã gắn cho bài (kênh website); chưa có → A13 dựng 1200×628, A14 duyệt.
+    Cờ creative_studio.social_posts tắt → không làm gì (rollback). Lỗi → trả lý do, KHÔNG chặn đăng bài. */
+export async function websiteFeaturedImage(orgId: string, item: { id: string; title: string; text: string }, o: { mock?: (checks: CheckResult) => GptReviewT } = {}):
+  Promise<{ img: { jpeg: Buffer; sha256: string; alt: string; asset_id: string; generated: boolean } | null; note?: string; cost_vnd: number }> {
+  const ctx = { orgId, actor: "agent:A01", role: "kmc_worker" as const };
+  const linked = await withOrg(ctx, async (c) => {
+    const s = await creativeSettings(c);
+    if (!s.enabled || !s.social_posts) return "off" as const;
+    return (await c.query(
+      `select m.id, m.sha256, m.title from kmc.creative_asset_links l join kmc.media_assets m on m.id = l.asset_id
+        where l.content_item_id = $1 and l.channel = 'website' and m.approved and m.review_status = 'approved' and m.status <> 'archived'
+        order by l.linked_at desc limit 1`, [item.id])).rows[0] as { id: string; sha256: string; title: string | null } | undefined ?? null;
+  });
+  if (linked === "off") return { img: null, cost_vnd: 0 };
+  let cost = 0;
+  let pick = linked ? { asset_id: linked.id, sha256: linked.sha256, generated: false } : null;
+  if (!pick) {
+    const r = await creativePhotoForArticle(orgId, { title: item.title, text: item.text }, { channel: "website", mock: o.mock });
+    cost += r.cost_vnd;
+    if (!r.meta) return { img: null, note: r.note ?? "Ảnh Studio: không dựng được", cost_vnd: cost };
+    const meta = r.meta;
+    const err = await withOrg(ctx, (c) => linkCreativePhoto(c, orgId, meta, item.id, "website"));
+    if (err) return { img: null, note: `Ảnh Studio: không gắn được vào bài (${err})`, cost_vnd: cost };
+    pick = { asset_id: meta.asset_id, sha256: meta.sha256, generated: true };
+  }
+  try {
+    const jpeg = await withOrg(ctx, (c) => creativePhotoJpeg(c, pick!));
+    return { img: { ...pick, jpeg, alt: item.title.slice(0, 200) }, cost_vnd: cost };
+  } catch (e) {
+    return { img: null, note: (e as Error).message.slice(0, 200), cost_vnd: cost };
+  }
 }

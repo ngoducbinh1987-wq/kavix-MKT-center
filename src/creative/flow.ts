@@ -30,7 +30,7 @@ export function parseFormat(f: string): { w: number; h: number } {
 }
 
 export interface StartInput {
-  request: string; mode: Mode; sku?: string | null; channel?: string | null; article?: string | null;
+  request: string; mode: Mode; sku?: string | null; channel?: string | null; article?: string | null; noProduct?: boolean;
   format: string; concepts?: "best" | "all" | number; contentItemId?: string | null; batchId?: string | null;
 }
 export interface StartResult {
@@ -49,7 +49,7 @@ export async function startDesign(ctx: Ctx, i: StartInput, o: { settings?: Creat
   if (!s.enabled) throw new AppError("CREATIVE_OFF", "Creative Studio đang tắt — bật ở tab Tài nguyên thương hiệu > Cờ tính năng");
   // Ảnh nền thật phải qua kiểm "không chữ in sẵn" (A13 nhìn ảnh, 1 lần/tư liệu, có cache). Lỗi kiểm → không dùng nền thật (an toàn).
   const bgc = await ensureBackgroundsChecked(ctx.orgId, s).catch(() => ({ cost_vnd: 0 }));
-  const loaded = await withOrg(ctx, (c) => loadDesignContext(c, { request: i.request, mode: i.mode, sku: i.sku ?? null, channel: i.channel ?? null, article: i.article ?? null, settings: s }));
+  const loaded = await withOrg(ctx, (c) => loadDesignContext(c, { request: i.request, mode: i.mode, sku: i.sku ?? null, channel: i.channel ?? null, article: i.article ?? null, noProduct: i.noProduct, settings: s }));
   if (!loaded.ok) {
     const briefId = await withOrg(ctx, async (c) => (await c.query(
       "insert into kmc.creative_briefs (org_id, mode, request, status, needs_input, channel, content_item_id) values ($1,$2,$3,'needs_input',$4,$5,$6) returning id",
