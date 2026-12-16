@@ -581,7 +581,9 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
         if (batchOn) await gate({ orgId: input.orgId, agentId: input.config.agent_id, purpose: input.toolName, taskId: input.taskId, provider: route.provider, model: route.model,
           kind: "text", estCostVnd: estimate(startTokens), idempotencyKey: `batch:${rh}`, batch: true });
         const queued = batchOn && await withOrg(ctx, async (c) => {
-          const fails = (await c.query("select error from kmc.llm_batch_items where request_hash = $1 and status = 'failed' and created_at > now() - interval '1 day'", [rh])).rows as { error: string | null }[];
+          // Lô không nộp được vì hết hạn mức (BUDGET_…) không phải lỗi của Batch: không tính, để không rơi xuống gọi đồng bộ.
+          const fails = ((await c.query("select error from kmc.llm_batch_items where request_hash = $1 and status = 'failed' and created_at > now() - interval '1 day'", [rh])).rows as { error: string | null }[])
+            .filter((f) => !/^(BUDGET_|RESERVATION_)/.test(f.error ?? ""));
           const cut = fails.filter((f) => /^OUTPUT_TRUNCATED/.test(f.error ?? "")).length;
           if (fails.length > cut) return false; // batch failed recently for another reason → synchronous call (still bound by the sync limit below)
           // Bản batch bị cắt cụt ở trần token: gọi đồng bộ cùng trần sẽ bị cắt lại hoặc quá thời gian chờ (sự cố A04 15/12/2026).
@@ -590,6 +592,11 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
           if (cut && (cut > 1 || cap <= startTokens || estimate(cap) > input.maxCostVnd - spent)) {
             throw new AppError("OUTPUT_TRUNCATED", `Kết quả Batch bị cắt cụt ${cut} lần (trần ${cut > 1 ? cap : startTokens} token) — không gọi đồng bộ vì sẽ quá thời gian chờ. Cần rút gọn yêu cầu hoặc người xử lý.`);
           }
+          // Kiểm hạn mức trước khi xếp lô (giữ chỗ thử rồi hoàn ngay): thiếu hạn mức thì báo đúng lỗi ngân sách như lượt gọi thường
+          // (hết hạn mức ngày → tự chạy lại sau 0 giờ), thay vì để lô bị từ chối lúc nộp.
+          await c.query("savepoint kmc_batch_budget");
+          await c.query("select kmc.reserve_budget_v2($1, '{}', $2, null)", [["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], estimate(cap)]);
+          await c.query("rollback to savepoint kmc_batch_budget");
           await c.query(
             `insert into kmc.llm_batch_items (org_id, request_hash, task_id, campaign_id, agent_id, purpose, provider, model, tier, params, est_cost_vnd, cache_ttl_hours)
              values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict do nothing`,
