@@ -8,6 +8,7 @@ import { careSegment, careInterval, chooseChannel, SEGMENT_VI, MODE_VI, ZALO_VI,
 import { careSettings } from "./care/engine";
 import { STAGE_LABEL } from "@/core/leads";
 import { rescoreLeads } from "@/core/engine/engine";
+import { stageGroup, stageDetail } from "./screen";
 
 export const POTENTIAL_VI: Record<string, string> = { cao: "Cao", trung_binh: "Trung bình", thap: "Thấp" };
 /** Loại khách (leads.segment). 'nha_thau' = phân loại tự động chưa tách PCCC/M&E; Sales chọn lại cho đúng. */
@@ -158,7 +159,53 @@ export async function unmergeLead(c: PoolClient, v: Viewer, secondaryId: string)
   await ev(c, v, s.merged_into, "note", `Bỏ gộp hồ sơ ${secondaryId} (hội thoại đã chuyển giữ ở hồ sơ này, Sales gắn lại nếu cần)`);
 }
 
-export interface TimelineItem { at: Date; kind: "message" | "event" | "quote" | "order" | "care"; channel?: string; dir?: "in" | "out"; title: string; body?: string | null; status?: string | null; who?: string | null }
+export interface TimelineItem { at: Date; kind: "message" | "event" | "quote" | "order" | "care"; channel?: string; dir?: "in" | "out"; title: string; body?: string | null; status?: string | null; statusVi?: string | null; who?: string | null }
+
+/* Nhãn lịch sử dễ hiểu cho Sales (CRM V2, 17/12/2026): không hiện mã sự kiện tiếng Anh, mã ID nội bộ hay mã tác nhân hệ thống.
+   Dữ liệu gốc trong lead_events/audit giữ nguyên; chỉ đổi cách hiển thị (thuần, 0 đ, không gọi AI). */
+export const EVENT_VI: Record<string, string> = {
+  created: "Tạo hồ sơ khách", assigned: "Đã phân công Sales", note: "Ghi chú", rfq: "Khách yêu cầu báo giá", contact: "Liên hệ ngoài hệ thống",
+  order_confirmed: "Xác nhận đơn hàng", opt_out: "Khách từ chối liên hệ", stage_change: "Đổi giai đoạn",
+};
+export const QUOTE_ST_VI: Record<string, string> = {
+  draft: "Bản nháp", pending_approval: "Chờ duyệt", approved: "Đã duyệt", sent: "Đã gửi khách", accepted: "Khách đồng ý", rejected: "Khách từ chối", expired: "Hết hiệu lực", superseded: "Đã thay bằng báo giá mới",
+};
+export const ORDER_ST_VI: Record<string, string> = { pending: "Chờ xác nhận", confirmed: "Đã xác nhận", cancelled: "Đã hủy" };
+export const CARE_ST_VI: Record<string, string> = { open: "Đang chờ Sales", pending_approval: "Tin chờ duyệt", queued: "Đang gửi", sent: "Đã gửi", done: "Đã chăm sóc", skipped: "Bỏ qua", blocked: "Không gửi được", cancelled: "Đã hủy" };
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+/** Người/tác nhân dễ hiểu: "user:<id>" → tên nhân viên; "system:sla" → "Hệ thống nhắc hạn"… */
+export function actorVi(actor: string | null | undefined, names: Map<string, string>): string | null {
+  if (!actor) return null;
+  const [kind, rest = ""] = String(actor).split(":", 2);
+  if (kind === "user") return names.get(rest.toLowerCase()) ?? "Nhân viên";
+  if (kind === "webhook") return rest === "meta" || rest.startsWith("meta") ? "Facebook" : rest.includes("zalo") ? "Zalo" : "Form website";
+  if (kind === "agent") return "AI Marketing";
+  if (kind === "system") return ({ sla: "Hệ thống nhắc hạn", routing: "Hệ thống phân công", outbox: "Hệ thống gửi tin", care: "Hệ thống chăm sóc" } as Record<string, string>)[rest] ?? "Hệ thống";
+  return actor === "unknown" ? null : "Hệ thống";
+}
+/** Thay mã ID trong ghi chú bằng tên (nhân viên/khách); mã không tra được → "(hồ sơ nội bộ)". "<id> — lý do" → "<tên> — lý do". */
+export function humanizeNote(note: string | null | undefined, names: Map<string, string>): string | null {
+  if (!note) return note ?? null;
+  return note.replace(UUID_RE, (id) => names.get(id.toLowerCase()) ?? "(hồ sơ nội bộ)");
+}
+/** Tiêu đề một sự kiện CRM theo loại + ngữ cảnh (nhắc hạn SLA, giai đoạn mới). */
+export function eventTitle(e: { event_type: string; to_stage?: string | null; actor?: string | null }): string {
+  if (e.event_type === "stage_change" || (e.event_type === "assigned" && e.to_stage && e.to_stage !== "assigned"))
+    return e.to_stage ? `Giai đoạn → ${STAGE_LABEL[e.to_stage] ?? "khác"}` : EVENT_VI.stage_change;
+  if (e.event_type === "note" && e.actor === "system:sla") return "Nhắc chăm sóc quá hạn";
+  if (e.event_type === "note" && e.actor === "system:routing") return "Lý do phân công";
+  return EVENT_VI[e.event_type] ?? "Cập nhật hồ sơ";
+}
+async function nameMap(c: PoolClient, texts: (string | null | undefined)[]) {
+  const ids = [...new Set(texts.flatMap((t) => (t ? t.match(UUID_RE) ?? [] : [])).map((x) => x.toLowerCase()))];
+  const names = new Map<string, string>();
+  if (!ids.length) return names;
+  const rows = (await c.query(
+    `select id::text, full_name n from kmc.users where id = any($1::uuid[])
+     union all select id::text, coalesce(contact_name, 'hồ sơ khách') from kmc.leads where id = any($1::uuid[])`, [ids])).rows;
+  for (const r of rows) names.set(r.id, r.n);
+  return names;
+}
 
 /** Lịch sử thống nhất: tin Messenger/Zalo (theo quyền xem Zalo), sự kiện CRM, báo giá, đơn, việc chăm sóc — của hồ sơ và các hồ sơ gộp vào. */
 export async function timeline(c: PoolClient, leadId: string, zaloAll: boolean, userId: string, limit = 150): Promise<TimelineItem[]> {
@@ -175,15 +222,15 @@ export async function timeline(c: PoolClient, leadId: string, zaloAll: boolean, 
   const orders = (await c.query("select coalesce(confirmed_at, created_at) at, order_ref, status, actual_revenue from kmc.orders where lead_id = any($1)", [ids])).rows;
   const care = (await c.query("select coalesce(done_at, created_at) at, title, status, channel, result, body from kmc.care_tasks where lead_id = any($1) order by created_at desc limit 50", [ids])).rows;
   const fmt = (n: unknown) => (n == null ? "chưa xác định" : `${Number(n).toLocaleString("vi-VN")} đ`);
+  const names = await nameMap(c, [...evs.map((e) => e.note), ...evs.map((e) => (String(e.actor).startsWith("user:") ? String(e.actor).slice(5) : null))]);
   const out: TimelineItem[] = [
     ...msgs.map((m) => ({ at: m.at, kind: "message" as const, channel: m.channel, dir: m.direction, status: m.status, body: m.body,
       title: m.direction === "in" ? `Khách nhắn (${m.channel === "zalo" ? "Zalo" : "Messenger"})` : `${m.author_kind === "sales_ai" ? "Sales AI" : m.channel === "zalo" ? `Sales ${m.owner ?? ""}`.trim() : "Kavix"} nhắn (${m.channel === "zalo" ? "Zalo" : "Messenger"})`,
       who: m.owner })),
-    ...evs.map((e) => ({ at: e.at, kind: "event" as const, title: e.event_type === "contact" ? "Liên hệ ngoài hệ thống" : e.event_type === "stage_change" ? `Giai đoạn → ${STAGE_LABEL[e.to_stage] ?? e.to_stage}` : e.event_type,
-      body: e.note, who: String(e.actor).startsWith("user:") ? "người dùng" : e.actor })),
-    ...quotes.map((q) => ({ at: q.at, kind: "quote" as const, title: `Báo giá ${q.quote_ref}`, status: q.status, body: fmt(q.amount_vnd) })),
-    ...orders.map((o) => ({ at: o.at, kind: "order" as const, title: `Đơn hàng ${o.order_ref}`, status: o.status, body: fmt(o.actual_revenue) })),
-    ...care.map((t) => ({ at: t.at, kind: "care" as const, channel: t.channel, title: t.title, status: t.status, body: t.result ?? t.body })),
+    ...evs.map((e) => ({ at: e.at, kind: "event" as const, title: eventTitle(e), body: humanizeNote(e.note, names), who: actorVi(e.actor, names) })),
+    ...quotes.map((q) => ({ at: q.at, kind: "quote" as const, title: `Báo giá ${q.quote_ref}`, status: q.status, statusVi: QUOTE_ST_VI[q.status] ?? null, body: fmt(q.amount_vnd) })),
+    ...orders.map((o) => ({ at: o.at, kind: "order" as const, title: `Đơn hàng ${o.order_ref}`, status: o.status, statusVi: ORDER_ST_VI[o.status] ?? null, body: fmt(o.actual_revenue) })),
+    ...care.map((t) => ({ at: t.at, kind: "care" as const, channel: t.channel, title: t.title, status: t.status, statusVi: CARE_ST_VI[t.status] ?? null, body: t.result ?? t.body })),
   ];
   return out.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()).slice(0, limit);
 }
@@ -208,7 +255,7 @@ export async function codeInsight(c: PoolClient, leadId: string, now = new Date(
   const facts = [
     l.contact_title && l.contact_name ? `${l.contact_name} (${l.contact_title})` : l.contact_name,
     l.product_interest && `quan tâm ${l.product_interest}`, l.project_name && `dự án ${l.project_name}`, l.qty_estimate && `số lượng ${l.qty_estimate}`,
-    `giai đoạn ${STAGE_LABEL[l.stage] ?? l.stage}`, l.quotes_n ? `${l.quotes_n} báo giá` : null, l.orders_n ? `${l.orders_n} đơn đã xác nhận` : null,
+    `giai đoạn ${stageGroup(l.stage).label}${stageDetail(l.stage) ? ` (${stageDetail(l.stage)})` : l.stage === "assigned" ? " (đã giao Sales)" : ""}`, l.quotes_n ? `${l.quotes_n} báo giá` : null, l.orders_n ? `${l.orders_n} đơn đã xác nhận` : null,
     l.last_customer_reply_at ? `khách nhắn gần nhất ${new Date(l.last_customer_reply_at).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}` : "chưa thấy khách nhắn",
   ].filter(Boolean).join(" · ");
   const missing = [!l.contact_phone && "SĐT", !l.product_interest && "sản phẩm", !l.qty_estimate && "số lượng", !l.project_name && "dự án"].filter(Boolean);

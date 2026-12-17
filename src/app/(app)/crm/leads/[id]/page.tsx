@@ -297,7 +297,7 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
         <h2>Lịch sử trao đổi (mọi kênh)</h2>
         {d.tl.length === 0 ? <p className="muted">Chưa có.</p> : <ul className="tl">{d.tl.map((x, i) => (
           <li key={i} className={x.kind === "message" ? x.dir ?? "" : x.kind}>
-            <div><b>{x.title}</b> <span className="muted">{fmtDateTime(x.at)}{x.status && x.kind !== "message" ? ` · ${TASK_ST[x.status]?.[0] ?? x.status}` : x.status && x.status !== "sent" && x.status !== "received" ? ` · ${x.status === "pending_approval" ? "chờ duyệt" : x.status}` : ""}{x.who && x.kind === "event" ? ` · ${x.who}` : ""}</span></div>
+            <div><b>{x.title}</b> <span className="muted">{fmtDateTime(x.at)}{x.status && x.kind !== "message" ? ` · ${x.statusVi ?? TASK_ST[x.status]?.[0] ?? x.status}` : x.status && x.status !== "sent" && x.status !== "received" ? ` · ${x.status === "pending_approval" ? "chờ duyệt" : x.status}` : ""}{x.who && x.kind === "event" ? ` · ${x.who}` : ""}</span></div>
             {x.body && <div className="body">{x.body.length > 600 ? x.body.slice(0, 600) + "…" : x.body}</div>}
           </li>))}</ul>}
       </section>
