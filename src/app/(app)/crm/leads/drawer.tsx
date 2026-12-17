@@ -14,7 +14,8 @@ import { ScoreCard, GradeBadge } from "@/components/ScoreCard";
 import { assertLeadAccess } from "@/crm/access";
 import { timeline, codeInsight, POTENTIAL_VI, CUSTOMER_TYPE_VI } from "@/crm/customers";
 import { MODE_VI, ZALO_VI, type CareMode, type ZaloState } from "@/crm/care/policy";
-import { channelOf, CHANNEL_VI, sourceVi, stageGroup, interactionDays, dueDays } from "@/crm/screen";
+import { channelOf, CHANNEL_VI, sourceVi, stageGroup, stageDetail, handoverOf, interactionDays, dueDays } from "@/crm/screen";
+import { DrawerKeys } from "./enhance";
 
 const NEXT: Record<string, string[]> = {
   new: ["qualifying", "qualified", "lost", "opted_out"], qualifying: ["qualified", "rfq", "lost", "opted_out"], qualified: ["rfq", "quoted", "lost", "opted_out"],
@@ -50,11 +51,16 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
     const orders = (await c.query("select order_ref, actual_revenue, status, confirmed_at from kmc.orders where lead_id = $1 order by created_at desc limit 5", [id])).rows;
     const owners = acc.scope.mgr ? (await c.query("select id, full_name from kmc.users where status = 'active' and (role = 'sales' or is_sales_lead or role = 'ceo') order by full_name")).rows : [];
     const care = (await c.query("select value->>'care_ai' ai, value->>'care_auto_send' auto from kmc.org_settings where key = 'sales_ai'")).rows[0] ?? {};
-    return { l, ins, tl, tasks, orders, owners, mgr: acc.scope.mgr, own: acc.own, care };
+    // Hội thoại để nhắn khách ở Bán hàng (/sales?c=): Zalo của nick khác chỉ CEO thấy (D41-18).
+    const conv = (await c.query(
+      `select id, channel from kmc.sales_conversations where lead_id = $1 and coalesce(work_scope, 'work') = 'work' and (channel <> 'zalo' or $2 or owner_user_id = $3::uuid)
+        order by last_inbound_at desc nulls last limit 1`, [id, u.role === "ceo", u.userId])).rows[0] as { id: string; channel: string } | undefined;
+    return { l, ins, tl, tasks, orders, owners, mgr: acc.scope.mgr, own: acc.own, care, conv };
   });
   const back = (t: string) => <Hidden name="back" value={self(t)} />;
   if ("denied" in d) return (<><Link className="cx-overlay" href={closeHref} aria-label="Đóng" scroll={false} />
-    <aside className="cx-drawer"><div className="cx-dbody"><p className="banner bad">{d.denied}</p><Link href={closeHref} scroll={false}>Đóng</Link></div></aside></>);
+    <aside className="cx-drawer" id="cx-drawer" tabIndex={-1} role="dialog" aria-modal="true" aria-label="Không xem được hồ sơ"><DrawerKeys closeHref={closeHref} leadId={id} />
+      <div className="cx-dbody"><p className="banner bad">{d.denied}</p><Link href={closeHref} scroll={false}>Đóng</Link></div></aside></>);
   const { l, ins } = d;
   const now = Date.now();
   const canEdit = d.mgr || (u.role === "sales" && d.own) || u.role === "ceo";
@@ -68,7 +74,8 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
 
   return (<>
     <Link className="cx-overlay" href={closeHref} aria-label="Đóng chi tiết" scroll={false} />
-    <aside className="cx-drawer" aria-label="Chi tiết khách hàng">
+    <aside className="cx-drawer" id="cx-drawer" tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Chi tiết khách hàng ${name}`}>
+      <DrawerKeys closeHref={closeHref} leadId={id} />
       <div className="cx-dhead">
         <div className="cx-dtitle">
           <span className="cx-avatar">{initials(name)}</span>
@@ -76,17 +83,19 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
           <Link className="cx-close" href={closeHref} aria-label="Đóng" scroll={false}>×</Link>
         </div>
         <div className="cx-dbadges">
-          <span className={`cx-b ${stageGroup(l.stage).tone}`}>{STAGE_LABEL[l.stage] ?? l.stage}</span>
+          <span className={`cx-b ${stageGroup(l.stage).tone}`} title="Giai đoạn cơ hội">{stageGroup(l.stage).label}{stageDetail(l.stage) ? ` · ${stageDetail(l.stage)}` : ""}</span>
+          <span className={`cx-b ${handoverOf(l).tone}`} title="Người xử lý">{l.owner_name ? `${l.owner_name} · ${handoverOf(l).label}` : "Chưa giao Sales"}</span>
           <span className={`cx-b ${chn === "zalo" ? "blue" : chn === "fb" ? "purple" : chn === "pending" ? "amber" : ""}`}>{CHANNEL_VI[chn]}</span>
           <GradeBadge score={l.lead_score} />
           {l.segment && <span className="cx-b">{CUSTOMER_TYPE_VI[l.segment] ?? l.segment}</span>}
-          {due !== null && due > 0 && <span className="cx-b red">Quá hạn {due} ngày</span>}
+          {due !== null && due > 0 && <span className="cx-b red">Quá hạn chăm sóc {due} ngày</span>}
           {due === 0 && <span className="cx-b amber">Chăm sóc hôm nay</span>}
         </div>
         <div className="cx-dacts">
           {l.contact_phone && <a className="btn small" href={`tel:${l.contact_phone}`}>Gọi {l.contact_phone}</a>}
           <Link className="btn small" href={self("history")} scroll={false}>Hội thoại</Link>
           <Link className="btn small" href={self("care")} scroll={false}>Chăm sóc</Link>
+          {d.conv && <Link className="btn small" href={`/sales?c=${d.conv.id}`} title="Nhắn khách và duyệt tin ở Bán hàng (theo quy trình duyệt gửi)">Nhắn ở Bán hàng ({d.conv.channel === "zalo" ? "Zalo" : "Messenger"})</Link>}
           <Link className="btn small" href={`/crm/leads/${id}#chat`}>Trang đầy đủ · nhắn khách</Link>
         </div>
         <nav className="cx-tabs">{TABS.map(([k, label]) => <Link key={k} href={self(k)} className={tabOk === k ? "on" : ""} scroll={false}>{label}</Link>)}</nav>
@@ -96,16 +105,14 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
         {l.stage === "opted_out" && <div className="banner bad">Khách đã từ chối liên hệ — hệ thống chặn mọi tin gửi đi và dừng chăm sóc.</div>}
 
         {tabOk === "profile" && (<>
-          <div className="cx-ai">
-            <h3>✦ Tóm tắt & đề xuất</h3>
-            <p style={{ whiteSpace: "pre-line" }}>{l.ai_summary ?? ins.facts}</p>
-            <p><b>Việc tiếp theo:</b> {l.ai_next_action ?? ins.action.reason}</p>
-            <p className="muted">{l.ai_summary ? `AI tóm tắt lúc ${fmtDateTime(l.ai_summary_at)}` : "Tóm tắt tự động bằng quy tắc (0 đ)."}</p>
+          <div className="cx-ai cx-next">
+            <p className="nx"><b>Việc tiếp theo:</b> {openTask ? `${openTask.title} · hạn ${fmtDateTime(openTask.due_at)}` : l.ai_next_action ?? ins.action.reason}</p>
+            <p className="sm" style={{ whiteSpace: "pre-line" }}>{l.ai_summary ?? ins.facts}</p>
+            <p className="muted sm">{l.ai_summary ? `Tóm tắt do AI viết lúc ${fmtDateTime(l.ai_summary_at)} (suy luận — kiểm tra lại với khách)` : "Tóm tắt tự động bằng quy tắc từ dữ liệu đã ghi (0 đ)."}
+              {ins.missing.length > 0 && ` · Còn thiếu: ${ins.missing.join(", ")}`}</p>
             {canEdit && <form action={crmRefreshSummary} className="row"><Hidden name="id" value={id} />{back("profile")}
               <button className="small ghost">Phân tích lại bằng AI</button><span className="muted">chỉ khi có trao đổi mới · trong trần CEO duyệt</span></form>}
           </div>
-          <h3>Điểm khách</h3>
-          <ScoreCard score={l.lead_score} breakdown={l.score_breakdown} />
           <h3>Thông tin khách hàng</h3>
           <dl className="cx-kv">
             <dt>Họ tên</dt><dd>{l.contact_name ?? "—"}</dd>
@@ -117,7 +124,7 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
             <dt>Loại khách</dt><dd>{l.segment ? CUSTOMER_TYPE_VI[l.segment] ?? l.segment : "Chưa phân loại"}</dd>
             <dt>Tiềm năng (Sales)</dt><dd>{l.potential ? POTENTIAL_VI[l.potential] : "Chưa đánh giá"}</dd>
             <dt>Nguồn</dt><dd>{sourceVi(l.source)}{l.ad_platform ? ` · quảng cáo ${l.ad_platform}` : ""}</dd>
-            <dt>Sales phụ trách</dt><dd>{l.owner_name ?? <span className="cx-b amber">Chưa giao</span>}</dd>
+            <dt>Sales phụ trách</dt><dd>{l.owner_name ? `${l.owner_name} · ${handoverOf(l).label}` : <span className="cx-b amber">Chưa giao</span>}</dd>
             <dt>Tương tác cuối</dt><dd>{di === null ? "Chưa tương tác" : di === 0 ? "Hôm nay" : `${di} ngày trước`}{l.last_customer_reply_at ? ` · khách nhắn ${fmtDateTime(l.last_customer_reply_at)}` : ""}</dd>
           </dl>
           <h3>Sản phẩm và cơ hội</h3>
@@ -126,10 +133,12 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
             <dt>Nhu cầu</dt><dd style={{ whiteSpace: "pre-line" }}>{l.need ?? "Chưa xác định"}</dd>
             <dt>Số lượng</dt><dd>{l.qty_estimate ?? "Chưa xác định"}{l.need_by ? ` · cần ${l.need_by}` : ""}</dd>
             <dt>Dự án</dt><dd>{l.project_name ?? "Chưa xác định"}</dd>
-            <dt>Giai đoạn</dt><dd>{STAGE_LABEL[l.stage] ?? l.stage}</dd>
+            <dt>Giai đoạn</dt><dd>{stageGroup(l.stage).label}{stageDetail(l.stage) ? ` · ${stageDetail(l.stage)}` : ""}</dd>
             <dt>Giá trị dự kiến</dt><dd>{l.expected_value_vnd ? fmtVnd(l.expected_value_vnd) : "Chưa xác định"}</dd>
             <dt>Đơn đã xác nhận</dt><dd>{d.orders.filter((o) => o.status === "confirmed").length ? d.orders.filter((o) => o.status === "confirmed").map((o) => `${o.order_ref}: ${fmtVnd(o.actual_revenue)}`).join(" · ") : "Chưa có"}</dd>
           </dl>
+          <h3>Điểm khách</h3>
+          <ScoreCard score={l.lead_score} breakdown={l.score_breakdown} />
           {canEdit && (
             <details style={{ marginTop: 12 }}><summary>Sửa thông tin khách</summary>
               <form action={crmUpdateProfile} className="cx-form" style={{ marginTop: 8 }}>
@@ -155,7 +164,7 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
               if (!items.length) return <p className="muted">Chưa có trao đổi trên kênh này.</p>;
               return items.map((x, i) => (
                 <div key={i} className={`cx-msg ${x.kind === "message" ? (x.dir === "out" ? "out" : "in") : "ev"}`}>
-                  <small>{x.title} · {fmtDateTime(x.at)}{x.status && x.kind !== "message" ? ` · ${TASK_ST[x.status] ?? x.status}` : x.status === "pending_approval" ? " · chờ duyệt" : ""}</small>
+                  <small>{x.title} · {fmtDateTime(x.at)}{x.status && x.kind !== "message" ? ` · ${x.statusVi ?? TASK_ST[x.status] ?? "đã cập nhật"}` : x.status === "pending_approval" ? " · chờ duyệt" : ""}{x.kind === "event" && x.who ? ` · ${x.who}` : ""}</small>
                   {x.body ? <div className="bub">{x.body.length > 700 ? x.body.slice(0, 700) + "…" : x.body}</div> : null}
                 </div>));
             })()}
