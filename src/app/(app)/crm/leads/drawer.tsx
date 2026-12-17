@@ -1,6 +1,7 @@
 /* Ngăn chi tiết khách (bên phải màn hình "Điều hành khách hàng"): Hồ sơ 360° · Lịch sử trao đổi · Chăm sóc · Cơ hội.
    Kiểm quyền ở server (assertLeadAccess). Mọi biểu mẫu gửi về đúng ngăn đang mở (trường back). Gửi tin Messenger/duyệt tin: trang đầy đủ. */
 import Link from "next/link";
+import { canViewAllZalo } from "@/v41/zalo/access";
 import { db } from "@/lib/session";
 import type { SessionUser } from "@/lib/auth-core";
 import { can } from "@/lib/rbac";
@@ -46,7 +47,7 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
               exists (select 1 from kmc.sales_conversations cv where cv.lead_id = l.id and cv.channel = 'zalo') has_zalo
          from kmc.leads l left join kmc.users u on u.id = l.sales_owner left join kmc.companies co on co.id = l.company_id where l.id = $1`, [id])).rows[0];
     const ins = await codeInsight(c, id);
-    const tl = tab === "history" ? await timeline(c, id, u.role === "ceo" /* chat Zalo mọi nick: chỉ CEO */, u.userId, 120) : [];
+    const tl = tab === "history" ? await timeline(c, id, canViewAllZalo({ role: u.role }) /* chat Zalo mọi nick: CEO, Quản trị */, u.userId, 120) : [];
     const tasks = (await c.query("select * from kmc.care_tasks where lead_id = $1 order by created_at desc limit 6", [id])).rows;
     const orders = (await c.query("select order_ref, actual_revenue, status, confirmed_at from kmc.orders where lead_id = $1 order by created_at desc limit 5", [id])).rows;
     const owners = acc.scope.mgr ? (await c.query("select id, full_name from kmc.users where status = 'active' and (role = 'sales' or is_sales_lead or role = 'ceo') order by full_name")).rows : [];
@@ -54,7 +55,7 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
     // Hội thoại để nhắn khách ở Bán hàng (/sales?c=): Zalo của nick khác chỉ CEO thấy (D41-18).
     const conv = (await c.query(
       `select id, channel from kmc.sales_conversations where lead_id = $1 and coalesce(work_scope, 'work') = 'work' and (channel <> 'zalo' or $2 or owner_user_id = $3::uuid)
-        order by last_inbound_at desc nulls last limit 1`, [id, u.role === "ceo", u.userId])).rows[0] as { id: string; channel: string } | undefined;
+        order by last_inbound_at desc nulls last limit 1`, [id, canViewAllZalo({ role: u.role }), u.userId])).rows[0] as { id: string; channel: string } | undefined;
     return { l, ins, tl, tasks, orders, owners, mgr: acc.scope.mgr, own: acc.own, care, conv };
   });
   const back = (t: string) => <Hidden name="back" value={self(t)} />;

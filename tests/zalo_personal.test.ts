@@ -212,19 +212,24 @@ describe("Hai sales cùng một khách, nhiều công trình, phạm vi, phân q
     const board = await as(`user:${s2}`, (c) => zaloManagerBoard(c, { userId: s2, role: "sales", orgId }));
     expect(board.waiting.every((w: { owner_user_id: string }) => w.owner_user_id === s2)).toBe(true);
   });
-  it("chỉ CEO xem chat Zalo của mọi nhân viên: trưởng phòng và quản trị chỉ xem nick của mình (CEO 17/12)", async () => {
+  it("CEO và Quản trị xem chat Zalo của mọi nhân viên; trưởng phòng chỉ xem nick của mình (CEO 17/12)", async () => {
     const lead = await makeUser(orgId, "truongphong@kavix.vn", "sales", { salesLead: true });
     const adm = await makeUser(orgId, "quantri@kavix.vn", "admin");
     const conv = (await as("system:test", (c) => c.query("select id, lead_id from kmc.sales_conversations where channel = 'zalo' and owner_user_id = $1 and lead_id is not null limit 1", [s1]))).rows[0];
-    for (const [id, role] of [[lead, "sales"], [adm, "admin"]] as const) {
+    for (const [id, role] of [[lead, "sales"]] as const) {
       const v = { userId: id, role, orgId };
       expect(await err(as(`user:${id}`, (c) => assertConvAccess(c, v, conv.id)))).toMatch(/Không có quyền/);
-      expect(await err(as(`user:${id}`, (c) => ceoChatScreen(c, v, {})))).toMatch(/Chỉ CEO/);
+      expect(await err(as(`user:${id}`, (c) => ceoChatScreen(c, v, {})))).toMatch(/Chỉ CEO hoặc Quản trị/);
       expect(await as(`user:${id}`, (c) => convsForLead(c, v, conv.lead_id))).toHaveLength(0);
       const b = await as(`user:${id}`, (c) => zaloManagerBoard(c, v));
       expect(b.mgr).toBe(false);
       expect(b.waiting).toHaveLength(0);
     }
+    // Quản trị (CEO duyệt 17/12): xem được như CEO.
+    const av = { userId: adm, role: "admin" as const, orgId };
+    await as(`user:${adm}`, (c) => assertConvAccess(c, av, conv.id));
+    expect((await as(`user:${adm}`, (c) => ceoChatScreen(c, av, { convId: conv.id }))).msgs.length).toBeGreaterThan(0);
+    expect(await as(`user:${adm}`, (c) => convsForLead(c, av, conv.lead_id))).not.toHaveLength(0);
     // CEO: thấy nick → cuộc chat → tin nhắn; mở cuộc chat ghi nhật ký một lần trong 10 phút.
     const acc = (await as("system:test", (c) => c.query("select zalo_account_id from kmc.sales_conversations where id = $1", [conv.id]))).rows[0].zalo_account_id;
     const scr = await as(`user:${ceoId}`, (c) => ceoChatScreen(c, ceo(), { accountId: acc, convId: conv.id }));
@@ -233,7 +238,7 @@ describe("Hai sales cùng một khách, nhiều công trình, phạm vi, phân q
     expect(scr.msgs.length).toBeGreaterThan(0);
     await as(`user:${ceoId}`, (c) => ceoChatScreen(c, ceo(), { accountId: acc, convId: conv.id }));
     const logs = (await as("system:test", (c) => c.query("select count(*)::int n from kmc.audit_logs where action = 'zalo.ceo_view' and target_id = $1", [conv.id]))).rows[0].n;
-    expect(logs).toBe(1);
+    expect(logs).toBe(2); // 1 lượt Quản trị + 1 lượt CEO (lượt CEO thứ hai trong 10 phút không ghi thêm)
     // Mã lạ trong đường dẫn bị bỏ qua, không lỗi.
     expect((await as(`user:${ceoId}`, (c) => ceoChatScreen(c, ceo(), { accountId: "x'; drop", convId: "nope" }))).conv).toBeNull();
   });

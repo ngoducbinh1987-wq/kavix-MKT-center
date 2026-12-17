@@ -75,14 +75,14 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
                 <span className={`sw-dot ${d.ai?.drafting === true ? "on" : ""}`} aria-hidden />{`AI soạn nháp: ${d.ai?.drafting === true ? "bật" : "tắt"}`}
               </button></form>
           ) : <span className="sw-st gray"><span className={`sw-dot ${d.ai?.drafting === true ? "on" : ""}`} aria-hidden />AI soạn nháp {d.ai?.drafting === true ? "bật" : "tắt"}</span>}
-          {u.role === "ceo" && <Link className="btn small" href="/sales/zalo/chat" prefetch={false} title="Xem chat Zalo của từng Sales (chỉ CEO, chỉ đọc)">Chat Zalo nhân viên</Link>}
+          {canViewAllZalo({ role: u.role }) && <Link className="btn small" href="/sales/zalo/chat" prefetch={false} title="Xem chat Zalo của từng Sales (CEO, Quản trị; chỉ đọc)">Chat Zalo nhân viên</Link>}
           {["ceo", "admin"].includes(u.role) && <Link className="btn small sw-hide-sm" href="/sales/zalo" prefetch={false}>Nick Zalo</Link>}
           <Link className="btn small primary" href="/crm/leads" prefetch={false}>Mở CRM</Link>
         </div>
       </div>
       <Flash sp={sp} />
       <KpiStrip k={d.kpis} f={f} />
-      <SummaryStrip k={d.kpis} b={d.board} zalo={d.zalo} orphanQuotes={d.orphanQuotes} showCost={showCost} canPrice={p.canPrice} zaloAdmin={["ceo", "admin"].includes(u.role)} zaloChat={u.role === "ceo"}
+      <SummaryStrip k={d.kpis} b={d.board} zalo={d.zalo} orphanQuotes={d.orphanQuotes} showCost={showCost} canPrice={p.canPrice} zaloAdmin={["ceo", "admin"].includes(u.role)} zaloChat={canViewAllZalo({ role: u.role })}
         waitingHref={`/sales${filterQuery({ ...f, tab: "waiting", limit: 60 })}`} />
       <div className="sw-main" id="sw-main" data-profile="closed">
         <QueuePane rows={d.queue.rows} counts={d.queue.counts} f={f} selected={d.shown} owners={d.owners} mgr={d.mgr} />
