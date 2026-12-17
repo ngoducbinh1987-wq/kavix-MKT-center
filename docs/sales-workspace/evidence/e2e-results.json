@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-17T04:06:26.359Z",
+  "at": "2026-12-17T04:45:30.282Z",
   "base": "http://localhost:3100",
   "results": [
     {
@@ -65,7 +65,7 @@
     {
       "name": "tab Chờ duyệt: số hàng = bộ đếm tab, ít hơn Tất cả",
       "ok": true,
-      "info": "4/4/40"
+      "info": "4/4/41"
     },
     {
       "name": "KPI 'Tin chờ duyệt' được đánh dấu khi đang ở tab tương ứng",
@@ -78,14 +78,14 @@
       "info": "1 kết quả"
     },
     {
-      "name": "tìm kiếm theo số điện thoại",
+      "name": "tìm kiếm theo số điện thoại: ra mọi kênh của đúng khách (Messenger + Zalo)",
       "ok": true,
-      "info": ""
+      "info": "2 kết quả"
     },
     {
       "name": "lọc kênh Zalo: mọi hàng là Zalo",
       "ok": true,
-      "info": "Zalo|Zalo"
+      "info": "Zalo|Zalo|Zalo"
     },
     {
       "name": "không kết quả: có lời giải thích + nút Bỏ lọc",
@@ -144,6 +144,16 @@
     },
     {
       "name": "deep link /sales?c=<id> mở đúng hội thoại",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "khách nhắn cả Zalo: hồ sơ gợi ý 'Gắn cùng khách' (không tự gộp)",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "cuộc chat Zalo chưa gắn: tìm khách CRM theo công ty → nút 'Gắn vào' đúng khách, vẫn ở đúng cuộc chat",
       "ok": true,
       "info": ""
     },

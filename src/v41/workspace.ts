@@ -62,7 +62,7 @@ export interface QueueRow {
   id: string; channel: string; display_name: string | null; stage: string; mode: string; owner_user_id: string | null; owner_name: string | null; lead_id: string | null;
   opted_out: boolean; work_scope: string | null; last_inbound_at: string | null; last_at: string | null; last_body: string | null; last_dir: string | null; last_author: string | null;
   next_action: string | null; next_action_at: string | null; next_care_at: string | null; company: string | null; lead_score: number | null; need: string | null;
-  drafts_pending: number; drafts_blocked: number; quotes_pending: number; care_open: number; other_convs: number;
+  drafts_pending: number; drafts_blocked: number; quotes_pending: number; care_open: number; other_convs: number; other_channels: string[] | null;
   waiting: boolean; late: boolean; need_sales: boolean; approval: boolean; closed: boolean; ly_do: string | null; out_window: boolean;
 }
 export type TabCounts = Record<Tab, number>;
@@ -84,6 +84,7 @@ const BASE_SQL = `
            lo.at last_out_at, lm.body last_body, lm.direction last_dir, lm.author_kind last_author, lm.at last_at,
            coalesce(dr.pending, 0)::int drafts_pending, coalesce(dr.blocked, 0)::int drafts_blocked, coalesce(qp.n, 0)::int quotes_pending, coalesce(ct.n, 0)::int care_open,
            (case when c.lead_id is null then 0 else (select count(*) from kmc.sales_conversations c2 where c2.lead_id = c.lead_id and c2.id <> c.id) end)::int other_convs,
+           (case when c.lead_id is not null then (select array_agg(distinct c2.channel) from kmc.sales_conversations c2 where c2.lead_id = c.lead_id and c2.id <> c.id and c2.channel <> c.channel) end) other_channels,
            (c.stage in ('won','lost') or c.opted_out or coalesce(c.work_scope, 'work') = 'excluded') closed,
            fu.ly_do, (c.channel = 'messenger' and (c.last_inbound_at is null or c.last_inbound_at < now() - interval '24 hours')) out_window
       from kmc.sales_conversations c
@@ -199,5 +200,29 @@ export async function conversationDetail(c: PoolClient, v: Viewer, convId: strin
   const others = conv.lead_id ? (await c.query(
     `select c.id, c.channel, c.display_name from kmc.sales_conversations c where c.lead_id = $1 and c.id <> $2 and ($3::boolean or ${zaloVisibleSql("c", "$4")}) limit 5`,
     [conv.lead_id, convId, v.allZalo, v.userId])).rows : [];
-  return { conv, msgs, files, quotes, care, others };
+  // Khách đa kênh: cuộc chat Zalo CHƯA gắn khách nhưng có SĐT đã xác nhận trùng SĐT khách CRM này → gợi ý để người có quyền bấm gắn (không tự gộp).
+  // Người không xem được nick đó (D41-18) chỉ biết "khách có Zalo với nick của X", không có liên kết/nội dung.
+  const zaloSame = conv.lead_id && conv.lead_phone ? (await c.query(
+    `select z.id, z.display_name, u.full_name owner_name, ($2::boolean or z.owner_user_id = $3::uuid) can_open from kmc.sales_conversations z
+       left join kmc.users u on u.id = z.owner_user_id
+      where z.channel = 'zalo' and z.lead_id is null and z.id <> $4 and coalesce(z.work_scope, 'work') = 'work'
+        and z.profile->'so_dien_thoai'->>'s' = 'confirmed' and z.profile->'so_dien_thoai'->>'v' = $1 limit 5`,
+    [conv.lead_phone, v.allZalo, v.userId, convId])).rows : [];
+  return { conv, msgs, files, quotes, care, others, zaloSame };
+}
+
+/** Tìm khách CRM để gắn cuộc chat Zalo chưa có khách (tên, công ty, SĐT ≥4 số). Chỉ khách người xem được thấy trong CRM. */
+export async function leadSearch(c: PoolClient, v: Viewer, q: string) {
+  const s = q.trim().slice(0, 60);
+  const digits = s.replace(/\D/g, "");
+  if (s.length < 2) return [];
+  return (await c.query(
+    `select l.id, coalesce(l.contact_name, co.legal_name, 'Khách') contact, co.legal_name company, l.contact_phone phone, l.stage,
+            coalesce(l.need, l.product_interest) need
+       from kmc.leads l left join kmc.companies co on co.id = l.company_id
+      where l.merged_into is null and not l.is_test and l.stage not in ('lost','opted_out') and ${leadVisibleSql("l", "$1", "$2")}
+        and (l.contact_name ilike $3 escape '\\' or co.legal_name ilike $3 escape '\\' or ($4 <> '' and l.contact_phone like '%' || $4 || '%'))
+      order by l.last_contact_at desc nulls last limit 8`,
+    [v.salesOnly, v.userId, `%${likeEsc(s)}%`, digits.length >= 4 ? digits : ""])).rows as
+    { id: string; contact: string; company: string | null; phone: string | null; stage: string; need: string | null }[];
 }

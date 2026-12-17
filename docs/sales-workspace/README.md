@@ -91,6 +91,16 @@ Kiểm tay: mở /sales → bấm từng tab, gõ tên/SĐT, chọn khách; mở
 
 Theo D41-18 (dev 4e3722b): chỉ CEO xem chat Zalo của mọi nhân viên; trưởng phòng/quản trị/Sales chỉ thấy nick của mình (`Viewer.allZalo = canViewAllZalo`). Trưởng phòng vẫn lọc theo người phụ trách và xem khách CRM của mọi Sales (`isSalesManager`).
 
-## 8. Rollback
+## 8. Khách đa kênh Messenger + Zalo (CEO hỏi 17/12)
+
+- Zalo tự đổ về /sales qua cầu nối (không cần nút đồng bộ). Mỗi kênh là 1 hội thoại; hai kênh nối khi cùng `lead_id` (khách CRM).
+- Hồ sơ khách Messenger: nếu có cuộc chat Zalo CHƯA gắn khách mà SĐT đã xác nhận trùng SĐT khách → mục "Khách có Zalo chưa gắn" + nút "Gắn cùng khách". Không tự gộp (một số có thể dùng chung).
+- Quyền D41-18: chỉ CEO hoặc người giữ nick mở/gắn được; người khác chỉ thấy "Khách có Zalo với nick của X", không thấy nội dung. Server kiểm lại (`setConversationLead` → `assertConvAccess`).
+- Cuộc chat Zalo chưa gắn: ô "Tìm khách CRM" (tên, công ty, SĐT ≥4 số; Sales chỉ thấy khách mình) → "Gắn vào".
+- Hàng đợi: nhãn kênh "Messenger + Zalo" khi khách đã nối hai kênh. Tìm theo SĐT ra mọi kênh của khách.
+- Test: `tests/sales_workspace.test.ts` (2 test mới), E2E 43/43, ảnh `evidence/sales-multichannel-1366x768.jpg`.
+- Lỗi còn theo dõi: React #418 (lệch HTML khi hydrate) xuất hiện ngẫu nhiên ~3/20 lượt E2E ở /sales, chưa tái hiện được có chủ đích; React tự dựng lại phía trình duyệt, không mất thao tác.
+
+## 9. Rollback
 
 Chỉ đổi mã, không migration, không đổi dữ liệu. Rollback = `git revert` các commit "Sales Workspace P0/P1/P2" (hoặc revert PR) rồi deploy lại theo quy trình hiện có. Commit P0 có thể giữ riêng (chặn duyệt ở server) nếu chỉ muốn bỏ giao diện mới.

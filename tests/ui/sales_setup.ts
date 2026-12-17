@@ -79,6 +79,10 @@ const H = 3600_000;
   // 9. Zalo của 2 Sales
   await conv("Zalo — Anh Khoa (Sales 1)", { channel: "zalo", owner: sales, msgs: [["in", "Em ơi gửi anh bảng giá mới", 4], ["out", "Dạ anh chờ em chút", 3.9], ["in", "Ok", 3.8]] });
   await conv("Zalo — Chị Hoa (Sales 2)", { channel: "zalo", owner: sales2, msgs: [["in", "Cáp đỏ 2x1.5 còn hàng không em?", 7]] });
+  // 9b. Cùng khách Anh Minh nhắn thêm qua Zalo của Sales 1, CHƯA gắn khách CRM, SĐT đã xác nhận trùng → gợi ý "Gắn cùng khách"
+  const zm = await conv("Zalo — Anh Minh (Sales 1)", { channel: "zalo", owner: sales, msgs: [["in", "Em gửi anh file báo giá qua Zalo nhé", 0.3]] });
+  await as("system:test", (c) => c.query(
+    `update kmc.sales_conversations set lead_id = null, profile = jsonb_build_object('so_dien_thoai', jsonb_build_object('v', '0900000101', 's', 'confirmed')) where id = $1`, [zm.id]));
 
   // 10. Nhiều hội thoại thường để kiểm tra cuộn danh sách
   for (let i = 10; i < 40; i++) {

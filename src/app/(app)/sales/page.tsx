@@ -9,7 +9,7 @@ import { Flash, Hidden } from "@/components/ui";
 import { salesBoard } from "@/v41/dashboard";
 import { zaloManagerBoard, leadOptions } from "@/v41/zalo/view";
 import { isSalesManager, canViewAllZalo, leadsByConvPhone } from "@/v41/zalo/access";
-import { salesQueue, salesKpis, conversationDetail, parseFilters, filterQuery } from "@/v41/workspace";
+import { salesQueue, salesKpis, conversationDetail, leadSearch, parseFilters, filterQuery } from "@/v41/workspace";
 import type { RuleCtx } from "@/v41/workspace_rules";
 import { setSalesDrafting } from "@/app/actions/sales";
 import { KpiStrip, QueuePane, ConversationPane, NoConversation, ProfilePane, type Perm } from "@/components/sales/workspace";
@@ -20,6 +20,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
   const u = await requirePage("crm.read");
   const f = parseFilters(sp);
   const sel = sp.c && /^[0-9a-f-]{36}$/.test(sp.c) ? sp.c : null;
+  const lk = typeof sp.lk === "string" ? sp.lk.trim().slice(0, 60) : "";
   const showCost = u.role === "ceo" || u.role === "admin";
   const d = await db(u, async (c) => {
     const mgr = await isSalesManager(c, { userId: u.userId, role: u.role, orgId: u.orgId });
@@ -33,9 +34,10 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     const shown = sel ?? queue.rows[0]?.id ?? null;
     const detail = shown ? await conversationDetail(c, v, shown) : null;
     const zleads = detail?.conv.channel === "zalo" ? (detail.conv.lead_id ? await leadOptions(c, detail.conv.lead_id) : await leadsByConvPhone(c, detail.conv.id)) : [];
+    const lkRes = lk && detail?.conv.channel === "zalo" && !detail.conv.lead_id ? await leadSearch(c, v, lk) : [];
     const ks = detail ? (await c.query("select 1 from kmc.control_flags where active and scope in ('all','outreach','channel:' || $1) limit 1", [detail.conv.channel])).rowCount! > 0 : false;
     return {
-      mgr, ch, ai, detail, zleads, ks, queue, shown,
+      mgr, ch, ai, detail, zleads, lkRes, ks, queue, shown,
       kpis: await salesKpis(c, v, showCost),
       board: await salesBoard(c),
       zalo: await zaloManagerBoard(c, { userId: u.userId, role: u.role, orgId: u.orgId }),
@@ -86,7 +88,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
         {d.detail ? (
           <>
             <ConversationPane d={d.detail} p={p} rc={rc} back={back} mobileBack={listHref} drafting={d.ai?.drafting === true} />
-            <ProfilePane d={d.detail} p={p} rc={rc} back={back} ai={d.ai} chSend={chSend} zleads={d.zleads} />
+            <ProfilePane d={d.detail} p={p} rc={rc} back={back} ai={d.ai} chSend={chSend} zleads={d.zleads} lk={lk} lkRes={d.lkRes} />
           </>
         ) : (
           <>
