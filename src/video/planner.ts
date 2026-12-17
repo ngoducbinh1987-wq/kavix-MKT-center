@@ -117,7 +117,8 @@ export function checkScript(t: VideoTemplate, s: VideoScript, facts: Fact[], opt
     // Số liệu: từ claim của chính cảnh + thông số MES đã phát hành của mã SP (nguồn chuẩn, CEO 13/12: sai lệch theo MES) ở mọi cảnh
     // (vd "2 lõi x 1,5 mm²" ở hook) + liên hệ ở CTA. Kết quả thử nghiệm/chứng nhận vẫn bắt buộc có claim.
     const factText = [...b.claim_codes.map((c) => byCode.get(c)?.statement ?? ""), opts.specText ?? "", slot.scene === "cta" ? opts.contact ?? "" : ""].join("\n");
-    const text = [...Object.entries(b.vars).filter(([k]) => !(slot.scene === "specs" && k === "rows")).map(([, v]) => v), b.voice].join("\n");
+    // Số thứ tự bước ("01", "02"…) là nhãn, không phải số liệu kỹ thuật → bỏ khỏi kiểm số (lỗi video tự động 17/12/2026).
+    const text = [...Object.entries(b.vars).filter(([k]) => !(slot.scene === "specs" && k === "rows") && !(k === "num" && /^\s*0?\d{1,2}\s*$/.test(b.vars[k] ?? ""))).map(([, v]) => v), b.voice].join("\n");
     unverified.push(...numbersNotInFacts(text, factText));
     if (/\b(tốt nhất|số 1|số một|100 ?%|vĩnh viễn|duy nhất|rẻ nhất)\b/i.test(text)) problems.push(`${b.role}: từ tuyệt đối`);
   }
