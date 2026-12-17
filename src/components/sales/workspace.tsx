@@ -61,7 +61,10 @@ function RowChips({ r }: { r: QueueRow }) {
   return <>{chips.slice(0, 2)}{chips.length > 2 && <span className="sw-st gray" title="Còn trạng thái khác — mở hội thoại để xem">+{chips.length - 2}</span>}</>;
 }
 
-export function QueuePane({ rows, counts, f, selected, owners, mgr }: { rows: QueueRow[]; counts: TabCounts; f: QueueFilters; selected: string | null; owners: { id: string; full_name: string }[]; mgr: boolean }) {
+export function QueuePane({ rows, counts, f, selected, selectedLead, owners, mgr }: { rows: QueueRow[]; counts: TabCounts; f: QueueFilters; selected: string | null; selectedLead?: string | null; owners: { id: string; full_name: string }[]; mgr: boolean }) {
+  // Khách nhiều kênh chỉ có 1 dòng: đang xem kênh khác của cùng khách thì vẫn đánh dấu dòng đó.
+  const isSel = (r: QueueRow) => r.id === selected || (!!selectedLead && r.lead_id === selectedLead);
+  const selRow = rows.find(isSel)?.id ?? selected;
   const total = counts[f.tab];
   const advanced = [f.owner, f.mode, f.stage].filter(Boolean).length + (f.sort !== "priority" ? 1 : 0);
   const now = Date.now();
@@ -101,7 +104,7 @@ export function QueuePane({ rows, counts, f, selected, owners, mgr }: { rows: Qu
         </li>}
         {rows.map((r) => (
           <li key={r.id}>
-            <Link href={rowHref(f, r.id)} scroll={false} prefetch={false} className={`sw-item${r.id === selected ? " sel" : ""}`} aria-current={r.id === selected ? "true" : undefined} data-row={r.id}>
+            <Link href={rowHref(f, r.id)} scroll={false} prefetch={false} className={`sw-item${isSel(r) ? " sel" : ""}`} aria-current={isSel(r) ? "true" : undefined} data-row={r.id}>
               <span className="sw-item-top"><span className="sw-item-name">{r.display_name ?? r.company ?? "Khách"}</span><span className="sw-item-time" title={fmtDateTime(r.last_at ?? r.last_inbound_at)}>{ago(r.last_at ?? r.last_inbound_at, now)}</span></span>
               <span className="sw-item-sub"><span className="sw-ch">{CHANNEL[r.channel] ?? r.channel}{r.other_channels?.length ? ` + ${r.other_channels.map((x) => CHANNEL[x] ?? x).join(" + ")}` : r.other_convs > 0 ? ` +${r.other_convs}` : ""}</span><RowChips r={r} /><span className="sw-mode">{MODE_SHORT[r.mode]}</span></span>
               <span className="sw-preview">{r.last_body ? <>{r.last_dir === "in" ? "Khách: " : r.last_author === "system" ? "Hệ thống: " : "Đã gửi: "}{r.last_body}</> : r.need ?? r.next_action ?? "Chưa có tin"}</span>
@@ -110,7 +113,7 @@ export function QueuePane({ rows, counts, f, selected, owners, mgr }: { rows: Qu
             </Link>
           </li>))}
       </ul>
-      <KeepSelectedVisible id={selected} />
+      <KeepSelectedVisible id={selRow} />
       <div className="sw-queue-foot">
         <span>Hiển thị {rows.length}/{total}</span>
         {rows.length < total && <Link href={`/sales${filterQuery({ ...f, limit: Math.min(300, f.limit + 60) }, { c: selected })}`} scroll={false} prefetch={false}>Xem thêm</Link>}
@@ -126,13 +129,14 @@ const authorOf = (m: Row, channel: string) =>
   m.direction === "in" ? "Khách" : m.author_ref?.startsWith("meta:") ? "Meta (tự động)" : m.author_kind === "sales_ai" ? "Sales AI"
     : m.author_kind === "system" ? "Báo giá" : channel === "zalo" ? "Sales (Zalo điện thoại)" : m.author_ref === "page:inbox" ? "Nhân viên (trên trang)" : "Kavix";
 
-function Bubble({ m, channel, files }: { m: Row; channel: string; files: Row[] }) {
+function Bubble({ m, channel, files, showCh }: { m: Row; channel: string; files: Row[]; showCh?: boolean }) {
   const out = m.direction === "out";
+  const ch = showCh ? <span className={`sw-chtag ch-${channel}`}>{CHANNEL[channel] ?? channel}</span> : null;
   const cls = !out ? "in" : m.author_ref?.startsWith("meta:") ? "meta" : m.status === "sent" ? "sent" : ["failed", "blocked"].includes(m.status) ? "fail" : "wait";
-  if (cls === "meta") return <div className="sw-sys" id={`m-${m.id}`}>{authorOf(m, channel)} · {hm(m.platform_at)}: {m.body}</div>;
+  if (cls === "meta") return <div className="sw-sys" id={`m-${m.id}`}>{ch}{authorOf(m, channel)} · {hm(m.platform_at)}: {m.body}</div>;
   return (
     <div className={`sw-b ${cls}${m.author_kind === "sales_ai" ? " ai" : ""}`} id={`m-${m.id}`}>
-      <div className="sw-b-meta">{authorOf(m, channel)} · {hm(m.platform_at)}{MSG_STATUS[m.status] ? <> · <span className="sw-b-st">{MSG_STATUS[m.status]}</span></> : null}</div>
+      <div className="sw-b-meta">{ch}{authorOf(m, channel)} · {hm(m.platform_at)}{MSG_STATUS[m.status] ? <> · <span className="sw-b-st">{MSG_STATUS[m.status]}</span></> : null}</div>
       <div className="sw-b-body">{m.body}</div>
       {files.filter((x) => x.message_id === m.id).map((x) => (
         <div key={x.id} className="sw-b-file">
@@ -150,10 +154,17 @@ function Blockers({ list, id, tone }: { list: string[]; id?: string; tone: "bad"
   return <div className={`sw-note ${tone}`} id={id} role={tone === "bad" ? "alert" : "note"}>{list.map((x, i) => <div key={i}>{x}</div>)}</div>;
 }
 
-export function ConversationPane({ d, p, rc, back, mobileBack, drafting }: { d: { conv: Row; msgs: Row[]; files: Row[]; quotes: Row[] }; p: Perm; rc: RuleCtx; back: string; mobileBack: string; drafting: boolean }) {
-  const { conv, msgs, files, quotes } = d;
-  const pending = msgs.filter((m) => m.direction === "out" && ["pending_approval", "blocked"].includes(m.status)).reverse();
-  const history = msgs.filter((m) => !(m.direction === "out" && ["pending_approval", "blocked"].includes(m.status)));
+export function ConversationPane({ d, p, rc, back, mobileBack, drafting, hrefFor }: {
+  d: { conv: Row; msgs: Row[]; files: Row[]; quotes: Row[]; others: Row[]; hiddenOthers: Row[]; merged: boolean };
+  p: Perm; rc: RuleCtx; back: string; mobileBack: string; drafting: boolean; hrefFor: (convId: string, kv?: "one" | "all") => string;
+}) {
+  const { conv, msgs, files, quotes, merged } = d;
+  const own = (m: Row) => !m.conversation_id || m.conversation_id === conv.id;
+  const pending = msgs.filter((m) => own(m) && m.direction === "out" && ["pending_approval", "blocked"].includes(m.status)).reverse();
+  const history = msgs.filter((m) => !(own(m) && m.direction === "out" && ["pending_approval", "blocked"].includes(m.status)));
+  const multi = d.others.length > 0 || d.hiddenOthers.length > 0;
+  // "Tất cả kênh" mở trên hội thoại Messenger (kênh KMC trả lời được, có nháp chờ duyệt) nếu khách có; Zalo chỉ đọc trong KMC.
+  const allId = conv.channel === "messenger" ? conv.id : (d.others.find((o) => o.channel === "messenger")?.id ?? conv.id);
   const comp = composerBlockers(conv as never, { ...rc, canWrite: p.canWrite });
   let lastDay = "";
   return (
@@ -175,6 +186,13 @@ export function ConversationPane({ d, p, rc, back, mobileBack, drafting }: { d: 
           <ProfileToggle target="sw-main" />
         </div>
       </header>
+      {multi && (
+        <nav className="sw-chtabs" aria-label="Kênh của cùng khách">
+          {d.others.length > 0 && <Link href={hrefFor(allId, "all")} prefetch={false} scroll={false} className={merged ? "on" : ""} aria-current={merged ? "page" : undefined}>Tất cả kênh</Link>}
+          <Link href={hrefFor(conv.id, "one")} prefetch={false} scroll={false} className={merged ? "" : "on"} aria-current={merged ? undefined : "page"}>{CHANNEL[conv.channel] ?? conv.channel}</Link>
+          {d.others.map((o) => <Link key={o.id} href={hrefFor(o.id, "one")} prefetch={false} scroll={false}>{CHANNEL[o.channel] ?? o.channel}</Link>)}
+          {d.hiddenOthers.map((o, i) => <span key={i} className="off" title="Chat Zalo của nick người khác: chỉ CEO hoặc người giữ nick xem được">{CHANNEL[o.channel] ?? o.channel} · nick {o.owner_name ?? "Sales khác"}</span>)}
+        </nav>)}
       {conv.mode === "human" && conv.handover_reason && !conv.opted_out && <div className="sw-banner warn"><b>Sales tiếp quản:</b> {conv.handover_reason}</div>}
       {rc.killSwitch && <div className="sw-banner bad" role="alert">Kill switch đang bật: không gửi tin ra ngoài.</div>}
       <ChatScroll convId={conv.id} count={msgs.length}>
@@ -184,7 +202,7 @@ export function ConversationPane({ d, p, rc, back, mobileBack, drafting }: { d: 
           lastDay = day;
           if (m.author_kind === "sales_ai" && ["superseded", "rejected"].includes(m.status)) return [sep,
             <details key={m.id} className="sw-old" id={`m-${m.id}`}><summary>Nháp AI · {MSG_STATUS[m.status]} · {hm(m.platform_at)}</summary><div className="sw-b-body">{m.body}</div>{m.block_reason && <div className="sw-b-why">{m.block_reason}</div>}</details>];
-          return [sep, <Bubble key={m.id} m={m} channel={conv.channel} files={files} />];
+          return [sep, <Bubble key={m.id} m={m} channel={m.channel ?? conv.channel} files={files} showCh={merged} />];
         })}
       </ChatScroll>
 
@@ -245,12 +263,13 @@ export function ConversationPane({ d, p, rc, back, mobileBack, drafting }: { d: 
       {comp.hard.length > 0 ? (
         <div className="sw-composer locked" id="composer-why" role="note">
           <b>Không nhắn khách trong KMC:</b> {comp.hard.join(" ")}
+          {d.others.filter((o) => o.channel === "messenger").slice(0, 1).map((o) => <> <Link key={o.id} href={hrefFor(o.id, merged ? "all" : "one")} prefetch={false} scroll={false}>Trả lời qua Messenger →</Link></>)}
         </div>
       ) : (
         <form action={sendHumanReply} className="sw-composer">
           <Hidden name="c" value={conv.id} /><Hidden name="back" value={back} />
           <div className="sw-composer-row">
-            <ComposerField convId={conv.id} disabled={false} placeholder={p.isApprover ? "Nhập trả lời khách — bạn soạn = bạn duyệt (Ctrl+Enter để gửi)" : "Nhập trả lời khách — tin sẽ chờ CEO duyệt"} />
+            <ComposerField convId={conv.id} disabled={false} placeholder={`${multi ? `Trả lời qua ${CHANNEL[conv.channel] ?? conv.channel} — ` : "Nhập trả lời khách — "}${p.isApprover ? "bạn soạn = bạn duyệt (Ctrl+Enter để gửi)" : "tin sẽ chờ CEO duyệt"}`} />
             <button className="primary" type="submit">{p.isApprover ? "Gửi" : "Trình duyệt"}</button>
           </div>
           {(comp.soft.length > 0 || (drafting && conv.mode !== "human")) && <div className="sw-composer-hint">{[...comp.soft, ...(drafting && conv.mode !== "human" ? ["AI đang soạn nháp cho hội thoại này."] : [])].join(" ")}</div>}

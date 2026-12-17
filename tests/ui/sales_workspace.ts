@@ -101,6 +101,24 @@ const pageScroll = (p: Page) => p.evaluate(() => ({ w: document.documentElement.
   check("chọn khách → hội thoại + hồ sơ đổi đúng khách", title.includes("Anh Tuấn") && profName.includes("Anh Tuấn"), `${title} / ${profName}`);
   check("chọn khách: 1 request điều hướng (không tải trước 40 hàng, không polling)", reqs.length <= 2, `${reqs.length} request`);
   check("hàng đang chọn được đánh dấu", (await p.locator(".sw-item.sel").innerText()).includes("Anh Tuấn"));
+  // Khách nhiều kênh: 1 dòng, khung chat gộp + chuyển kênh
+  const tuanRows = await p.locator(".sw-item:has-text('Anh Tuấn')").count();
+  check("khách nhắn Messenger + Zalo: 1 dòng trong hàng đợi, nhãn 'Messenger + Zalo'", tuanRows === 1 && (await p.locator(".sw-item.sel .sw-ch").innerText()).includes("Messenger + Zalo"), `${tuanRows} dòng`);
+  const tabs = await p.locator(".sw-chtabs a, .sw-chtabs span").allInnerTexts();
+  const zaloTag = await p.locator(".sw-msgs .sw-chtag.ch-zalo").count();
+  check("khung chat: tab Tất cả kênh | Messenger | Zalo, lịch sử gộp có tin Zalo gắn nhãn", tabs.join("|") === "Tất cả kênh|Messenger|Zalo" && zaloTag >= 1, `${tabs.join("|")} · ${zaloTag} tin Zalo`);
+  const fit = await p.evaluate(() => { const c = document.querySelector(".sw-chat")!.getBoundingClientRect(); const k = document.querySelector(".sw-composer")!.getBoundingClientRect(); return Math.round(k.bottom - c.bottom); });
+  check("khung chat chật (tab kênh + banner + nháp bị chặn): khung soạn vẫn nằm trọn trong màn hình", fit <= 0, `dư ${fit}px`);
+  await p.screenshot({ path: `${OUT}/sales-merged-channels-1366x768.png` });
+  await p.click(".sw-chtabs a:has-text('Zalo')");
+  await p.waitForFunction(() => document.querySelector(".sw-chat-title h2")?.textContent?.includes("(Zalo)"));
+  await p.waitForLoadState("networkidle");
+  check("bấm tab Zalo: chuyển sang cuộc chat Zalo cùng khách, có lối 'Trả lời qua Messenger'",
+    (await p.locator(".sw-chtabs a.on").innerText()) === "Zalo" && await visible(p, ".sw-composer.locked a:has-text('Trả lời qua Messenger')"));
+  await p.click(".sw-chtabs a:has-text('Tất cả kênh')");
+  await p.waitForURL((u) => !u.searchParams.has("kv"));
+  await p.waitForLoadState("networkidle");
+  check("bấm 'Tất cả kênh': xem lại lịch sử gộp", (await p.locator(".sw-chtabs a.on").innerText()) === "Tất cả kênh");
   check("nháp bị chặn (nêu giá) hiện lý do chặn", await visible(p, ".sw-draft .sw-note.bad"));
 
   // 4. Lỗi gốc SALES_HUMAN_OWNS: không có nút duyệt hoạt động, có lời giải thích + cách xử lý

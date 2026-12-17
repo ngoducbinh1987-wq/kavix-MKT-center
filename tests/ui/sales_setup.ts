@@ -59,6 +59,9 @@ const H = 3600_000;
 
   // 3. Nháp bị chặn (nêu giá)
   const c3 = await conv("Anh Tuấn — Đại lý Điện Thử Nghiệm", { msgs: [["in", "Giá cáp 2x1.0 bao nhiêu 1 mét?", 3]] });
+  // Cùng khách Anh Tuấn nhắn thêm Zalo của Sales 1, ĐÃ gắn cùng hồ sơ CRM → khung chat có tab Tất cả kênh | Messenger | Zalo
+  const c3z = await conv("Anh Tuấn — Đại lý Điện Thử Nghiệm (Zalo)", { channel: "zalo", owner: sales, msgs: [["in", "Anh gửi ảnh cuộn cáp qua Zalo cho em xem nhé", 1]] });
+  await as("system:test", (c) => c.query("update kmc.sales_conversations set lead_id = $2 where id = $1", [c3z.id, c3.lead]));
   await draft(c3.id, c3.last, "Dạ giá 12.000 đ/m anh nhé.");
 
   // 4. Quá hạn + việc hội thoại đã qua; 5. quá 24 giờ; 6. đã thắng; 7. xin ngừng

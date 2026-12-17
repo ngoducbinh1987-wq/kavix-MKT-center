@@ -128,14 +128,19 @@ const SORT_SQL: Record<Sort, string> = {
   idle: `closed, ${ACT} asc`,
 };
 
+/** Cùng một khách (cùng lead_id) nhắn nhiều kênh → 1 dòng: chọn hội thoại ưu tiên nhất của khách đó; số đếm tính theo khách. */
+const CUST = "coalesce(lead_id, id)";
+
 /** Hàng đợi + bộ đếm theo tab trong MỘT truy vấn (bộ đếm áp cùng bộ lọc tìm kiếm/kênh/người/chế độ/giai đoạn). */
 export async function salesQueue(c: PoolClient, v: Viewer, f: QueueFilters): Promise<{ rows: QueueRow[]; counts: TabCounts }> {
   const digits = f.q.replace(/\D/g, "");
   const r = (await c.query(
     `${BASE_SQL}
-     select (select json_build_object('all', count(*), 'late', count(*) filter (where late), 'waiting', count(*) filter (where waiting),
-                                      'need_sales', count(*) filter (where need_sales), 'approval', count(*) filter (where approval)) from f) counts,
-            (select coalesce(json_agg(x), '[]') from (select * from f where ${TAB_SQL[f.tab]} order by ${SORT_SQL[f.sort]} limit $9) x) rows`,
+     select (select json_build_object('all', count(distinct ${CUST}), 'late', count(distinct ${CUST}) filter (where late), 'waiting', count(distinct ${CUST}) filter (where waiting),
+                                      'need_sales', count(distinct ${CUST}) filter (where need_sales), 'approval', count(distinct ${CUST}) filter (where approval)) from f) counts,
+            (select coalesce(json_agg(x), '[]') from (
+               select * from (select f.*, row_number() over (partition by ${CUST} order by ${SORT_SQL[f.sort]}) rn from f where ${TAB_SQL[f.tab]}) g
+                where rn = 1 order by ${SORT_SQL[f.sort]} limit $9) x) rows`,
     [v.allZalo, v.userId, likeEsc(f.q), f.channel, f.owner, f.mode, f.stage, digits.length >= 4 ? digits : "", f.limit])).rows[0];
   return { rows: r.rows as QueueRow[], counts: r.counts as TabCounts };
 }
@@ -150,9 +155,9 @@ export async function salesKpis(c: PoolClient, v: Viewer, showCost: boolean): Pr
   const flags = (await c.query(
     `${BASE_SQL}
      select (select count(*) from f where created_at > now() - interval '7 days')::int new7,
-            (select count(*) from f where need_sales)::int need_sales,
+            (select count(distinct ${CUST}) from f where need_sales)::int need_sales,
             (select count(*) from f where mode = 'human' and not closed)::int held_by_sales,
-            (select count(*) from f where late)::int late, (select count(*) from f where waiting)::int waiting,
+            (select count(distinct ${CUST}) from f where late)::int late, (select count(distinct ${CUST}) from f where waiting)::int waiting,
             (select coalesce(sum(drafts_pending), 0) from f)::int drafts_pending, (select coalesce(sum(drafts_blocked), 0) from f where not closed)::int drafts_blocked`,
     [v.allZalo, v.userId, "", "", "", "", "", ""])).rows[0];
   const money = (await c.query(
@@ -173,7 +178,7 @@ export async function salesKpis(c: PoolClient, v: Viewer, showCost: boolean): Pr
 }
 
 /** Hội thoại đang chọn: thông tin hội thoại + hồ sơ CRM + tin (300 tin MỚI NHẤT, xếp cũ→mới) + tệp + báo giá/việc chăm sóc đang mở. Chỉ tải cho 1 hội thoại. */
-export async function conversationDetail(c: PoolClient, v: Viewer, convId: string) {
+export async function conversationDetail(c: PoolClient, v: Viewer, convId: string, opts: { merged?: boolean } = {}) {
   if (!/^[0-9a-f-]{36}$/.test(convId)) return null;
   const conv = (await c.query(
     `select c.*, u.full_name owner_name, za.phone zalo_phone, za.status zalo_status,
@@ -197,9 +202,31 @@ export async function conversationDetail(c: PoolClient, v: Viewer, convId: strin
       where q.conversation_id = $1 and q.status = 'pending_approval' order by q.created_at limit 5`, [convId])).rows;
   const care = conv.lead_id ? (await c.query(
     `select id, title, status, due_at, channel from kmc.care_tasks where lead_id = $1 and status in ('open','pending_approval') order by due_at limit 3`, [conv.lead_id])).rows : [];
-  const others = conv.lead_id ? (await c.query(
-    `select c.id, c.channel, c.display_name from kmc.sales_conversations c where c.lead_id = $1 and c.id <> $2 and ($3::boolean or ${zaloVisibleSql("c", "$4")}) limit 5`,
+  // Các kênh khác của CÙNG khách (cùng lead_id). Zalo của nick người khác (D41-18): chỉ biết có, không có nội dung (can_open = false).
+  const linked = conv.lead_id ? (await c.query(
+    `select c.id, c.channel, c.display_name, u.full_name owner_name, ($3::boolean or ${zaloVisibleSql("c", "$4")}) can_open
+       from kmc.sales_conversations c left join kmc.users u on u.id = c.owner_user_id
+      where c.lead_id = $1 and c.id <> $2 and coalesce(c.work_scope, 'work') = 'work' order by c.channel, c.created_at limit 6`,
     [conv.lead_id, convId, v.allZalo, v.userId])).rows : [];
+  const others = linked.filter((o) => o.can_open);
+  const hiddenOthers = linked.filter((o) => !o.can_open).map((o) => ({ channel: o.channel, owner_name: o.owner_name }));
+  // Gộp kênh: lịch sử nối tiếp theo thời gian (tin khách + tin đã gửi của kênh khác; nháp/chờ duyệt kênh khác không hiện ở đây).
+  const merged = !!opts.merged && others.length > 0;
+  if (merged) {
+    const ids = others.map((o) => o.id);
+    const extra = (await c.query(
+      `select * from (select m.id, m.conversation_id, m.direction, m.author_kind, m.author_ref, m.body, m.status, m.platform_at, m.created_at, m.block_reason, m.original_body,
+                             null::jsonb ai_meta, null::uuid based_on_msg_id, null::text cau_khach, c.channel
+                        from kmc.sales_messages m join kmc.sales_conversations c on c.id = m.conversation_id
+                       where m.conversation_id = any($1::uuid[]) and (m.direction = 'in' or m.status = 'sent')
+                       order by m.platform_at desc, m.created_at desc limit 300) x order by platform_at, created_at`, [ids])).rows;
+    for (const m of msgs) m.channel = conv.channel;
+    msgs.push(...extra);
+    msgs.sort((a, b) => new Date(a.platform_at).getTime() - new Date(b.platform_at).getTime() || new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+    files.push(...(await c.query(
+      `select f.id, f.message_id, f.kind, f.file_name, f.fetch_status, f.version_check, q.quote_ref from kmc.sales_message_files f
+         join kmc.sales_messages m on m.id = f.message_id left join kmc.quotes q on q.id = f.quote_id where m.conversation_id = any($1::uuid[])`, [ids])).rows);
+  }
   // Khách đa kênh: cuộc chat Zalo CHƯA gắn khách nhưng có SĐT đã xác nhận trùng SĐT khách CRM này → gợi ý để người có quyền bấm gắn (không tự gộp).
   // Người không xem được nick đó (D41-18) chỉ biết "khách có Zalo với nick của X", không có liên kết/nội dung.
   const zaloSame = conv.lead_id && conv.lead_phone ? (await c.query(
@@ -208,7 +235,7 @@ export async function conversationDetail(c: PoolClient, v: Viewer, convId: strin
       where z.channel = 'zalo' and z.lead_id is null and z.id <> $4 and coalesce(z.work_scope, 'work') = 'work'
         and z.profile->'so_dien_thoai'->>'s' = 'confirmed' and z.profile->'so_dien_thoai'->>'v' = $1 limit 5`,
     [conv.lead_phone, v.allZalo, v.userId, convId])).rows : [];
-  return { conv, msgs, files, quotes, care, others, zaloSame };
+  return { conv, msgs, files, quotes, care, others, hiddenOthers, merged, zaloSame };
 }
 
 /** Tìm khách CRM để gắn cuộc chat Zalo chưa có khách (tên, công ty, SĐT ≥4 số). Chỉ khách người xem được thấy trong CRM. */

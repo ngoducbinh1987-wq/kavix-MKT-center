@@ -99,8 +99,18 @@ Theo D41-18 (dev 4e3722b): chỉ CEO xem chat Zalo của mọi nhân viên; trư
 - Cuộc chat Zalo chưa gắn: ô "Tìm khách CRM" (tên, công ty, SĐT ≥4 số; Sales chỉ thấy khách mình) → "Gắn vào".
 - Hàng đợi: nhãn kênh "Messenger + Zalo" khi khách đã nối hai kênh. Tìm theo SĐT ra mọi kênh của khách.
 - Test: `tests/sales_workspace.test.ts` (2 test mới), E2E 43/43, ảnh `evidence/sales-multichannel-1366x768.jpg`.
-- Lỗi còn theo dõi: React #418 (lệch HTML khi hydrate) xuất hiện ngẫu nhiên ~3/20 lượt E2E ở /sales, chưa tái hiện được có chủ đích; React tự dựng lại phía trình duyệt, không mất thao tác.
+- Lỗi còn theo dõi: React #418 (lệch HTML khi hydrate) ngẫu nhiên ~2/10 lượt E2E ở /sales khi tải trang. So HTML máy chủ với DOM sau khi dựng lại: không khác nội dung. Đã bỏ `<noscript>` và hoãn chấm "đang mở" tới sau hydrate, chưa hết. React tự dựng lại phía trình duyệt, không mất thao tác.
 
-## 9. Rollback
+## 9. Một cửa sổ cho cùng khách (CEO 17/12 chiều: "chuyển đổi trong khung chat")
+
+- Hàng đợi: khách đã nối nhiều kênh (cùng `lead_id`) chỉ còn **1 dòng** = hội thoại ưu tiên nhất của khách; số trên tab và KPI Quá hạn/Chờ trả lời/Cần Sales nhận đếm theo khách. Đang xem kênh khác của khách thì dòng đó vẫn được đánh dấu.
+- Khung chat: thanh `Tất cả kênh | Messenger | Zalo`. "Tất cả kênh" (mặc định) = lịch sử nối tiếp theo thời gian, mỗi tin có nhãn kênh; tab kênh = chỉ kênh đó (`?kv=one`). Khung soạn trả lời qua kênh đang chọn ("Trả lời qua Messenger"); ở tab Zalo (KMC không gửi Zalo) có lối "Trả lời qua Messenger →".
+- Nháp/chờ duyệt chỉ hiện cho hội thoại đang chọn; "Tất cả kênh" mở trên hội thoại Messenger nếu có.
+- D41-18: Zalo của nick người khác chỉ hiện tab mờ "Zalo · nick X" (không link, không nội dung, không vào lịch sử gộp).
+- Sales AI (soạn nháp): thêm tối đa 15 tin gần nhất của kênh khác cùng khách, gắn nhãn [Zalo]/[Messenger], đưa vào phần dữ liệu không tin cậy, dặn "coi là MỘT khách, không hỏi lại". Ước tính thêm vài trăm token/lượt, chỉ khi khách có kênh khác; trần chi phí hiện có giữ nguyên.
+- Khung soạn luôn nằm trọn trong màn hình khi khung chat chật (phần duyệt nháp tự co, tự cuộn).
+- Test: `tests/sales_multichannel.test.ts` (4 test: 1 dòng/khách, gộp lịch sử, quyền Zalo, ngữ cảnh AI), E2E 48/48, ảnh `evidence/sales-merged-channels-1366x768.jpg`.
+
+## 10. Rollback
 
 Chỉ đổi mã, không migration, không đổi dữ liệu. Rollback = `git revert` các commit "Sales Workspace P0/P1/P2" (hoặc revert PR) rồi deploy lại theo quy trình hiện có. Commit P0 có thể giữ riêng (chặn duyệt ở server) nếu chỉ muốn bỏ giao diện mới.

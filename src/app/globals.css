@@ -743,3 +743,18 @@ main.content:has(.sw) { flex: 1; min-height: 0; width: 100%; max-width: none; di
   .sw-chat-acts button { min-height: 36px; padding: 4px 10px; white-space: nowrap; }
   .sw-reject { flex-basis: 100%; max-width: none; margin: 0; }
 }
+
+/* Sales Workspace — khách nhiều kênh: chuyển kênh trong khung chat, nhãn kênh trên từng tin khi xem gộp */
+.sw-chtabs { display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 12px; border-bottom: 1px solid var(--line); flex-shrink: 0; font-size: 12.5px; }
+.sw-chtabs a, .sw-chtabs span { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); text-decoration: none; white-space: nowrap; }
+.sw-chtabs a.on { background: var(--brand, #0b7a3b); border-color: var(--brand, #0b7a3b); color: #fff; font-weight: 600; }
+.sw-chtabs a:hover:not(.on) { border-color: var(--ink-3); }
+.sw-chtabs span.off { color: var(--ink-3); border-style: dashed; cursor: help; }
+.sw-chtag { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 4px; font-size: 10.5px; font-weight: 700; line-height: 16px; background: #eef1f4; color: #44505c; }
+.sw-chtag.ch-zalo { background: #e6f0ff; color: #0b4fb3; }
+.sw-chtag.ch-messenger { background: #f0e9ff; color: #5b2bb5; }
+/* Khung chat chật (tab kênh + banner + nháp dài): phần duyệt nháp co lại (tự cuộn), khung soạn luôn nằm trong màn hình. */
+.sw-review { flex-shrink: 1; min-height: 72px; }
+.sw-chtabs { padding: 4px 12px; gap: 5px; }
+.sw-chtabs a, .sw-chtabs span { padding: 1px 9px; }
+.sw-item-sub .sw-ch { white-space: nowrap; }

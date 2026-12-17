@@ -20,6 +20,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
   const u = await requirePage("crm.read");
   const f = parseFilters(sp);
   const sel = sp.c && /^[0-9a-f-]{36}$/.test(sp.c) ? sp.c : null;
+  const kv = sp.kv === "one" ? "one" : "all";   // khách nhiều kênh: mặc định xem gộp mọi kênh, "one" = chỉ kênh đang chọn
   const lk = typeof sp.lk === "string" ? sp.lk.trim().slice(0, 60) : "";
   const showCost = u.role === "ceo" || u.role === "admin";
   const d = await db(u, async (c) => {
@@ -32,7 +33,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     const queue = await salesQueue(c, v, f);
     // Màn hình rộng: chưa chọn khách → mở sẵn khách ưu tiên nhất (chỉ tải 1 hội thoại). Điện thoại vẫn hiện danh sách trước.
     const shown = sel ?? queue.rows[0]?.id ?? null;
-    const detail = shown ? await conversationDetail(c, v, shown) : null;
+    const detail = shown ? await conversationDetail(c, v, shown, { merged: kv === "all" }) : null;
     const zleads = detail?.conv.channel === "zalo" ? (detail.conv.lead_id ? await leadOptions(c, detail.conv.lead_id) : await leadsByConvPhone(c, detail.conv.id)) : [];
     const lkRes = lk && detail?.conv.channel === "zalo" && !detail.conv.lead_id ? await leadSearch(c, v, lk) : [];
     const ks = detail ? (await c.query("select 1 from kmc.control_flags where active and scope in ('all','outreach','channel:' || $1) limit 1", [detail.conv.channel])).rowCount! > 0 : false;
@@ -85,10 +86,10 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
       <SummaryStrip k={d.kpis} b={d.board} zalo={d.zalo} orphanQuotes={d.orphanQuotes} showCost={showCost} canPrice={p.canPrice} zaloAdmin={["ceo", "admin"].includes(u.role)} zaloChat={u.role === "ceo"}
         waitingHref={`/sales${filterQuery({ ...f, tab: "waiting", limit: 60 })}`} />
       <div className="sw-main" id="sw-main" data-profile="closed">
-        <QueuePane rows={d.queue.rows} counts={d.queue.counts} f={f} selected={d.shown} owners={d.owners} mgr={d.mgr} />
+        <QueuePane rows={d.queue.rows} counts={d.queue.counts} f={f} selected={d.shown} selectedLead={d.detail?.conv.lead_id ?? null} owners={d.owners} mgr={d.mgr} />
         {d.detail ? (
           <>
-            <ConversationPane d={d.detail} p={p} rc={rc} back={back} mobileBack={listHref} drafting={d.ai?.drafting === true} />
+            <ConversationPane d={d.detail} p={p} rc={rc} back={back} mobileBack={listHref} drafting={d.ai?.drafting === true} hrefFor={(id, k) => `/sales${filterQuery(f, { c: id, kv: k === "one" ? "one" : null })}`} />
             <ProfilePane d={d.detail} p={p} rc={rc} back={back} ai={d.ai} chSend={chSend} zleads={d.zleads} lk={lk} lkRes={d.lkRes} />
           </>
         ) : (
