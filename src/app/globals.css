@@ -276,7 +276,7 @@ a.cx-kpi:hover { border-color: #7cb796; text-decoration: none; }
 .cx-quick a.active { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); font-weight: 700; }
 .cx-view { flex: none; }
 .cx-view .btn.small { white-space: nowrap; min-height: 28px; padding: 2px 8px; font-size: 12.5px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink-2); }
-.cx-tools { display: flex; gap: 6px; padding: 2px 12px 7px; align-items: center; flex: none; }
+.cx-tools { position: relative; display: flex; gap: 6px; padding: 2px 12px 7px; align-items: center; flex: none; }
 .cx-tools input[type=search] { flex: 1 1 200px; min-width: 120px; font-size: 13px; padding: 6px 10px; min-height: 32px; border-radius: 8px; }
 .cx-tools select { flex: 0 1 160px; min-width: 96px; width: auto; font-size: 13px; padding: 5px 8px; min-height: 32px; border-radius: 8px; }
 .cx-tools select.sm { flex-basis: 120px; }
@@ -285,10 +285,10 @@ a.cx-kpi:hover { border-color: #7cb796; text-decoration: none; }
 .cx-adv > summary { list-style: none; cursor: pointer; white-space: nowrap; }
 .cx-adv > summary::-webkit-details-marker { display: none; }
 .cx-adv[open] > summary { border-color: var(--brand); color: var(--brand); }
-.cx-advbox { position: absolute; z-index: 15; top: calc(100% + 4px); left: 0; width: min(560px, 90vw); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+.cx-advbox { position: absolute; z-index: 15; top: calc(100% + 4px); right: 0; width: min(520px, 90vw); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
   background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px; box-shadow: 0 8px 24px rgba(16, 24, 20, .14); }
 .cx-advbox label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--ink-3); }
-.cx-advbox select { font-size: 13px; padding: 5px 8px; min-height: 32px; }
+.cx-tools .cx-advbox select { flex: none; width: 100%; min-width: 0; font-size: 13px; padding: 5px 8px; min-height: 32px; }
 .cx-active { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 0 12px 6px; font-size: 12px; color: var(--ink-3); flex: none; }
 .cx-chip { border: 1px solid #b9dcc7; background: var(--brand-soft); color: var(--brand); border-radius: 12px; padding: 0 8px; font-weight: 600; text-decoration: none; }
 .cx-clear { font-weight: 600; margin-left: 4px; }
@@ -356,15 +356,25 @@ a.cx-b:hover { text-decoration: none; filter: brightness(.96); }
 .cx-card .meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; align-items: center; }
 /* Một màn hình trên desktop: trang không cuộn, bảng chiếm phần còn lại */
 @media (min-width: 1200px) and (min-height: 640px) {
-  main.content:has(.cx2) { padding: 8px 16px 8px; }
-  .cx2 { height: calc(100dvh - var(--cx-top, 62px) - 16px); }
-  /* Thanh menu trái cao đúng phần dưới thanh trên (62 px) để trang CRM không cuộn; menu dài thì cuộn trong menu. */
-  .shell:has(.cx2) .sidenav { top: var(--cx-top, 62px); height: calc(100dvh - var(--cx-top, 62px)); overflow-y: auto; }
+  /* Cùng cách với Sales Workspace: trang là cột flex cao đúng viewport, không trừ số px cố định (thanh trên / băng kill switch đổi cao vẫn đúng). */
+  body:has(.cx2) { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  body:has(.cx2) .shell { flex: 1; min-height: 0; }
+  body:has(.cx2) .sidenav { position: static; height: auto; overflow-y: auto; }
+  main.content:has(.cx2) { min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 8px 16px 8px; }
+  .cx2 { flex: 1 1 auto; min-height: 0; }
   .cx2 > .cx-list { flex: 1 1 auto; min-height: 220px; }
   .cx2 .cx-tablewrap { flex: 1 1 auto; }
 }
 @media (max-width: 1199px), (max-height: 639px) {
   .cx-tablewrap { max-height: 72vh; }
+}
+/* CRM ở 900–1199px: menu trái thu thành dải biểu tượng như /sales (nhãn vẫn có qua title + trình đọc màn hình) để bảng rộng hơn */
+@media (min-width: 900px) and (max-width: 1199px) {
+  body:has(.cx2) .shell { grid-template-columns: 60px minmax(0, 1fr); }
+  body:has(.cx2) .sidenav { padding: 10px 6px; }
+  body:has(.cx2) .sidenav a { justify-content: center; padding: 10px 0; position: relative; }
+  body:has(.cx2) .sidenav a > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  body:has(.cx2) .sidenav svg { width: 20px; height: 20px; }
 }
 @media (max-width: 1199px) { .cx-lhead { flex-wrap: wrap; } .cx-tools { flex-wrap: wrap; } .cx-tools input[type=search] { flex-basis: 100%; } .cx-overview { grid-template-columns: 1fr; } .cx-stable-wrap { flex: none; max-height: 140px; contain: none; } }
 @media (max-width: 1000px) { .cx-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cx-tools { flex-wrap: wrap; } .cx-lhead { flex-wrap: wrap; } }
@@ -426,7 +436,8 @@ a.cx-b:hover { text-decoration: none; filter: brightness(.96); }
   .cx-tools select { flex: 1 1 40%; }
   .cx-lhead h2 { flex: 1 1 100%; }
   .cx-view { display: none; }
-  .cx-advbox { grid-template-columns: 1fr; }
+  .cx-adv { position: static; }
+  .cx-advbox { grid-template-columns: 1fr; left: 12px; right: 12px; width: auto; }
   .cx-form { grid-template-columns: 1fr; }
   .cx-kv { grid-template-columns: 110px 1fr; }
   .cx-part { grid-template-columns: 105px 1fr 44px; }

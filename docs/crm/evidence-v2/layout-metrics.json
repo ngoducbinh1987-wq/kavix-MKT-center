@@ -1,0 +1,82 @@
+{
+ "label": "sau",
+ "note": "next build + next start, DB cục bộ 64 khách thử ẩn danh, tài khoản CEO thử",
+ "out": [
+  {
+   "size": "1366x768",
+   "pageOverflowX": 0,
+   "pageScrollY": 0,
+   "tableW": 1112,
+   "wrapW": 1112,
+   "tableScrollX": 0,
+   "listTop": 377,
+   "theadH": 28,
+   "rowH": {
+    "min": 47,
+    "max": 47,
+    "median": 47
+   },
+   "fullRowsVisible": 6,
+   "mobileCardsVisible": 0,
+   "cols": 9,
+   "kpiH": 71
+  },
+  {
+   "size": "1920x1080",
+   "pageOverflowX": 0,
+   "pageScrollY": 0,
+   "tableW": 1646,
+   "wrapW": 1646,
+   "tableScrollX": 0,
+   "listTop": 377,
+   "theadH": 28,
+   "rowH": {
+    "min": 47,
+    "max": 47,
+    "median": 47
+   },
+   "fullRowsVisible": 13,
+   "mobileCardsVisible": 0,
+   "cols": 9,
+   "kpiH": 71
+  },
+  {
+   "size": "1024x768",
+   "pageOverflowX": 0,
+   "pageScrollY": 540,
+   "tableW": 1040,
+   "wrapW": 914,
+   "tableScrollX": 126,
+   "listTop": 679,
+   "theadH": 28,
+   "rowH": {
+    "min": 47,
+    "max": 47,
+    "median": 47
+   },
+   "fullRowsVisible": 1,
+   "mobileCardsVisible": 0,
+   "cols": 9,
+   "kpiH": 71
+  },
+  {
+   "size": "390x844",
+   "pageOverflowX": 0,
+   "pageScrollY": 2929,
+   "tableW": 0,
+   "wrapW": 0,
+   "tableScrollX": 0,
+   "listTop": 0,
+   "theadH": 0,
+   "rowH": {
+    "min": 0,
+    "max": 0,
+    "median": 0
+   },
+   "fullRowsVisible": 0,
+   "mobileCardsVisible": 0,
+   "cols": 9,
+   "kpiH": 71
+  }
+ ]
+}
