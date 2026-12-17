@@ -52,7 +52,7 @@ describe("Màn hình Điều hành khách hàng — lọc nhanh, kênh, hạn ch
     id: Math.random().toString(36), contact_name: "A", contact_title: null, contact_phone: null, contact_email: null, company: null, segment: null, lead_score: null, grade: null,
     product_interest: null, need: null, qty_estimate: null, project_name: null, expected_value_vnd: null, stage: "assigned", sales_owner: "u1", owner_name: "Hà", source: "meta_messenger",
     province: null, has_fb: true, has_zalo: false, zalo_state: "unknown", last_contact_at: null, last_customer_reply_at: null, next_care_at: null, care_mode: "remind",
-    care_stop_reason: null, task_title: null, task_status: null, next_action: null, potential: null, revenue_month: 0, revenue_total: 0, orders: 0, created_at: "2026-12-01", waiting: false, ...o,
+    care_stop_reason: null, task_title: null, task_status: null, next_action: null, potential: null, revenue_month: 0, revenue_total: 0, orders: 0, orders_month: 0, created_at: "2026-12-01", waiting: false, ...o,
   });
   it("Hạn theo ngày giờ Việt Nam: 00:30 VN hôm nay vẫn là 'hôm nay'; hôm qua = quá hạn 1 ngày", () => {
     expect(vnDayStart(now)).toBe(Date.UTC(2026, 11, 14, 17, 0));

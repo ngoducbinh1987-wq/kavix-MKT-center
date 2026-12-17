@@ -10,7 +10,7 @@ export interface Row {
   project_name: string | null; expected_value_vnd: number | null; stage: string; sales_owner: string | null; owner_name: string | null; source: string;
   province: string | null; has_fb: boolean; has_zalo: boolean; zalo_state: string; last_contact_at: string | null; last_customer_reply_at: string | null;
   next_care_at: string | null; care_mode: string; care_stop_reason: string | null; task_title: string | null; task_status: string | null; next_action: string | null;
-  potential: string | null; revenue_month: number; revenue_total: number; orders: number; created_at: string; waiting: boolean;
+  potential: string | null; revenue_month: number; revenue_total: number; orders: number; orders_month: number; created_at: string; waiting: boolean;
 }
 
 /** 6 nhóm giai đoạn hiển thị (giữ giai đoạn chi tiết trong hồ sơ). */
@@ -24,6 +24,18 @@ export const STAGE_GROUPS: { key: string; label: string; stages: string[]; tone:
 ];
 export const stageGroup = (stage: string) => STAGE_GROUPS.find((g) => g.stages.includes(stage)) ?? STAGE_GROUPS[0];
 export const isOpen = (r: Pick<Row, "stage">) => ["moi", "tu_van", "bao_gia", "dam_phan"].includes(stageGroup(r.stage).key);
+/** Nhãn giai đoạn chi tiết khác nhãn nhóm (VD "Tư vấn" · "Đủ điều kiện"). 'assigned' là trạng thái BÀN GIAO, không phải giai đoạn
+   cơ hội → bảng CRM hiện "Mới" ở cột giai đoạn và "Đã giao Sales" ở cột Sales (CRM V2 P0, 17/12/2026). null = trùng nhóm. */
+export const STAGE_DETAIL_VI: Record<string, string> = {
+  qualifying: "Đang xác minh", qualified: "Đủ điều kiện", rfq: "Yêu cầu báo giá", quoted: "Đã báo giá", sample: "Đã gửi mẫu", lost: "Thua", opted_out: "Từ chối liên hệ",
+};
+export const stageDetail = (stage: string): string | null => STAGE_DETAIL_VI[stage] ?? null;
+/** Trạng thái người xử lý (tách khỏi giai đoạn): chưa giao / đã giao nhưng Sales chưa chuyển giai đoạn / đang phụ trách. */
+export function handoverOf(r: Pick<Row, "sales_owner" | "stage">): { label: string; tone: "" | "amber" } {
+  if (!r.sales_owner) return { label: "Chưa giao", tone: "amber" };
+  if (r.stage === "assigned") return { label: "Đã giao Sales", tone: "" };
+  return { label: "Đang phụ trách", tone: "" };
+}
 
 export const SOURCE_VI: Record<string, string> = {
   meta_messenger: "Facebook Messenger", messenger: "Facebook Messenger", website_form: "Website", website: "Website", zalo: "Zalo", phone: "Điện thoại",
@@ -56,9 +68,9 @@ export function dueDays(r: Pick<Row, "next_care_at" | "care_mode" | "stage">, no
   return Math.round((vnDayStart(now) - vnDayStart(new Date(r.next_care_at).getTime())) / DAY);
 }
 
-export const QUICK: { key: string; label: string; urgent?: boolean; mgrOnly?: boolean }[] = [
+export const QUICK: { key: string; label: string; short?: string; urgent?: boolean; mgrOnly?: boolean }[] = [
   { key: "all", label: "Tất cả" }, { key: "waiting", label: "Chờ trả lời", urgent: true }, { key: "due", label: "Đến hạn" }, { key: "late", label: "Quá hạn", urgent: true },
-  { key: "stale", label: "≥7 ngày chưa tương tác", urgent: true }, { key: "pending", label: "Chờ Zalo" }, { key: "grade_a", label: "Hạng A" }, { key: "unassigned", label: "Chưa giao", urgent: true, mgrOnly: true },
+  { key: "stale", label: "≥7 ngày chưa tương tác", short: "≥7 ngày im lặng", urgent: true }, { key: "pending", label: "Chờ Zalo" }, { key: "grade_a", label: "Hạng A" }, { key: "unassigned", label: "Chưa giao", urgent: true, mgrOnly: true },
 ];
 export function matchQuick(r: Row, k: string, now: number): boolean {
   const due = dueDays(r, now);
@@ -79,6 +91,7 @@ export function matchQuick(r: Row, k: string, now: number): boolean {
 export interface Filters { q: string; quick: string; owner: string; group: string; type: string; grade: string; channel: string; mode: string; age: string; sort: string; page: number; size: number }
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "d").toLowerCase();
 
+const STAGE_ORDER = STAGE_GROUPS.flatMap((g) => g.stages);
 export function applyFilters(rows: Row[], f: Filters, now: number): Row[] {
   const q = norm(f.q.trim());
   const digits = f.q.replace(/\D/g, "");
@@ -106,6 +119,7 @@ export function applyFilters(rows: Row[], f: Filters, now: number): Row[] {
     oldest: (a, b) => di(b) - di(a),
     value: (a, b) => Number(b.expected_value_vnd ?? 0) - Number(a.expected_value_vnd ?? 0),
     name: (a, b) => (a.contact_name ?? "").localeCompare(b.contact_name ?? "", "vi"),
+    stage: (a, b) => STAGE_ORDER.indexOf(b.stage) - STAGE_ORDER.indexOf(a.stage) || (b.lead_score ?? -1) - (a.lead_score ?? -1),
   };
   // Mặc định "cần xử lý trước": khách chờ trả lời → quá hạn → đến hạn → điểm cao.
   const pri = (a: Row, b: Row) =>
@@ -133,7 +147,10 @@ export function summarize(rows: Row[], now: number) {
     groups, open: open.length,
     openValue: valued.length ? valued.reduce((s, r) => s + Number(r.expected_value_vnd), 0) : null, valuedCount: valued.length,
     grades, avgScore: scored.length ? Math.round(scored.reduce((s, r) => s + Number(r.lead_score), 0) / scored.length) : null,
-    sales, revenueMonth: rows.reduce((s, r) => s + Number(r.revenue_month ?? 0), 0),
+    sales, revenueMonth: rows.reduce((s, r) => s + Number(r.revenue_month ?? 0), 0), ordersMonth: rows.reduce((s, r) => s + Number(r.orders_month ?? 0), 0),
+    // Đếm theo TOÀN BỘ phạm vi quyền (không theo bộ lọc). Các nhóm có thể trùng nhau (một khách vừa quá hạn vừa chờ trả lời) → không cộng dồn.
+    total: rows.length, won: rows.filter((r) => r.stage === "won").length,
+    quick: Object.fromEntries(QUICK.map((q) => [q.key, rows.filter((r) => matchQuick(r, q.key, now)).length])) as Record<string, number>,
   };
 }
 
@@ -147,11 +164,12 @@ export async function loadRows(c: PoolClient, v: Viewer) {
             exists (select 1 from kmc.sales_conversations cv where cv.lead_id = l.id and cv.channel = 'zalo') has_zalo,
             l.zalo_state, l.last_contact_at, l.last_customer_reply_at, l.next_care_at, l.care_mode, l.care_stop_reason, l.next_action, l.potential, l.created_at,
             t.title task_title, t.status task_status,
-            coalesce(o.rev_month, 0)::float8 revenue_month, coalesce(o.rev_total, 0)::float8 revenue_total, coalesce(o.n, 0)::int orders,
+            coalesce(o.rev_month, 0)::float8 revenue_month, coalesce(o.rev_total, 0)::float8 revenue_total, coalesce(o.n, 0)::int orders, coalesce(o.n_month, 0)::int orders_month,
             (l.last_customer_reply_at is not null and (l.last_contact_at is null or l.last_contact_at < l.last_customer_reply_at)) waiting
        from kmc.leads l left join kmc.users u on u.id = l.sales_owner left join kmc.companies co on co.id = l.company_id
-       left join lateral (select title, status from kmc.care_tasks t where t.lead_id = l.id and t.status in ('open','pending_approval','queued') limit 1) t on true
+       left join lateral (select title, status from kmc.care_tasks t where t.lead_id = l.id and t.status in ('open','pending_approval','queued') order by t.due_at, t.created_at limit 1) t on true
        left join lateral (select count(*) n, sum(actual_revenue) rev_total,
+                                 count(*) filter (where date_trunc('month', coalesce(confirmed_at, created_at) at time zone 'Asia/Ho_Chi_Minh') = date_trunc('month', now() at time zone 'Asia/Ho_Chi_Minh')) n_month,
                                  sum(actual_revenue) filter (where date_trunc('month', coalesce(confirmed_at, created_at) at time zone 'Asia/Ho_Chi_Minh') = date_trunc('month', now() at time zone 'Asia/Ho_Chi_Minh')) rev_month
                             from kmc.orders o where o.lead_id = l.id and o.status = 'confirmed') o on true
       where l.merged_into is null and not l.is_test and ${leadVisibleSql("l", "$1", "$2")}

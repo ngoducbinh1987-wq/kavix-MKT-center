@@ -18,7 +18,7 @@ Branch `claude/project-thread-02vxmf`. Migration `db/migrations/0080_crm_custome
 | `src/crm/screen.ts` | Màn hình "Điều hành khách hàng": nhóm giai đoạn, lọc nhanh, lọc/sắp xếp, tổng hợp theo Sales, `loadRows` (theo quyền) |
 | `src/core/crm/score.ts` + `rescoreLeads` (`src/core/engine/engine.ts`) | Chấm điểm khách lead-v2 (quy tắc, 0 đ) |
 | `src/components/ScoreCard.tsx` | Thẻ điểm: tổng, hạng, từng nhóm + lý do, thông tin còn thiếu |
-| `/crm/leads` (+ `drawer.tsx`, `export/route.ts`) | Màn hình một trang: tổng quan cơ hội, bảng theo Sales, lọc nhanh, bảng khách, ngăn chi tiết 4 tab (Hồ sơ 360° · Lịch sử · Chăm sóc · Cơ hội), xuất CSV |
+| `/crm/leads` (+ `drawer.tsx`, `enhance.tsx`, `export/route.ts`) | One-Screen V2 (17/12, `docs/crm/V2_ONESCREEN.md`): 5 KPI, giai đoạn + hiệu quả Sales, lọc nhanh + Bộ lọc nâng cao, bảng 9 cột tiêu đề cố định, ngăn chi tiết 4 tab (Hồ sơ 360° · Lịch sử · Chăm sóc · Cơ hội), xuất CSV |
 | `/crm/leads/[id]`, `/crm/care` | Trang hồ sơ đầy đủ (nhắn khách, gộp trùng), bảng điều hành + việc + trùng hồ sơ |
 
 ## 3. Chu kỳ mặc định (ngày)

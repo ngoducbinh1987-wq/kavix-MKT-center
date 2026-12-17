@@ -1,0 +1,158 @@
+[
+ {
+  "name": "KPI quá hạn = số trên nút lọc nhanh",
+  "pass": true,
+  "extra": "31/31"
+ },
+ {
+  "name": "Bấm KPI quá hạn → danh sách đúng số",
+  "pass": true,
+  "extra": "31"
+ },
+ {
+  "name": "Mọi dòng lọc quá hạn đều có nhãn \"Quá hạn\"",
+  "pass": true,
+  "extra": "24 dòng"
+ },
+ {
+  "name": "Đổi ô chọn hạng → tự lọc, giữ lọc quá hạn, URL gọn",
+  "pass": true,
+  "extra": "/crm/leads?quick=late&grade=B"
+ },
+ {
+  "name": "Chip bộ lọc đang bật hiển thị",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Tìm không dấu \"khach thu 05\"",
+  "pass": true,
+  "extra": "Khách thử 05"
+ },
+ {
+  "name": "Sắp xếp tên A–Z",
+  "pass": true,
+  "extra": "Khách thử 01,Khách thử 02,Khách thử 03"
+ },
+ {
+  "name": "Trang 2 tiếp nối, giữ sắp xếp + cỡ trang",
+  "pass": true,
+  "extra": "Khách thử 13"
+ },
+ {
+  "name": "Bấm tên → mở đúng khách",
+  "pass": true,
+  "extra": "Khách thử 08"
+ },
+ {
+  "name": "Ngăn mở giữ bộ lọc trong URL",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Hồ sơ 360°: việc tiếp theo nằm trên cùng",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Focus vào ngăn khi mở",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Escape đóng ngăn, giữ lọc",
+  "pass": true,
+  "extra": "/crm/leads?quick=late"
+ },
+ {
+  "name": "Giữ vị trí cuộn bảng sau khi đóng",
+  "pass": true,
+  "extra": "scrollTop=200"
+ },
+ {
+  "name": "Trả focus về đúng dòng khách",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Lịch sử: không có mã UUID / system: / webhook:",
+  "pass": true,
+  "extra": "Khách nhắn (Messenger) · 11:05 15/12/2026 | Bên em cần báo giá cáp tín hiệu chống cháy ạ | Nhắc khách phản hồi báo giá · 11:05 17/12/2026 · Đang chờ Sales | Tạo hồ sơ khách · 11:05 17/12/2026 · Facebook"
+ },
+ {
+  "name": "Lịch sử: có \"Đã phân công Sales\" + \"Nhắc chăm sóc quá hạn\"",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Nút Back trình duyệt về tab trước",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Deep link ?open=&tab=opp mở đúng tab Cơ hội",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Xuất CSV theo bộ lọc quá hạn",
+  "pass": true,
+  "extra": "31 dòng"
+ },
+ {
+  "name": "“+ Bộ lọc” mở 4 lọc nâng cao",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Hộp lọc nâng cao nằm trong màn hình, ô chọn cao bình thường",
+  "pass": true,
+  "extra": "x=600 w=520 h=32"
+ },
+ {
+  "name": "Lọc nâng cao kênh \"Chờ Zalo\" giữ lọc quá hạn",
+  "pass": true,
+  "extra": "24"
+ },
+ {
+  "name": "Không lỗi JS trên trang",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Không gọi dịch vụ AI từ trình duyệt",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Mobile 390: hộp lọc nâng cao nằm trong màn hình",
+  "pass": true,
+  "extra": "x=25 w=340"
+ },
+ {
+  "name": "Mobile 390: không cuộn ngang trang",
+  "pass": true,
+  "extra": ""
+ },
+ {
+  "name": "Sales chỉ thấy khách được giao, không có cột/ô chọn Sales",
+  "pass": true,
+  "extra": "Khách được giao cho Nguyễn Văn Sales Một · 32 khách · điểm khách chấm bằng quy tắc (0 đ AI)"
+ },
+ {
+  "name": "Bảng Sales của nhân viên chỉ 1 dòng (chính mình)",
+  "pass": true,
+  "extra": "1"
+ },
+ {
+  "name": "Sales mở hồ sơ không được giao → bị chặn, không lộ lịch sử",
+  "pass": true,
+  "extra": "Khách này không được giao cho bạn\n\nĐóng"
+ },
+ {
+  "name": "Sales xuất CSV chỉ khách mình",
+  "pass": true,
+  "extra": "32 dòng"
+ }
+]
+PASS 31/31

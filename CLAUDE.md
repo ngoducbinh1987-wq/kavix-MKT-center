@@ -16,6 +16,7 @@
 
 ## CRM khách hàng + AI chăm sóc (branch claude/project-thread-02vxmf)
 - Thiết kế, kênh, chu kỳ, quyền: `docs/crm/README.md`. Migration 0080, 0081. Code `src/crm/*`, trang `/crm/leads` (một trang + chấm điểm lead-v2), `/crm/care`. Quyết định D41-12..16.
+- CRM One-Screen V2 (17/12, branch claude/project-thread-042tpv): `docs/crm/V2_ONESCREEN.md` (đo bố cục, định nghĩa KPI, E2E, rubric, rollback). Không migration. D41-19.
 
 ## KMC V4.2 Học liên tục (branch claude/project-thread-hrjyar)
 - Checkpoint: `docs/v42/PROGRESS.md`; baseline `docs/v42/BASELINE.md`; thiết kế `docs/v42/README.md`; quyết định `docs/v42/DECISIONS.md`. Migration 0090. Code `src/v42/*`, cờ org_settings `v42` (mặc định tắt). Commit `V4.2 P<n>: ...`.
