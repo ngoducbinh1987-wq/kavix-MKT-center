@@ -9,7 +9,7 @@ Mục tiêu: KMC tự làm video marketing chất lượng cho KAVIX từ **cả
 | Dữ liệu | Supabase `kmc.media_assets`, `kmc.media_shots`, `kmc.video_jobs` (migration 0070) + `content_items` (content_type `video`) → `qa_checks` → `approvals` (publish_social, scope.kind=video) → `publications` (manual_export) | Byte video nằm trên đĩa VPS (Supabase gói free 1 GB) |
 | Render | Video Worker trên VPS (`deploy/video`, Docker: 3 GB RAM, 3 CPU, read-only, no-new-privileges, cap-drop ALL) | Không mật khẩu DB, không khóa AI; chỉ `VIDEO_WORKER_TOKEN` |
 | Dựng | HyperFrames 0.10.43 (`render`, `check`, biến composition, color grading), FFmpeg (cắt cảnh, đo, loudnorm), GSAP | Kit 6 cảnh `video/kit`, trình biên dịch `src/video/compose.ts` |
-| Giọng đọc | Azure AI Speech gói Free F0 (`AZURE_TTS_KEY` + `AZURE_TTS_REGION` trên VPS, giọng `vi-VN-HoaiMyNeural`; trần 400.000 ký tự/tháng do worker tự đếm). FPT.AI giữ làm đường cũ. Không có khóa hoặc lỗi = video không lời | Kokoro của HyperFrames không có tiếng Việt; FPT.AI Console ngừng nhận đăng ký TTS từ 06/07/2026 |
+| Giọng đọc | Google Cloud TTS Chirp 3: HD (`GOOGLE_TTS_API_KEY`, giọng `vi-VN-Chirp3-HD-Aoede`, trần 500.000 ký tự/tháng — free 1 triệu, vượt tính tiền). Dự phòng: Azure AI Speech gói Free F0 (`AZURE_TTS_KEY` + `AZURE_TTS_REGION` trên VPS, giọng `vi-VN-HoaiMyNeural`; trần 400.000 ký tự/tháng do worker tự đếm). FPT.AI giữ làm đường cũ. Không có khóa hoặc lỗi = video không lời | Kokoro của HyperFrames không có tiếng Việt; FPT.AI Console ngừng nhận đăng ký TTS từ 06/07/2026 |
 | Phụ đề | Theo thời điểm từ của lời đọc đã biết (`wordTimes`); Whisper (`hyperframes transcribe --language vi`) cho tư liệu có tiếng nói | |
 
 ## 6 template (`src/video/templates.ts`) — đổi dữ liệu, không lập trình lại
@@ -53,3 +53,15 @@ curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/
 ```
 (Bộ cài tự thêm các dòng `AZURE_TTS_*` còn thiếu vào worker.env; chạy bộ cài một lần trước nếu sed không thấy dòng.)
 F0: 0,5 triệu ký tự/tháng, 20 lượt/60 giây (worker giãn cách 3,2 giây). Hết hạn mức Azure trả 429 → video không lời, không tính tiền. Đếm tại `/data/tts-usage.json`.
+
+## Giọng đọc Google Chirp 3: HD — cài đặt (ưu tiên trước Azure)
+
+1. console.cloud.google.com → chọn/tạo project → APIs & Services → Library → bật **Cloud Text-to-Speech API**. Project phải gắn tài khoản thanh toán (Google bắt buộc).
+2. APIs & Services → Credentials → Create credentials → API key → Edit → API restrictions: **Restrict key** → chỉ chọn Cloud Text-to-Speech API → Save.
+3. Trên VPS (lệnh 1 thêm dòng cấu hình, lệnh 2 điền khóa, lệnh 3 cài lại để nạp khóa):
+```
+curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/dev/deploy/video/install-video-worker.sh | sudo KMC_VIDEO_BRANCH=dev bash
+sudo sed -i 's|^GOOGLE_TTS_API_KEY=.*|GOOGLE_TTS_API_KEY=KHOA|' /etc/kmc-video/worker.env
+curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/dev/deploy/video/install-video-worker.sh | sudo KMC_VIDEO_BRANCH=dev bash
+```
+Google KHÔNG tự dừng khi hết 1 triệu ký tự miễn phí → worker tự dừng ở `GOOGLE_TTS_MONTHLY_CHAR_CAP` (500.000), sau đó video không lời. Nên đặt thêm Budget alert trong Billing.
