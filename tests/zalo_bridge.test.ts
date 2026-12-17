@@ -140,6 +140,16 @@ describe("Kết nối bằng QR hiện trong KMC", () => {
     expect(row.disconnect_reason).toContain("từ chối");
   });
 
+  it("cầu nối từ chối cấp QR → thông báo kèm lý do của cầu nối", async () => {
+    const saved = { ...links };
+    const orig = bridge.startQrLink!;
+    bridge.startQrLink = async () => { throw new Error("Cầu nối Zalo 409: phone already linked"); };
+    try {
+      expect(await err(as(`user:${ceoId}`, (c) => startLink(c, ceo(), { userId: s3, phone: "0944444444", provider: bridge }))))
+        .toBe("Cầu nối Zalo không cấp được QR (409: phone already linked) — kiểm tra cầu nối trên VPS rồi thử lại");
+    } finally { bridge.startQrLink = orig; Object.assign(links, saved); }
+  });
+
   it("Sales không có quyền xem/tạo QR", async () => {
     const r = await as(`user:${ceoId}`, (c) => startLink(c, ceo(), { userId: s3, phone: "0933333333", provider: bridge }));
     expect(await err(as(`user:${s1}`, (c) => pollQrLink(c, { userId: s1, role: "sales", orgId }, r.id, bridge)))).toContain("quản trị");

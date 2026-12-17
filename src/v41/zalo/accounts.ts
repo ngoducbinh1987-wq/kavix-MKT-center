@@ -46,7 +46,9 @@ export async function startLink(c: PoolClient, w: Admin, x: { userId: string; ph
     } catch (e) {
       await c.query("rollback to savepoint zl");
       await c.query("update kmc.zalo_accounts set status = 'expired', link_expires_at = null, disconnect_reason = $2 where id = $1", [r.id, `Cầu nối không cấp được QR: ${(e as Error).message}`.slice(0, 300)]);
-      throw new AppError("ZALO_QR_FAILED", "Cầu nối Zalo không cấp được QR — kiểm tra cầu nối trên VPS rồi thử lại", 502);
+      // Lỗi này làm hủy cả giao dịch (không còn dòng nào ghi lại) → đưa lý do của cầu nối vào thông báo để biết nguyên nhân.
+      const why = (e as Error).message.replace(/^Cầu nối Zalo /, "").slice(0, 160);
+      throw new AppError("ZALO_QR_FAILED", `Cầu nối Zalo không cấp được QR (${why}) — kiểm tra cầu nối trên VPS rồi thử lại`, 502);
     }
   }
   return { id: r.id as string, expiresAt: r.link_expires_at as Date, qr, qrViaApi: x.provider.qrLinkViaApi };
