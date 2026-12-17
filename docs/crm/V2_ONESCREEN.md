@@ -38,7 +38,7 @@ Các nhóm có thể trùng nhau (khách vừa quá hạn vừa chờ trả lờ
 
 ## 4. Kiểm thử
 - `npm test`: 725 đạt / 4 bỏ qua (gồm `tests/crm_v2.test.ts` 5 ca mới). `npm run lint`, `npm run typecheck`, `npm run secrets:scan` đạt. `next build` đạt.
-- E2E trình duyệt `tests/ui/crm_v2.js` (bản build, DB cục bộ, không gửi tin, không tạo bản ghi): **31/31** — `evidence-v2/e2e-results.txt`. Gồm: KPI quá hạn = nút lọc = số dòng = số dòng CSV; tự lọc khi đổi ô chọn giữ lọc cũ; tìm không dấu; sắp xếp + trang 2; mở đúng khách 1 lần bấm, focus, Escape, giữ vị trí cuộn, trả focus; lịch sử không lộ mã; Back trình duyệt; deep link tab; hộp lọc nâng cao trong màn hình (desktop + 390); Sales chỉ thấy khách mình, không có cột/ô Sales, mở hồ sơ người khác bị chặn, CSV chỉ khách mình; 0 lỗi JS; 0 lời gọi dịch vụ AI.
+- E2E trình duyệt `tests/ui/crm_v2.ts` (`CRM_CEO_PW=… CRM_SALES_PW=… npx tsx tests/ui/crm_v2.ts`) (bản build, DB cục bộ, không gửi tin, không tạo bản ghi): **31/31** — `evidence-v2/e2e-results.txt`. Gồm: KPI quá hạn = nút lọc = số dòng = số dòng CSV; tự lọc khi đổi ô chọn giữ lọc cũ; tìm không dấu; sắp xếp + trang 2; mở đúng khách 1 lần bấm, focus, Escape, giữ vị trí cuộn, trả focus; lịch sử không lộ mã; Back trình duyệt; deep link tab; hộp lọc nâng cao trong màn hình (desktop + 390); Sales chỉ thấy khách mình, không có cột/ô Sales, mở hồ sơ người khác bị chặn, CSV chỉ khách mình; 0 lỗi JS; 0 lời gọi dịch vụ AI.
 - Chưa kiểm: dữ liệu production thật (chưa deploy), trình đọc màn hình thật, trang khi băng kill switch bật (bố cục flex đã tính, chưa chụp).
 
 ## 5. Rubric (tự chấm theo bằng chứng — cần A02/CEO chấm độc lập)

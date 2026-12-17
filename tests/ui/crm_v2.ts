@@ -1,19 +1,19 @@
 // E2E CRM One-Screen V2 (17/12/2026) — chạy trên DB cục bộ có dữ liệu thử ẩn danh (Sales không được giao 'Khách thử 40'). Không gửi tin, không tạo bản ghi.
-// BASE_URL=http://localhost:3000 CRM_CEO_PW=... CRM_SALES_PW=... node tests/ui/crm_v2.js
-const { chromium } = require('playwright'); const fs = require('fs');
-const pwOf = (k) => process.env[k] ?? (() => { throw new Error('Thiếu biến môi trường ' + k); })();
+// BASE_URL=http://localhost:3000 CRM_CEO_PW=... CRM_SALES_PW=... npx tsx tests/ui/crm_v2.ts
+import { chromium, type BrowserContext } from "playwright-core";
+const pwOf = (k: string): string => process.env[k] ?? (() => { throw new Error('Thiếu biến môi trường ' + k); })();
 const B = process.env.BASE_URL ?? 'http://localhost:3000';
-const res = []; const ok = (name, cond, extra = '') => { res.push({ name, pass: !!cond, extra }); };
-async function login(ctx, email, file) {
+const res: { name: string; pass: boolean; extra: string }[] = []; const ok = (name: string, cond: unknown, extra = '') => { res.push({ name, pass: !!cond, extra }); };
+async function login(ctx: BrowserContext, email: string, file: string) {
   const p = await ctx.newPage(); await p.goto(B + '/login'); await p.fill('#email', email); await p.fill('#password', pwOf(file));
-  await Promise.all([p.waitForURL((u) => !u.pathname.startsWith('/login')), p.click('form button.primary')]); return p;
+  await Promise.all([p.waitForURL((u: URL) => !u.pathname.startsWith('/login')), p.click('form button.primary')]); return p;
 }
 (async () => {
-  const b = await chromium.launch();
+  const b = await chromium.launch({ executablePath: process.env.CHROME ?? "/opt/pw-browsers/chromium", args: ["--no-sandbox"] });
   const ctx = await b.newContext({ viewport: { width: 1366, height: 768 } });
   const p = await login(ctx, process.env.CRM_CEO_EMAIL ?? 'ceo@example.test', 'CRM_CEO_PW');
-  const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
-  const reqs = []; p.on('request', (r) => { const u = r.url(); if (/anthropic|openai|generativelanguage/.test(u)) reqs.push(u); });
+  const errs: string[] = []; p.on('pageerror', (e: Error) => errs.push(String(e)));
+  const reqs: string[] = []; p.on('request', (r: { url(): string }) => { const u = r.url(); if (/anthropic|openai|generativelanguage/.test(u)) reqs.push(u); });
   await p.goto(B + '/crm/leads', { waitUntil: 'networkidle' });
   const kpiLate = Number((await p.locator('.cx-kpi').nth(1).locator('b').innerText()).split('/')[0]);
   const chipLate = Number(await p.locator('.cx-quick a', { hasText: 'Quá hạn' }).locator('b').innerText());
@@ -21,10 +21,10 @@ async function login(ctx, email, file) {
   await p.locator('.cx-kpi').nth(1).click(); await p.waitForURL(/quick=late/);
   await p.waitForLoadState('networkidle');
   const footTxt = await p.locator('.cx-foot').innerText();
-  const n = Number(footTxt.match(/\/ (\d+) khách/)[1]);
+  const n = Number(footTxt.match(/\/ (\d+) khách/)![1]);
   ok('Bấm KPI quá hạn → danh sách đúng số', n === kpiLate, `${n}`);
-  const badges = await p.locator('.cx-table tbody tr').evaluateAll((rows) => rows.map((r) => r.querySelector('.cx-b.red')?.textContent ?? ''));
-  ok('Mọi dòng lọc quá hạn đều có nhãn "Quá hạn"', badges.every((t) => /Quá hạn/.test(t)), `${badges.length} dòng`);
+  const badges = await p.locator('.cx-table tbody tr').evaluateAll((rows: Element[]) => rows.map((r) => r.querySelector('.cx-b.red')?.textContent ?? ''));
+  ok('Mọi dòng lọc quá hạn đều có nhãn "Quá hạn"', badges.every((t: string) => /Quá hạn/.test(t)), `${badges.length} dòng`);
   // Đổi ô chọn → tự lọc (JS), giữ quick
   await p.selectOption('select[name=grade]', 'B'); await p.waitForURL(/grade=B/); await p.waitForLoadState('networkidle');
   ok('Đổi ô chọn hạng → tự lọc, giữ lọc quá hạn, URL gọn', /quick=late/.test(p.url()) && /grade=B/.test(p.url()) && !/q=&/.test(p.url()), p.url().replace(B, ''));
@@ -43,7 +43,7 @@ async function login(ctx, email, file) {
   ok('Trang 2 tiếp nối, giữ sắp xếp + cỡ trang', n2.length === 12 && n2[0].localeCompare(n1[11], 'vi') > 0 && /sort=name/.test(p.url()) && /size=12/.test(p.url()), n2[0]);
   // Cuộn trong bảng, mở ngăn chi tiết, Escape đóng, giữ vị trí cuộn + focus
   await p.goto(B + '/crm/leads?quick=late', { waitUntil: 'networkidle' });
-  await p.locator('.cx-tablewrap').evaluate((e) => { e.scrollTop = 200; });
+  await p.locator('.cx-tablewrap').evaluate((e: Element) => { e.scrollTop = 200; });
   const row = p.locator('.cx-table tbody tr').nth(6); const rowName = await row.locator('.cx-name').innerText();
   await row.locator('.cx-name').click(); await p.waitForSelector('#cx-drawer'); await p.waitForLoadState('networkidle');
   ok('Bấm tên → mở đúng khách', (await p.locator('#cx-drawer h2').innerText()) === rowName, rowName);
@@ -52,10 +52,10 @@ async function login(ctx, email, file) {
   await p.waitForTimeout(300);
   ok('Focus vào ngăn khi mở', await p.evaluate(() => document.activeElement?.id === 'cx-drawer'));
   await p.keyboard.press('Escape'); await p.waitForSelector('#cx-drawer', { state: 'detached' }); await p.waitForTimeout(400);
-  const st = await p.locator('.cx-tablewrap').evaluate((e) => e.scrollTop);
+  const st = await p.locator('.cx-tablewrap').evaluate((e: Element) => e.scrollTop);
   ok('Escape đóng ngăn, giữ lọc', /quick=late/.test(p.url()) && !/open=/.test(p.url()), p.url().replace(B, ''));
   ok('Giữ vị trí cuộn bảng sau khi đóng', st >= 150, `scrollTop=${st}`);
-  ok('Trả focus về đúng dòng khách', await p.evaluate((nm) => document.activeElement?.textContent === nm, rowName));
+  ok('Trả focus về đúng dòng khách', await p.evaluate((nm: string) => document.activeElement?.textContent === nm, rowName));
   // Tab lịch sử qua nút Xem: không lộ mã ID / mã sự kiện
   await p.locator('.cx-table tbody tr').first().locator('.cx-act').click(); await p.waitForURL(/tab=history/); await p.waitForLoadState('networkidle');
   const hist = await p.locator('.cx-chat').innerText();
@@ -71,24 +71,24 @@ async function login(ctx, email, file) {
   ok('Deep link ?open=&tab=opp mở đúng tab Cơ hội', (await p.locator('.cx-tabs a.on').innerText()) === 'Cơ hội');
   // Xuất CSV đúng bộ lọc
   await p.goto(B + '/crm/leads?quick=late', { waitUntil: 'networkidle' });
-  const href = await p.locator('a', { hasText: 'Xuất danh sách' }).getAttribute('href');
+  const href = await p.locator('a', { hasText: 'Xuất danh sách' }).getAttribute('href') ?? '';
   const csv = await (await ctx.request.get(B + href)).text();
   const csvRows = csv.trim().split('\n').length - 1;
   ok('Xuất CSV theo bộ lọc quá hạn', href.includes('quick=late') && csvRows === kpiLate, `${csvRows} dòng`);
   // Nút Bộ lọc nâng cao
   await p.locator('.cx-adv summary').click();
   ok('“+ Bộ lọc” mở 4 lọc nâng cao', (await p.locator('.cx-advbox select').count()) === 4);
-  const box = await p.locator('.cx-advbox').boundingBox(); const selH = await p.locator('.cx-advbox select').first().evaluate((e) => e.getBoundingClientRect().height);
+  const box = (await p.locator('.cx-advbox').boundingBox())!; const selH = await p.locator('.cx-advbox select').first().evaluate((e: Element) => e.getBoundingClientRect().height);
   ok('Hộp lọc nâng cao nằm trong màn hình, ô chọn cao bình thường', box.x >= 0 && box.x + box.width <= 1366 && selH < 40, `x=${Math.round(box.x)} w=${Math.round(box.width)} h=${Math.round(selH)}`);
   await p.selectOption('.cx-advbox select[name=channel]', 'pending'); await p.waitForURL(/channel=pending/); await p.waitForLoadState('networkidle');
-  const chN = Number((await p.locator('.cx-foot').innerText()).match(/\/ (\d+) khách/)[1]);
+  const chN = Number((await p.locator('.cx-foot').innerText()).match(/\/ (\d+) khách/)![1]);
   ok('Lọc nâng cao kênh "Chờ Zalo" giữ lọc quá hạn', /quick=late/.test(p.url()) && chN > 0 && chN <= kpiLate, `${chN}`);
   ok('Không lỗi JS trên trang', errs.length === 0, errs.join(' | ').slice(0, 200));
   ok('Không gọi dịch vụ AI từ trình duyệt', reqs.length === 0);
   // Mobile 390: hộp lọc nâng cao không tràn
   const mp = await ctx.newPage(); await mp.setViewportSize({ width: 390, height: 844 });
   await mp.goto(B + '/crm/leads', { waitUntil: 'networkidle' }); await mp.locator('.cx-adv summary').click();
-  const mb = await mp.locator('.cx-advbox').boundingBox();
+  const mb = (await mp.locator('.cx-advbox').boundingBox())!;
   ok('Mobile 390: hộp lọc nâng cao nằm trong màn hình', mb.x >= 0 && mb.x + mb.width <= 390, `x=${Math.round(mb.x)} w=${Math.round(mb.width)}`);
   ok('Mobile 390: không cuộn ngang trang', await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await mp.close();
