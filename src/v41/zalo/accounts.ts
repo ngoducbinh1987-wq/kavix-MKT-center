@@ -69,6 +69,7 @@ export async function pollQrLink(c: PoolClient, w: Admin | null, linkId: string,
       await c.query(`update kmc.zalo_accounts set status = 'linked', provider_account_id = $2, zalo_uid = $3, display_name = coalesce($4, display_name),
                        verify_method = 'provider_phone_lookup', linked_at = now(), link_expires_at = null, link_state = 'connected', last_event_at = now()
                      where id = $1 and status = 'pending'`, [l.id, st.sessionId, st.zaloUid, st.displayName]);
+      await queueInitialBackfill(c, l.id);
       return { status: "linked", state: "connected", qr: null };
     }
     if (uid) {
@@ -94,6 +95,17 @@ async function failLink(c: PoolClient, l: ZaloAccountRow, status: "mismatch", st
   await p.logout?.(st.sessionId).catch(() => undefined);   // hủy phiên nick lạ bên cầu nối, không giữ dữ liệu của nick đó
   await notifyRoles(c, l.org_id, ["ceo", "admin"], "zalo_link", "Quét nhầm nick Zalo",
     `Nick "${st.displayName ?? "?"}" không phải số ${l.phone}. Đã hủy phiên nick đó; bấm "Kết nối Zalo" lại và quét bằng đúng nick.`, "/sales/zalo", `zalo-mismatch:${l.id}`);
+}
+
+/** Ngay khi gán nick: xếp một lượt lấy bù lịch sử 1-1 (BACKFILL_DAYS ngày gần nhất mà nhà cung cấp còn giữ).
+    Tin nhà cung cấp gửi sang TRƯỚC lúc KMC gán nick bị bỏ qua (nick chưa kết nối) và đã đánh dấu trùng theo mã sự kiện,
+    nên phải lấy lại qua API danh sách tin (chống trùng theo mã tin). Chạy ở vòng zaloTick kế tiếp. */
+export const BACKFILL_DAYS = 7;
+export async function queueInitialBackfill(c: PoolClient, accountId: string) {
+  await c.query(
+    `insert into kmc.zalo_gaps (org_id, account_id, started_at, ended_at, reason, status, detail)
+     select org_id, id, now() - make_interval(days => $2), now(), 'Lấy bù lịch sử khi vừa kết nối', 'pending_reconcile', '{"kind":"initial_backfill"}'
+       from kmc.zalo_accounts where id = $1 and status = 'linked'`, [accountId, BACKFILL_DAYS]);
 }
 
 export async function expireLinks(c: PoolClient) {
@@ -132,6 +144,7 @@ export async function checkPendingLinks(c: PoolClient, p: ZaloProvider) {
       used.add(hit.id);
       await c.query(`update kmc.zalo_accounts set status = 'linked', provider_account_id = $2, zalo_uid = $3, display_name = $4, verify_method = 'provider_phone_lookup',
                        linked_at = now(), link_expires_at = null, last_event_at = now() where id = $1`, [hit.id, acc.id, acc.zaloUid, acc.name]);
+      await queueInitialBackfill(c, hit.id);
       out.linked++;
     } else if (anyLookup) unmatched.push(acc); else out.unverifiable++;
   }
@@ -155,6 +168,7 @@ export async function manualVerify(c: PoolClient, w: Admin, linkId: string, prov
   const r = await c.query(`update kmc.zalo_accounts set status = 'linked', provider_account_id = $2, zalo_uid = $3, display_name = $4, verify_method = 'manual_admin',
                             linked_at = now(), link_expires_at = null, last_event_at = now() where id = $1 and status = 'pending'`, [linkId, acc.id, acc.zaloUid, acc.name]);
   if (!r.rowCount) throw new AppError("NOT_PENDING", "Lượt kết nối không còn chờ (hết hạn hoặc đã xử lý)", 409);
+  await queueInitialBackfill(c, linkId);
 }
 
 /** Thu hồi trong KMC: dừng nhận dữ liệu mới ngay (webhook/lấy bù bỏ qua nick này). Lịch sử đã lưu giữ nguyên. */

@@ -7,7 +7,7 @@ import { resetDb, makeUser } from "./helpers";
 import { setTestZaloProvider, zaloProviderStatus, type ZaloProvider } from "@/v41/zalo/provider";
 import { zalocrmProvider, verifyBridgeSignature, parseBridge } from "@/v41/zalo/zalocrm";
 import { startLink, pollQrLink, checkPendingLinks, revoke } from "@/v41/zalo/accounts";
-import { handleEvent } from "@/v41/zalo/sync";
+import { handleEvent, zaloTick } from "@/v41/zalo/sync";
 
 let orgId: string, ceoId: string, s1: string, s2: string, s3: string;
 const as = <T,>(actor: string, fn: Parameters<typeof withOrg<T>>[1]) => withOrg<T>({ orgId, actor, role: "kmc_web" }, fn);
@@ -22,6 +22,7 @@ const phoneOwner: Record<string, string> = {};             // số → uid (Zalo
 const files: Record<string, Buffer> = {};
 const calls: { path: string; key: string | null }[] = [];
 const loggedOut: string[] = [];
+const history: Record<string, unknown[]> = {};            // tin cầu nối đã lưu trước khi KMC gán nick
 let seq = 0;
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -44,6 +45,10 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (m) { loggedOut.push(m[1]); return json({ ok: true }); }
   m = p.match(/^\/api\/bridge\/files\/([^/]+)\/(\d+)$/);
   if (m) return files[m[1]] ? new Response(new Uint8Array(files[m[1]]), { headers: { "content-type": "application/pdf" } }) : json({ error: "nf" }, 404);
+  m = p.match(/^\/api\/bridge\/accounts\/([^/]+)\/threads$/);
+  if (m) return json({ threads: (history[m[1]] ?? []).length ? [{ id: "cust-old", is_group: false, last_message_at: new Date().toISOString() }] : [] });
+  m = p.match(/^\/api\/bridge\/accounts\/([^/]+)\/threads\/([^/]+)\/messages$/);
+  if (m) return json({ messages: history[m[1]] ?? [], next_before: null });
   if (p === "/api/bridge/accounts") return json({ accounts: Object.entries(links).filter(([, l]) => l.status === "connected").map(([id, l]) => ({ id, zalo_uid: l.zalo_uid, display_name: l.display_name, online: true })) });
   return json({ error: "not found" }, 404);
 }) as typeof fetch;
@@ -107,8 +112,19 @@ describe("Kết nối bằng QR hiện trong KMC", () => {
     const sid = Object.keys(links).at(-1)!;
     Object.assign(links[sid], { status: "connected", qr: null, zalo_uid: "uid-s1", display_name: "Sales 1 Kavix" });
     phoneOwner["0911111111"] = "uid-s1";
+    // cầu nối lấy bù ngay khi đăng nhập → sự kiện tới TRƯỚC khi KMC gán nick → bị bỏ qua
+    const early = msg(sid, "cust-old", "in", { id: "old-1", text: "Hôm qua anh hỏi giá F120 ạ" });
+    history[sid] = [early, msg(sid, "cust-old", "out", { id: "old-2", text: "Dạ em gửi anh báo giá" })];
+    expect(await deliver("message.received", early)).toMatchObject({ stored: false });
     const done = await as("system:sales", (c) => checkPendingLinks(c, bridge));
     expect(done).toMatchObject({ linked: 1 });
+    // KMC xếp lấy bù lịch sử → vòng định kỳ lấy lại đủ 2 tin cũ, không trùng
+    const gap = await as("system:test", async (c) => (await c.query("select status, detail from kmc.zalo_gaps where account_id = $1", [r.id])).rows);
+    expect(gap).toMatchObject([{ status: "pending_reconcile", detail: { kind: "initial_backfill" } }]);
+    await as("system:sales", (c) => zaloTick(c, bridge));
+    const n = await as("system:test", async (c) => (await c.query("select count(*)::int n from kmc.sales_messages where zalo_account_id = $1", [r.id])).rows[0].n);
+    expect(n).toBe(2);
+    expect((await as("system:test", async (c) => (await c.query("select status from kmc.zalo_gaps where account_id = $1", [r.id])).rows[0])).status).toBe("reconciled");
     const row = await as("system:test", async (c) => (await c.query("select * from kmc.zalo_accounts where id = $1", [r.id])).rows[0]);
     expect(row).toMatchObject({ status: "linked", provider: "zalocrm", provider_account_id: sid, zalo_uid: "uid-s1", verify_method: "provider_phone_lookup" });
   });
@@ -179,7 +195,7 @@ describe("Đồng bộ tin qua cầu nối", () => {
   it("mất kết nối → mở khoảng gián đoạn; thu hồi → hủy phiên trên cầu nối, tin mới bị bỏ qua", async () => {
     const acc = Object.keys(links)[0];
     await deliver("account.status_changed", { account_id: acc, online: false, reason: "duplicate_login", at: new Date().toISOString() });
-    const gap = await as("system:test", async (c) => (await c.query("select g.status, a.status acc from kmc.zalo_gaps g join kmc.zalo_accounts a on a.id = g.account_id where a.provider_account_id = $1", [acc])).rows[0]);
+    const gap = await as("system:test", async (c) => (await c.query("select g.status, a.status acc from kmc.zalo_gaps g join kmc.zalo_accounts a on a.id = g.account_id where a.provider_account_id = $1 and g.status = 'open'", [acc])).rows[0]);
     expect(gap).toEqual({ status: "open", acc: "disconnected" });
     const id = await as("system:test", async (c) => (await c.query("select id from kmc.zalo_accounts where provider_account_id = $1", [acc])).rows[0].id);
     await as(`user:${ceoId}`, (c) => revoke(c, ceo(), id, "Nghỉ việc", bridge));
