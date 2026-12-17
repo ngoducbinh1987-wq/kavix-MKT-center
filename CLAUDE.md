@@ -30,6 +30,9 @@
 ## Sales Workspace /sales (branch claude/project-thread-2tmqx7)
 - Thiết kế, bảng KPI, kiểm thử, rollback: `docs/sales-workspace/README.md`. Code `src/v41/workspace*.ts`, `src/components/sales/*`. Không migration. E2E `tests/ui/sales_workspace.ts`.
 
+## Tổng quan điều hành V2 `/` (branch claude/project-thread-ayi2en)
+- Thiết kế, định nghĩa KPI, E2E, rubric, rollback: `docs/exec-dashboard/README.md`. Code `src/v3/executive.ts`, `src/components/exec/*`. Không migration. D41-21.
+
 ## Quy tắc bắt buộc
 - Trao đổi tiếng Việt, ngắn. Không bịa số liệu, thông số, chứng nhận; thiếu dữ liệu ghi "chưa xác định"/N/A, không thay bằng 0.
 - Không merge vào `dev`/production, không deploy, không phát sinh chi phí, không đổi kiến trúc đã chốt khi CEO chưa duyệt.
