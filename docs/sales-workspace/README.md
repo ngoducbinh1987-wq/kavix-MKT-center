@@ -54,7 +54,7 @@ Tab "Chờ duyệt" = còn nháp chờ duyệt/bị chặn hoặc báo giá ch�
 
 ## 4. Kiểm thử (17/12/2026, DB Postgres cục bộ, dữ liệu giả lập)
 
-- `npm test`: 730 đạt, 4 bỏ qua (59 file), gồm 13 test mới `tests/sales_workspace.test.ts`.
+- `npm test`: 733 đạt, 4 bỏ qua (59 file, sau khi gộp dev), gồm 13 test mới `tests/sales_workspace.test.ts`.
 - `npm run lint`, `npm run typecheck`, `npm run secrets:scan`, `next build`: sạch.
 - E2E trình duyệt thật (Chromium, bản build `next start`): **41/41 đạt** — `evidence/e2e-results.json`, ảnh `evidence/*.jpg`.
 - Chưa kiểm: dữ liệu production, Zalo/Messenger thật, đọc màn hình (screen reader), hiệu năng với hàng nghìn hội thoại.
