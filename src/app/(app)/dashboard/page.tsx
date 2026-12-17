@@ -34,7 +34,7 @@ function riskText(r: { kind: string; payload: Record<string, unknown> }): string
 }
 
 export default async function Dashboard() {
-  const u = await requirePage();
+  const u = await requirePage("ops.read");
   const d = await db(u, async (c) => {
     const goals = await Promise.all((await ensureGoals(c, u.orgId)).map((g) => goalStatus(c, g)));
     const funnel = (await c.query("select stage, count(*)::int n, coalesce(sum(expected_value_vnd),0)::float v from kmc.leads group by stage")).rows as { stage: string; n: number; v: number }[];

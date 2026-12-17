@@ -12,7 +12,7 @@ type SP = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function SystemPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const u = await requirePage();
+  const u = await requirePage("ops.read");
   const period = sp.period === "7" || sp.period === "30" ? Number(sp.period) : 0; // 0 = this month
   const province = typeof sp.province === "string" && (PROVINCES as readonly string[]).includes(sp.province) ? sp.province : "";
   const data = await db(u, async (c) => {

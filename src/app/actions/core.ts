@@ -9,6 +9,7 @@ import { decideApproval } from "@/core/approvals";
 import { setKillSwitch } from "@/core/control";
 import { runAction, str, safeBack } from "./run";
 import { withSystem } from "@/lib/db";
+import { homeFor } from "@/lib/menu";
 
 export async function loginAction(_prev: unknown, f: FormData) {
   const h = await headers();
@@ -17,7 +18,7 @@ export async function loginAction(_prev: unknown, f: FormData) {
   if (!res) return { error: "Email hoặc mật khẩu không đúng (hoặc tạm khóa 15 phút sau 5 lần sai)." };
   const jar = await cookies();
   jar.set(SESSION_COOKIE, res.token, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 12 * 3600 });
-  redirect("/");
+  redirect(homeFor(res.user.role)); // vào thẳng trang chính của vai trò, tránh chuyển hướng 2 lần sau server action
 }
 
 export async function logoutAction() {

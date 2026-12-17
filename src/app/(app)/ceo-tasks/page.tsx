@@ -31,7 +31,7 @@ function stateOf(r: Row, now: number): State {
 /** CEO 07/12/2026: mục theo dõi riêng các việc CEO giao cho A01, kèm toàn bộ báo cáo A01 gửi lại. */
 export default async function CeoTasksPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const u = await requirePage("task.read");
+  const u = await requirePage("ops.read");
   const f = typeof sp.f === "string" ? sp.f : "";
   const rows = await db(u, (c) => listAssignments(c));
   const now = Date.now();

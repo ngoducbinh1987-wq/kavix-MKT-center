@@ -10,7 +10,7 @@ type SP = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function ReportsPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const u = await requirePage("report.read");
+  const u = await requirePage("ops.read");
   const reports = await db(u, async (c) => (await c.query("select * from kmc.reports where report_type = 'ceo_daily' order by report_date desc limit 14")).rows);
   const r = reports[0];
   const b = r?.body as (KpiSnapshot & { narrative: { headline: string; notes: string[] } | null; narrative_mode: string; email: { status: string; note: string } }) | undefined;

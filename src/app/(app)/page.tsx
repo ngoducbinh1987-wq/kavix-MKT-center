@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requirePage, db } from "@/lib/session";
 import { can } from "@/lib/rbac";
+import { homeFor } from "@/lib/menu";
 import { ceoView } from "@/v3/ceo";
 import { fmtVnd, fmtDateTime } from "@/lib/util";
 import { Flash, PageHead, Empty, ACTION_LABEL } from "@/components/ui";
@@ -16,6 +17,8 @@ const num = (n: number) => Math.round(n).toLocaleString("vi-VN");
 export default async function CeoHome({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const u = await requirePage();
+  const home = homeFor(u.role);   // vai trò không có Tổng quan (Sales, Kỹ thuật) → trang chính của vai trò, giữ thông báo từ chối
+  if (home !== "/") redirect(typeof sp.denied === "string" ? `${home}?denied=${encodeURIComponent(sp.denied)}` : home);
   const d = await db(u, async (c) => ((await c.query("select to_regclass('kmc.positions') t")).rows[0].t ? ceoView(c) : null));
   if (!d) redirect("/system");   // database chưa lên 0030 → giữ màn hình V2.3
   const m = d.money, un = m.units;
