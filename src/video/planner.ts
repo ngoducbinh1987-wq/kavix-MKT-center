@@ -80,7 +80,9 @@ export function scriptInstructions(t: VideoTemplate, brief: Brief, facts: Fact[]
     brief.goal ? `Mục tiêu: ${brief.goal}.` : "",
     `Thứ tự cảnh (đúng thứ tự, đúng role):\n${slots}`,
     `Giới hạn ký tự từng ô: ${Object.entries(FIELD_MAX).map(([k, v]) => `${k} ≤ ${v}`).join(", ")}.`,
-    hasSpecs ? `Cảnh "specs": chỉ viết heading; bảng thông số do hệ thống lấy từ MES.` : "",
+    // Chỉ nhắc cảnh "specs" khi template có cảnh đó (nhắc thừa làm AI chèn role "specs" vào template nhà máy — lỗi 17/12/2026).
+    hasSpecs && t.slots.some((x) => x.role === "specs") ? `Cảnh "specs": chỉ viết heading; bảng thông số do hệ thống lấy từ MES.` : "",
+    `Chỉ dùng đúng các role liệt kê ở trên, không thêm role khác.`,
     `Lời đọc (voice) mỗi cảnh 1 câu ngắn, tự nhiên, khớp thời lượng cảnh (~2,5 từ/giây).`,
     `QUY TẮC CỨNG: mọi con số, tiêu chuẩn, chứng nhận chỉ được lấy nguyên văn từ approved_facts và phải ghi mã claim vào claim_codes của cảnh đó. Không có trong approved_facts thì không nêu. Không dùng từ tuyệt đối (tốt nhất, số 1, 100%, vĩnh viễn). Không hứa giá, tiến độ, bảo hành. Không nhắc đối thủ.`,
     `alt_hooks: 1–2 hook thay thế (role đầu tiên) góc khác; alt_ctas: 1–2 CTA thay thế.`,

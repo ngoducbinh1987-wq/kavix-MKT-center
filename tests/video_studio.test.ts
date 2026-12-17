@@ -307,7 +307,7 @@ describe("Luồng đầy đủ trên DB", () => {
     const outs = [bad, brandScript({ title: "Đã sửa role" })];
     const h = { orgId: org, actor: "agent:A01", task: { id: null, input_json: { template_id: "brand", topic: "Năng lực nhà máy BMT" }, campaign_id: null },
       db: <T,>(fn: (c: never) => Promise<T>) => withOrg(ctxW(), fn as never),
-      llm: async (a: { data: Record<string, unknown> }) => { seen.push(a.data); return { mode: "real", output: outs[seen.length - 1] }; } } as never;
+      llm: async (a: { data: Record<string, unknown> }) => { seen.push(a.data); return { mode: seen.length === 1 ? "cache_hit" : "real", output: outs[seen.length - 1] }; } } as never;
     const r = await a01Video(h);
     expect(seen).toHaveLength(2);
     expect(String(seen[1].loi_lan_truoc_phai_sua)).toMatch(/Role lạ "specs"/);

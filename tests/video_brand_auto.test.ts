@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { brandBoard, hotlineContact, postCaption, checkScript, type VideoScript } from "@/video/planner";
+import { brandBoard, hotlineContact, postCaption, checkScript, scriptInstructions, type VideoScript } from "@/video/planner";
 import { compileProject, loadKit } from "@/video/compose";
 import { vnClock, eligibleTemplates } from "@/video/auto";
 import type { Storyboard } from "@/video/storyboard";
@@ -46,6 +46,10 @@ describe("Nhận diện bắt buộc (CEO 15/12/2026)", () => {
       { role: "cta", vars: { headline: "h", cta: "c", contact: "kavix.vn" }, voice: "", claim_codes: [] }] };
     const r = checkScript(TEMPLATES.factory, s, [], { contact: "kavix.vn" });
     expect(r.unverifiedNumbers).toEqual(["950"]);
+  });
+  it("lời dặn AI chỉ nhắc cảnh specs khi template có cảnh đó", () => {
+    expect(scriptInstructions(TEMPLATES.factory, { template_id: "factory", topic: "Nhà máy" }, [], true)).not.toContain('Cảnh "specs"');
+    expect(scriptInstructions(TEMPLATES.product, { template_id: "product", topic: "F120" }, [], true)).toContain('Cảnh "specs"');
   });
 });
 
