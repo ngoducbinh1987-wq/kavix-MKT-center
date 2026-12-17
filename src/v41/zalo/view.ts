@@ -1,6 +1,6 @@
 /* Dữ liệu hiển thị hội thoại Sales (dùng chung trang lead + trang Bán hàng): tin, tệp, báo giá, cơ hội để chọn, bảng trưởng phòng. */
 import type { PoolClient } from "pg";
-import { isSalesManager, zaloVisibleSql, type Viewer } from "./access";
+import { canViewAllZalo, zaloVisibleSql, type Viewer } from "./access";
 
 export const QUOTE_STATUS_VI: Record<string, string> = { draft: "Nháp", pending_approval: "Chờ duyệt", approved: "Đã duyệt", sent: "Đã gửi", accepted: "Khách đồng ý",
   rejected: "Từ chối", expired: "Hết hạn", superseded: "Đã thay" };
@@ -9,7 +9,7 @@ export const quoteLabel = (q: { status: string; customer_responded_at: Date | st
 
 /** Các hội thoại của một lead mà người xem được phép thấy (Sales chỉ thấy cuộc chat Zalo của nick mình). */
 export async function convsForLead(c: PoolClient, v: Viewer, leadId: string) {
-  const mgr = await isSalesManager(c, v);
+  const mgr = canViewAllZalo(v);
   const convs = (await c.query(
     `select c.id, c.channel, c.mode, c.opted_out, c.last_inbound_at, c.display_name, c.owner_user_id, c.work_scope, c.profile, c.insights, c.next_action, c.next_action_at,
             u.full_name owner_name, za.phone zalo_phone, za.status zalo_status
@@ -44,9 +44,9 @@ export async function leadOptions(c: PoolClient, leadId: string) {
       where l.id = $1 and l2.stage not in ('lost','opted_out') order by l2.created_at desc limit 20`, [leadId])).rows;
 }
 
-/** Bảng trưởng phòng (kênh Zalo): khách chờ trả lời (tách riêng trường hợp kênh gián đoạn), lịch hẹn quá hạn, cần can thiệp, nick lỗi. */
+/** Bảng theo dõi Zalo: CEO thấy mọi nick, người khác chỉ nick của mình: khách chờ trả lời (tách riêng trường hợp kênh gián đoạn), lịch hẹn quá hạn, cần can thiệp, nick lỗi. */
 export async function zaloManagerBoard(c: PoolClient, v: Viewer) {
-  const mgr = await isSalesManager(c, v);
+  const mgr = canViewAllZalo(v);
   const waiting = (await c.query(
     `select w.*, u.full_name owner_name from kmc.v_zalo_waiting w left join kmc.users u on u.id = w.owner_user_id
       where ($1::uuid is null or w.owner_user_id = $1) order by w.last_inbound_at limit 30`, [mgr ? null : v.userId])).rows;

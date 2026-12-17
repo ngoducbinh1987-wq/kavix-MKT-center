@@ -9,7 +9,7 @@ import { SLOT_VI, SLOTS, type Profile } from "@/v41/profile";
 import { SalesChat, type ChatConv, type ChatMsg, type ChatFile } from "@/components/SalesChat";
 import { ZaloConvPanel } from "@/components/ZaloConvPanel";
 import { zaloManagerBoard, convDetail, leadOptions } from "@/v41/zalo/view";
-import { isSalesManager, zaloVisibleSql, leadsByConvPhone } from "@/v41/zalo/access";
+import { canViewAllZalo, zaloVisibleSql, leadsByConvPhone } from "@/v41/zalo/access";
 import { createZaloLead, setZaloLead } from "@/app/actions/zalo";
 import { approveSalesMessage, rejectSalesMessage, setSalesMode, setPilotSend, sendHumanReply, approveSalesQuote, setSalesDrafting } from "@/app/actions/sales";
 
@@ -37,8 +37,8 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
          from kmc.quotes q left join kmc.sales_conversations c on c.id = q.conversation_id where q.status = 'pending_approval' order by q.created_at limit 10`)).rows;
     const fu = (await c.query("select * from kmc.v41_sales_followups where ly_do is not null order by next_action_at nulls last limit 20")).rows;
     const viewer = { userId: u.userId, role: u.role, orgId: u.orgId };
-    const mgr = await isSalesManager(c, viewer);
-    // Zalo cá nhân: Sales chỉ thấy cuộc chat của nick mình; trưởng phòng/CEO/quản trị thấy tất cả.
+    const mgr = canViewAllZalo(viewer);
+    // Zalo cá nhân: chỉ CEO thấy chat của mọi nick; người khác (kể cả trưởng phòng) chỉ thấy nick của mình.
     const recent = (await c.query(
       `select c.id, c.display_name, c.stage, c.mode, c.channel, c.last_inbound_at from kmc.sales_conversations c where $1 or ${zaloVisibleSql("c", "$2")}
         order by coalesce(c.last_inbound_at, c.created_at) desc limit 15`, [mgr, u.userId])).rows;
@@ -103,7 +103,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
       </section>
 
       <section className="card" style={{ marginBottom: 12 }}>
-        <h2>Zalo Sales {["ceo", "admin"].includes(u.role) && <Link href="/sales/zalo" className="small" style={{ fontSize: 14, fontWeight: 400 }}>· Quản lý nick Zalo →</Link>}</h2>
+        <h2>Zalo Sales {u.role === "ceo" && <Link href="/sales/zalo/chat" className="small" style={{ fontSize: 14, fontWeight: 400 }}>· Màn hình chat Zalo nhân viên →</Link>} {["ceo", "admin"].includes(u.role) && <Link href="/sales/zalo" className="small" style={{ fontSize: 14, fontWeight: 400 }}>· Quản lý nick Zalo →</Link>}</h2>
         {d.zalo.accounts.map((a) => <div key={a.id} className="banner warn">Nick {a.phone} ({a.full_name}): {a.status === "mismatch" ? "quét nhầm nick, chưa gán" : `mất kết nối từ ${new Date(a.disconnected_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}`}</div>)}
         <h3>Khách đang chờ trả lời ({d.zalo.waiting.length})</h3>
         {d.zalo.waiting.length === 0 ? <Empty>Không có.</Empty> : <ul className="list">{d.zalo.waiting.map((w) => (
@@ -154,7 +154,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
               <form action={createZaloLead} style={{ display: "flex", gap: 6 }}><Hidden name="c" value={d.conv.id} />
                 <input name="need" placeholder="Nhu cầu / công trình (VD: cáp F120 dự án X)" /><button className="small">Tạo cơ hội</button></form>
             </div>)}
-          <ZaloConvPanel conv={d.conv} back="/sales" canEdit={["ceo", "admin"].includes(u.role) || d.conv.owner_user_id === u.userId} leads={d.conv.lead_id ? d.zleads : []} currentLead={d.conv.lead_id} />
+          <ZaloConvPanel conv={d.conv} back="/sales" canEdit={u.role === "ceo" || d.conv.owner_user_id === u.userId} leads={d.conv.lead_id ? d.zleads : []} currentLead={d.conv.lead_id} />
           <SalesChat conv={d.conv as ChatConv} msgs={d.zdet.msgs as ChatMsg[]} files={d.zdet.files as ChatFile[]} canSend={false} />
         </section>)}
       {d.conv && d.conv.channel !== "zalo" && (

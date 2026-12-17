@@ -9,7 +9,8 @@ import { parseZachat, verifyZachatSignature, zachatProvider } from "@/v41/zalo/z
 import { startLink, checkPendingLinks, revoke, handoverAccount, manualVerify } from "@/v41/zalo/accounts";
 import { handleEvent, zaloTick } from "@/v41/zalo/sync";
 import { assertConvAccess, setConversationLead, registerQuotePdf, setWorkScope, createLeadFromConv } from "@/v41/zalo/access";
-import { zaloManagerBoard, quoteLabel } from "@/v41/zalo/view";
+import { zaloManagerBoard, quoteLabel, convsForLead } from "@/v41/zalo/view";
+import { ceoChatScreen } from "@/v41/zalo/ceo_chat";
 import { extractFromText } from "@/v41/zalo/analysis";
 import { checkPricingRoute } from "@/v41/inbox";
 import { createManualQuote, approveQuote } from "@/v41/quotes";
@@ -210,6 +211,31 @@ describe("Hai sales cùng một khách, nhiều công trình, phạm vi, phân q
     await as(`user:${ceoId}`, (c) => assertConvAccess(c, ceo(), a.conversationId));
     const board = await as(`user:${s2}`, (c) => zaloManagerBoard(c, { userId: s2, role: "sales", orgId }));
     expect(board.waiting.every((w: { owner_user_id: string }) => w.owner_user_id === s2)).toBe(true);
+  });
+  it("chỉ CEO xem chat Zalo của mọi nhân viên: trưởng phòng và quản trị chỉ xem nick của mình (CEO 17/12)", async () => {
+    const lead = await makeUser(orgId, "truongphong@kavix.vn", "sales", { salesLead: true });
+    const adm = await makeUser(orgId, "quantri@kavix.vn", "admin");
+    const conv = (await as("system:test", (c) => c.query("select id, lead_id from kmc.sales_conversations where channel = 'zalo' and owner_user_id = $1 and lead_id is not null limit 1", [s1]))).rows[0];
+    for (const [id, role] of [[lead, "sales"], [adm, "admin"]] as const) {
+      const v = { userId: id, role, orgId };
+      expect(await err(as(`user:${id}`, (c) => assertConvAccess(c, v, conv.id)))).toMatch(/Không có quyền/);
+      expect(await err(as(`user:${id}`, (c) => ceoChatScreen(c, v, {})))).toMatch(/Chỉ CEO/);
+      expect(await as(`user:${id}`, (c) => convsForLead(c, v, conv.lead_id))).toHaveLength(0);
+      const b = await as(`user:${id}`, (c) => zaloManagerBoard(c, v));
+      expect(b.mgr).toBe(false);
+      expect(b.waiting).toHaveLength(0);
+    }
+    // CEO: thấy nick → cuộc chat → tin nhắn; mở cuộc chat ghi nhật ký một lần trong 10 phút.
+    const acc = (await as("system:test", (c) => c.query("select zalo_account_id from kmc.sales_conversations where id = $1", [conv.id]))).rows[0].zalo_account_id;
+    const scr = await as(`user:${ceoId}`, (c) => ceoChatScreen(c, ceo(), { accountId: acc, convId: conv.id }));
+    expect(scr.accounts.some((a: { id: string }) => a.id === acc)).toBe(true);
+    expect(scr.convs.some((x: { id: string }) => x.id === conv.id)).toBe(true);
+    expect(scr.msgs.length).toBeGreaterThan(0);
+    await as(`user:${ceoId}`, (c) => ceoChatScreen(c, ceo(), { accountId: acc, convId: conv.id }));
+    const logs = (await as("system:test", (c) => c.query("select count(*)::int n from kmc.audit_logs where action = 'zalo.ceo_view' and target_id = $1", [conv.id]))).rows[0].n;
+    expect(logs).toBe(1);
+    // Mã lạ trong đường dẫn bị bỏ qua, không lỗi.
+    expect((await as(`user:${ceoId}`, (c) => ceoChatScreen(c, ceo(), { accountId: "x'; drop", convId: "nope" }))).conv).toBeNull();
   });
   it("nhóm chat ngoài phạm vi; Sales loại cuộc chat không phải công việc → ngừng lưu tin mới", async () => {
     expect(await deliver(msgPayload("accA", "grp1", "in", { text: "nhóm", group: true }))).toMatchObject({ stored: false, reason: "nhóm chat ngoài phạm vi" });

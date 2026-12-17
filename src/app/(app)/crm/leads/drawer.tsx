@@ -45,7 +45,7 @@ export async function CustomerDrawer({ id, tab, ch, u, closeHref, self, initials
               exists (select 1 from kmc.sales_conversations cv where cv.lead_id = l.id and cv.channel = 'zalo') has_zalo
          from kmc.leads l left join kmc.users u on u.id = l.sales_owner left join kmc.companies co on co.id = l.company_id where l.id = $1`, [id])).rows[0];
     const ins = await codeInsight(c, id);
-    const tl = tab === "history" ? await timeline(c, id, acc.scope.mgr, u.userId, 120) : [];
+    const tl = tab === "history" ? await timeline(c, id, u.role === "ceo" /* chat Zalo mọi nick: chỉ CEO */, u.userId, 120) : [];
     const tasks = (await c.query("select * from kmc.care_tasks where lead_id = $1 order by created_at desc limit 6", [id])).rows;
     const orders = (await c.query("select order_ref, actual_revenue, status, confirmed_at from kmc.orders where lead_id = $1 order by created_at desc limit 5", [id])).rows;
     const owners = acc.scope.mgr ? (await c.query("select id, full_name from kmc.users where status = 'active' and (role = 'sales' or is_sales_lead or role = 'ceo') order by full_name")).rows : [];
