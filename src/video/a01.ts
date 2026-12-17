@@ -51,7 +51,7 @@ export const a01Video: Handler = async (h) => {
       schema: VideoScriptSchema, toolName: "video_script",
       quality: (s) => s.beats.length < 3 ? ["kịch bản quá ngắn"] : [],
     });
-    if (gen.mode !== "real") break;
+    if (gen.mode === "unavailable" || gen.mode === "mock") break;   // cache_hit cũng phải qua kiểm (kết quả cũ có thể sai)
     const draft = completeCta(t, gen.output, { contact: prep.contact }).script;
     problems = checkScript(t, draft, prep.facts, { contact: prep.contact, specText: prep.specText }).problems;
     if (!problems.length) break;
