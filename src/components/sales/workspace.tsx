@@ -103,7 +103,7 @@ export function QueuePane({ rows, counts, f, selected, owners, mgr }: { rows: Qu
           <li key={r.id}>
             <Link href={rowHref(f, r.id)} scroll={false} prefetch={false} className={`sw-item${r.id === selected ? " sel" : ""}`} aria-current={r.id === selected ? "true" : undefined} data-row={r.id}>
               <span className="sw-item-top"><span className="sw-item-name">{r.display_name ?? r.company ?? "Khách"}</span><span className="sw-item-time" title={fmtDateTime(r.last_at ?? r.last_inbound_at)}>{ago(r.last_at ?? r.last_inbound_at, now)}</span></span>
-              <span className="sw-item-sub"><span className="sw-ch">{CHANNEL[r.channel] ?? r.channel}{r.other_convs > 0 ? ` +${r.other_convs}` : ""}</span><RowChips r={r} /><span className="sw-mode">{MODE_SHORT[r.mode]}</span></span>
+              <span className="sw-item-sub"><span className="sw-ch">{CHANNEL[r.channel] ?? r.channel}{r.other_channels?.length ? ` + ${r.other_channels.map((x) => CHANNEL[x] ?? x).join(" + ")}` : r.other_convs > 0 ? ` +${r.other_convs}` : ""}</span><RowChips r={r} /><span className="sw-mode">{MODE_SHORT[r.mode]}</span></span>
               <span className="sw-preview">{r.last_body ? <>{r.last_dir === "in" ? "Khách: " : r.last_author === "system" ? "Hệ thống: " : "Đã gửi: "}{r.last_body}</> : r.need ?? r.next_action ?? "Chưa có tin"}</span>
               {(r.owner_name || r.care_open > 0) && <span className="sw-item-foot">{r.owner_name ? `Phụ trách: ${r.owner_name}` : ""}{r.care_open > 0 ? `${r.owner_name ? " · " : ""}${r.care_open} việc chăm sóc` : ""}</span>}
               <RowPending />
@@ -275,7 +275,7 @@ function F({ label, children, wide }: { label: string; children: ReactNode; wide
   return <div className={`sw-f${wide ? " wide" : ""}`}><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function ProfilePane({ d, p, rc, back, ai, chSend, zleads }: { d: { conv: Row; care: Row[]; others: Row[] }; p: Perm; rc: RuleCtx; back: string; ai: Row; chSend: boolean; zleads: Row[] }) {
+export function ProfilePane({ d, p, rc, back, ai, chSend, zleads, lk, lkRes }: { d: { conv: Row; care: Row[]; others: Row[]; zaloSame: Row[] }; p: Perm; rc: RuleCtx; back: string; ai: Row; chSend: boolean; zleads: Row[]; lk: string; lkRes: Row[] }) {
   const c = d.conv;
   const pr = (c.profile ?? {}) as Profile;
   const grade = gradeOf(c.lead_score);
@@ -320,6 +320,18 @@ export function ProfilePane({ d, p, rc, back, ai, chSend, zleads }: { d: { conv:
           {c.lead_id && <Link className="btn small" href={`/crm/leads/${c.lead_id}`} prefetch={false}>Mở hồ sơ CRM</Link>}
         </div>
 
+        {d.zaloSame.length > 0 && (
+          <div className="stack">
+            <h3>Khách có Zalo chưa gắn</h3>
+            <p className="sw-muted">Cuộc chat Zalo có số điện thoại trùng khách này. KMC không tự gộp: kiểm tra rồi bấm gắn.</p>
+            {d.zaloSame.map((z) => z.can_open ? (
+              <div key={z.id} className="sw-inline">
+                <Link href={`/sales?c=${z.id}`} prefetch={false}>Zalo: {z.display_name ?? "Khách Zalo"}</Link>
+                <form action={setZaloLead}><Hidden name="c" value={z.id} /><Hidden name="lead_id" value={c.lead_id} /><Hidden name="back" value={back} /><button className="small">Gắn cùng khách</button></form>
+              </div>
+            ) : <p key={z.id} className="sw-muted">Khách có Zalo với nick của {z.owner_name ?? "Sales khác"} (chưa gắn). Chỉ CEO hoặc người giữ nick xem và gắn được.</p>)}
+          </div>)}
+
         {c.channel === "zalo" && (
           <>
             <h3>Zalo</h3>
@@ -328,6 +340,16 @@ export function ProfilePane({ d, p, rc, back, ai, chSend, zleads }: { d: { conv:
               <div className="stack">
                 <p className="sw-muted">Chưa gắn cơ hội CRM. KMC không tự gộp khách theo tên hiển thị: chọn cơ hội trùng số điện thoại hoặc tạo mới.</p>
                 {zleads.map((l) => <form key={l.id} action={setZaloLead}><Hidden name="c" value={c.id} /><Hidden name="lead_id" value={l.id} /><Hidden name="back" value={back} /><button className="small ghost">Gắn vào: {l.label} · {l.stage}</button></form>)}
+                {p.canEditZalo && (
+                  <form method="get" action="/sales" className="sw-inline" role="search">
+                    {[...new URLSearchParams(back.split("?")[1] ?? "")].filter(([k]) => k !== "lk").map(([k, val]) => <input key={k} type="hidden" name={k} value={val} />)}
+                    <input name="lk" defaultValue={lk} placeholder="Tìm khách CRM: tên, công ty, SĐT" aria-label="Tìm khách CRM để gắn" maxLength={60} />
+                    <button className="small ghost">Tìm</button>
+                  </form>)}
+                {p.canEditZalo && lk && lkRes.length === 0 && <p className="sw-muted">Không thấy khách CRM khớp “{lk}”.</p>}
+                {p.canEditZalo && lkRes.map((l) => (
+                  <form key={l.id} action={setZaloLead}><Hidden name="c" value={c.id} /><Hidden name="lead_id" value={l.id} /><Hidden name="back" value={back} />
+                    <button className="small ghost">Gắn vào: {l.contact}{l.company && l.company !== l.contact ? ` · ${l.company}` : ""}{l.phone ? ` · ${l.phone}` : ""} · {(STAGE_LABEL as Record<string, string>)[l.stage] ?? l.stage}</button></form>))}
                 <form action={createZaloLead} className="sw-inline"><Hidden name="c" value={c.id} /><input name="need" placeholder="Nhu cầu / công trình" aria-label="Nhu cầu" /><button className="small">Tạo cơ hội</button></form>
               </div>)}
           </>)}

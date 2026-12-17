@@ -40,7 +40,7 @@ const pageScroll = (p: Page) => p.evaluate(() => ({ w: document.documentElement.
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 1, locale: "vi-VN" });
   const p = await login(ctx, "ceo@test.vn");
   p.on("console", (m) => { if (m.type() === "error") errors.push(`${p.url().replace(BASE, "")}: ${m.text()}`); });
-  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("pageerror", (e) => errors.push(`${p.url().replace(BASE, "")} (sau bước: ${results.at(-1)?.name ?? "đầu"}): ${e.message}`));
 
   // 1. Bố cục 4 kích thước
   for (const [w, h] of [[1366, 768], [1920, 1080], [1024, 768]] as const) {
@@ -77,7 +77,8 @@ const pageScroll = (p: Page) => p.evaluate(() => ({ w: document.documentElement.
   await p.fill(".sw-search input[type=search]", "0900000101");
   await p.waitForURL(/q=0900000101/);
   await p.waitForLoadState("networkidle");
-  check("tìm kiếm theo số điện thoại", (await p.locator(".sw-item").count()) === 1);
+  const byPhone = await p.locator(".sw-item").allInnerTexts();
+  check("tìm kiếm theo số điện thoại: ra mọi kênh của đúng khách (Messenger + Zalo)", byPhone.length === 2 && byPhone.every((t) => t.includes("Anh Minh")), `${byPhone.length} kết quả`);
   await p.fill(".sw-search input[type=search]", "");
   await p.waitForURL((u) => !u.search.includes("q="));
   await p.selectOption(".sw-search select", "zalo");
@@ -114,7 +115,7 @@ const pageScroll = (p: Page) => p.evaluate(() => ({ w: document.documentElement.
 
   // 5. Giữ nội dung đang soạn khi chuyển khách và quay lại
   await p.fill(".sw-composer textarea", "Nội dung đang soạn dở để kiểm tra");
-  await openRow(p, "Anh Minh");
+  await openRow(p, "Anh Minh — Công ty");
   await p.waitForTimeout(200);
   const other = await p.inputValue(".sw-composer textarea");
   await openRow(p, "Chị Lan");
@@ -123,7 +124,7 @@ const pageScroll = (p: Page) => p.evaluate(() => ({ w: document.documentElement.
   await p.screenshot({ path: `${OUT}/sales-human-owns-1366x768.png` });
 
   // 6. Hội thoại dài: mở là ở tin mới nhất; deep link từ CRM/phê duyệt
-  await openRow(p, "Anh Minh");
+  await openRow(p, "Anh Minh — Công ty");
   await p.waitForTimeout(200);
   const atBottom = await p.evaluate(() => { const el = document.querySelector(".sw-msgs")!; return el.scrollHeight - el.scrollTop - el.clientHeight < 4; });
   check("hội thoại nhiều tin: mở ở tin mới nhất (cuộn trong khung, không cuộn trang)", atBottom);
@@ -132,6 +133,18 @@ const pageScroll = (p: Page) => p.evaluate(() => ({ w: document.documentElement.
   await p.goto(`${BASE}/sales?c=${id}`, { waitUntil: "networkidle" });
   check("deep link /sales?c=<id> mở đúng hội thoại", (await p.locator(".sw-chat-title h2").innerText()).includes("Anh Minh"));
   await p.screenshot({ path: `${OUT}/sales-draft-1366x768.png` });
+  // 6b. Khách đa kênh: Zalo của Sales 1 chưa gắn, SĐT trùng → gợi ý gắn (không tự gộp)
+  const prof = p.locator(".sw-profile");
+  check("khách nhắn cả Zalo: hồ sơ gợi ý 'Gắn cùng khách' (không tự gộp)",
+    (await prof.innerText()).includes("Khách có Zalo chưa gắn") && await visible(p, ".sw-profile button:has-text('Gắn cùng khách')"));
+  await p.locator(".sw-profile h3:has-text('Khách có Zalo chưa gắn')").scrollIntoViewIfNeeded();
+  await p.screenshot({ path: `${OUT}/sales-multichannel-1366x768.png` });
+  await openRow(p, "Zalo — Anh Minh");
+  await p.fill(".sw-profile input[name=lk]", "Xây lắp Thử Nghiệm Số 1");
+  await Promise.all([p.waitForURL(/lk=/), p.press(".sw-profile input[name=lk]", "Enter")]);
+  await p.waitForLoadState("networkidle");
+  check("cuộc chat Zalo chưa gắn: tìm khách CRM theo công ty → nút 'Gắn vào' đúng khách, vẫn ở đúng cuộc chat",
+    (await p.locator(".sw-chat-title h2").innerText()).includes("Zalo — Anh Minh") && await visible(p, ".sw-profile button:has-text('Gắn vào: Anh Minh')"));
   await p.goto(`${BASE}/sales?c=00000000-0000-0000-0000-000000000000`, { waitUntil: "networkidle" });
   check("deep link sai/không quyền: báo rõ, không lỗi", (await p.locator(".sw-chat").innerText()).includes("không có quyền"));
 
@@ -156,7 +169,7 @@ const pageScroll = (p: Page) => p.evaluate(() => ({ w: document.documentElement.
   // 9. Điện thoại 390×844
   const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "vi-VN" });
   const m = await login(mctx, "ceo@test.vn");
-  m.on("pageerror", (e) => errors.push(e.message));
+  m.on("pageerror", (e) => errors.push(`${m.url().replace(BASE, "")}: ${e.message}`));
   await m.goto(BASE + "/sales?ch=messenger", { waitUntil: "networkidle" });
   let s = await pageScroll(m);
   check("390×844: danh sách không tràn ngang/không cuộn cả trang", s.w <= 0 && s.h <= 0, `${s.w}/${s.h}`);

@@ -5,7 +5,8 @@ import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser } from "./helpers";
 import { upsertConversation, ingestInbound, ingestPageOutbound, approveMessage, rejectMessage, humanReply, submitDraft, setMode, type Who } from "@/v41/inbox";
 import { draftBlockers, composerBlockers, inWindow, type RuleCtx } from "@/v41/workspace_rules";
-import { salesQueue, salesKpis, conversationDetail, parseFilters, filterQuery } from "@/v41/workspace";
+import { salesQueue, salesKpis, conversationDetail, leadSearch, parseFilters, filterQuery } from "@/v41/workspace";
+import { setConversationLead } from "@/v41/zalo/access";
 
 let orgId: string, ceoId: string, salesId: string, sales2Id: string;
 let ceo: Who;
@@ -195,5 +196,44 @@ describe("P0/P1 — hàng đợi thống nhất, phạm vi xem, KPI", () => {
     const q = await queue(ceoId, true, { tab: "need_sales" });
     expect(q.rows.length).toBe(k.need_sales);
     expect(q.rows.every((r) => r.mode === "human" && !r.owner_user_id)).toBe(true);
+  });
+});
+
+describe("Khách đa kênh Messenger + Zalo (CEO hỏi 17/12): gợi ý gắn theo SĐT, không tự gộp, giữ quyền Zalo D41-18", () => {
+  it("Zalo chưa gắn trùng SĐT khách Messenger → gợi ý; chỉ CEO/người giữ nick mở được; gắn xong hàng đợi hiện 'Messenger + Zalo'", async () => {
+    const phone = "0907000111";
+    const m = await newConv({ name: "Anh Đa Kênh" });
+    await as("system:test", (c) => c.query("update kmc.leads set contact_phone = $2 where id = $1", [m.leadId, phone]));
+    const z = await newConv({ channel: "zalo", owner: salesId, name: "Đa Kênh Zalo" });
+    await as("system:test", (c) => c.query(
+      `update kmc.sales_conversations set lead_id = null, profile = jsonb_build_object('so_dien_thoai', jsonb_build_object('v', $2::text, 's', 'confirmed')) where id = $1`, [z.convId, phone]));
+    const dCeo = await web(`user:${ceoId}`, (c) => conversationDetail(c, viewer(ceoId, true), m.convId));
+    expect(dCeo!.zaloSame.map((x) => [x.id, x.can_open])).toEqual([[z.convId, true]]);
+    const dS2 = await web(`user:${sales2Id}`, (c) => conversationDetail(c, viewer(sales2Id, false), m.convId));
+    // Sales khác / trưởng phòng: chỉ biết "khách có Zalo với nick của X", không mở được nội dung (D41-18)
+    expect(dS2!.zaloSame.map((x) => [x.can_open, x.owner_name])).toEqual([[false, expect.any(String)]]);
+    expect(await err(web(`user:${sales2Id}`, (c) => setConversationLead(c, { userId: sales2Id, role: "sales", orgId }, z.convId, m.leadId)))).toMatch(/Chỉ Sales phụ trách hoặc CEO/);
+    // Chưa gắn: không tự gộp
+    expect((await queue(ceoId, true, { q: "Anh Đa Kênh" })).rows[0].other_channels).toBeNull();
+    await web(`user:${salesId}`, (c) => setConversationLead(c, { userId: salesId, role: "sales", orgId }, z.convId, m.leadId));
+    const row = (await queue(ceoId, true, { q: "Anh Đa Kênh" })).rows.find((r) => r.id === m.convId)!;
+    expect(row.other_channels).toEqual(["zalo"]);
+    const after = await web(`user:${ceoId}`, (c) => conversationDetail(c, viewer(ceoId, true), m.convId));
+    expect(after!.zaloSame).toHaveLength(0);
+    expect(after!.others.map((o) => o.channel)).toEqual(["zalo"]);
+    // Sales 2 xem hàng đợi: không thấy cuộc chat Zalo của Sales 1
+    expect((await queue(sales2Id, false)).rows.some((r) => r.id === z.convId)).toBe(false);
+  });
+
+  it("tìm khách CRM để gắn Zalo: theo tên/SĐT, Sales chỉ thấy khách mình, ký tự đặc biệt không lọc sai", async () => {
+    const a = await newConv({ name: "Chị Tìm Gắn" });
+    await as("system:test", (c) => c.query("update kmc.leads set contact_phone = '0908123456', sales_owner = $2 where id = $1", [a.leadId, salesId]));
+    const ceoV = viewer(ceoId, true);
+    expect((await web(`user:${ceoId}`, (c) => leadSearch(c, ceoV, "Tìm Gắn"))).map((x) => x.id)).toEqual([a.leadId]);
+    expect((await web(`user:${ceoId}`, (c) => leadSearch(c, ceoV, "8123456"))).map((x) => x.id)).toEqual([a.leadId]);
+    expect(await web(`user:${ceoId}`, (c) => leadSearch(c, ceoV, "%"))).toHaveLength(0);
+    expect(await web(`user:${ceoId}`, (c) => leadSearch(c, ceoV, "x"))).toHaveLength(0);
+    expect((await web(`user:${salesId}`, (c) => leadSearch(c, viewer(salesId, false), "Tìm Gắn"))).map((x) => x.id)).toEqual([a.leadId]);
+    expect(await web(`user:${sales2Id}`, (c) => leadSearch(c, viewer(sales2Id, false), "Tìm Gắn"))).toHaveLength(0);
   });
 });
