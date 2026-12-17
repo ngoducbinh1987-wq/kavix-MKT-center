@@ -1,0 +1,74 @@
+{
+  "1366x768": {
+    "pageHeight": 2266,
+    "horizontalOverflow": false,
+    "kpis": {
+      "top": 143,
+      "bottom": 260,
+      "visible": true
+    },
+    "decisions": {
+      "top": 272,
+      "bottom": 602,
+      "visible": true
+    },
+    "goals": null,
+    "signals": null,
+    "ai": null,
+    "smallText": 0
+  },
+  "1920x1080": {
+    "pageHeight": 2266,
+    "horizontalOverflow": false,
+    "kpis": {
+      "top": 143,
+      "bottom": 260,
+      "visible": true
+    },
+    "decisions": {
+      "top": 272,
+      "bottom": 602,
+      "visible": true
+    },
+    "goals": null,
+    "signals": null,
+    "ai": null,
+    "smallText": 0
+  },
+  "1024x768": {
+    "pageHeight": 2497,
+    "horizontalOverflow": false,
+    "kpis": {
+      "top": 143,
+      "bottom": 278,
+      "visible": true
+    },
+    "decisions": {
+      "top": 290,
+      "bottom": 620,
+      "visible": true
+    },
+    "goals": null,
+    "signals": null,
+    "ai": null,
+    "smallText": 0
+  },
+  "390x844": {
+    "pageHeight": 3813,
+    "horizontalOverflow": false,
+    "kpis": {
+      "top": 199,
+      "bottom": 589,
+      "visible": true
+    },
+    "decisions": {
+      "top": 601,
+      "bottom": 858,
+      "visible": true
+    },
+    "goals": null,
+    "signals": null,
+    "ai": null,
+    "smallText": 0
+  }
+}
