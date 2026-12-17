@@ -10,6 +10,7 @@ import { notifyRoles } from "@/agents/ctx";
 import { transition, type State } from "./workitems";
 import { sopById } from "./sops";
 import { SOP_NGHIEM_THU } from "./sop_nghiem_thu";
+import { metaWeekWindowsSql } from "./ads_cap_sql";
 
 const ACTOR = "agent:A12";
 export const A12_ROUTES = { cheap: { provider: "openai", model: "gpt-6.1-terra" }, strong: { provider: "openai", model: "gpt-6.2-sol" } };
@@ -49,8 +50,9 @@ export async function auditWorkItem(orgId: string, workItemId: string, opts: { m
     const adsBudget = (await c.query("select platform, ngay, cap_day, cap_day_approved_by, cap_month, spent_today, spent_month, synced_at from kmc.v4_ads_budget_status")).rows;
     const adDaily = (await c.query(`select platform, date, sum(spend_vnd)::bigint chi_vnd from kmc.ad_daily
        where level = 'campaign' and date >= (now() at time zone 'Asia/Ho_Chi_Minh')::date - 14 group by platform, date order by platform, date`)).rows;
+    const metaWeek = (await c.query(metaWeekWindowsSql(14))).rows.map((r) => ({ ...r, vuot: r.tran_7_ngay != null && Number(r.chi_7_ngay) > Number(r.tran_7_ngay) }));
     const cfg = (await c.query("select * from kmc.agent_configs where agent_id = 'A12' and is_current")).rows[0] as AgentConfigRow | undefined;
-    return { w, log, budgets, adsBudget, adDaily, cfg };
+    return { w, log, budgets, adsBudget, adDaily, metaWeek, cfg };
   });
   const sources = [{ table: "work_items", id: workItemId }, { table: "work_item_log", rows: src.log.length }, { table: "budgets", rows: src.budgets.length }, { table: "v4_ads_budget_status", rows: src.adsBudget.length }, { table: "ad_daily", rows: src.adDaily.length }, { sop: src.w.sop_id }];
 
@@ -62,8 +64,8 @@ export async function auditWorkItem(orgId: string, workItemId: string, opts: { m
         orgId, taskId: null, maxCostVnd: 3000, config: src.cfg, toolName: "a12_audit", schema: Verdict, routeOverride: A12_ROUTES, tier: "strong", noCache: true,
         instructions: "Kiểm soát độc lập nhiệm vụ dưới đây theo SOP và dữ liệu gốc. Kết luận PASS/REVISE/BLOCK.",
         data: { nhiem_vu: src.w, nhat_ky_trang_thai: src.log, sop: sopById(src.w.sop_id) ?? "không tìm thấy SOP", ngan_sach_da_duyet: src.budgets, chi_quang_cao_theo_ngay_14_ngay: src.adDaily,
-          ngan_sach_quang_cao: src.adsBudget,
-          ghi_chu_nguon: "ngan_sach_da_duyet chỉ gồm trần AI. Trần và chi quảng cáo: ngan_sach_quang_cao (trần CEO duyệt đang hiệu lực hôm nay, giờ Việt Nam; chi thực tế lấy từ đồng bộ nền tảng). Nếu chỉ thiếu dữ liệu gốc mà không có vi phạm: verdict BLOCK, chi_vi_thieu_du_lieu=true, liệt kê thieu_du_lieu.", luot_kiem_truoc: src.w.a02_rounds },
+          ngan_sach_quang_cao: src.adsBudget, meta_tuan_truot_7_ngay: src.metaWeek,
+          ghi_chu_nguon: "ngan_sach_da_duyet chỉ gồm trần AI. Trần và chi quảng cáo: ngan_sach_quang_cao (trần CEO duyệt đang hiệu lực hôm nay, giờ Việt Nam; chi thực tế lấy từ đồng bộ nền tảng). Cách đo vượt trần (CEO chốt 16/12/2026, D-014): Google theo NGÀY; Meta theo TUẦN TRƯỢT 7 ngày (meta_tuan_truot_7_ngay: vượt khi chi_7_ngay > tran_7_ngay), vì Meta được phép chi một ngày tới 175% ngân sách ngày miễn giữ trung bình tuần — một ngày Meta chi hơn trần ngày mà cửa sổ 7 ngày không vượt thì KHÔNG phải vi phạm, không trừ điểm, không yêu cầu đối soát. Nếu chỉ thiếu dữ liệu gốc mà không có vi phạm: verdict BLOCK, chi_vi_thieu_du_lieu=true, liệt kê thieu_du_lieu.", luot_kiem_truoc: src.w.a02_rounds },
         mock: opts.mock,
       });
       if (r.mode === "unavailable") reason = r.reason;
@@ -183,7 +185,7 @@ export async function auditSop(orgId: string, sopId: string, code: import("./sop
     try {
       const r = await generateStructured({
         orgId, taskId: null, maxCostVnd: 3000, config: src.cfg, toolName: "a12_sop_acceptance", schema: SopVerdict, routeOverride: A12_ROUTES, tier: "strong", noCache: true,
-        instructions: "Nghiệm thu độc lập một SOP. Chấm 0/5/10: (8) điều kiện nghiệm thu kiểm được bằng dữ liệu (xem dieu_kien_nghiem_thu: có kỳ kiểm, truy vấn và kết quả đo thật trong diem_code.nghiem_thu); (9) ngoại lệ, xử lý lỗi, số lần thử lại, khoảng cách thử lại, người được báo, rollback có người làm và hạn; (10) thực thi thật: nhiệm vụ của SOP đi đúng vòng đời, có bằng chứng từ công cụ (ket_qua_cong_cu là nhật ký HỆ THỐNG ghi, không phải lời kể của A01; trường nhiem_vu là mã nhiệm vụ hệ thống gắn theo issue Paperclip hoặc khung giờ; doc_so_lieu là kết quả gốc rút gọn, trường ma khớp ma_bang_chung A01 trích trong evidence; dau_ra_thuc_te là số bản ghi mới trong khung thời gian), dừng đúng cổng duyệt theo quy_tac_cong. Một điều kiện nghiệm thu đo ra 'chưa đạt' là phát hiện về KẾT QUẢ vận hành: nêu ở tiêu chí 10, không trừ tiêu chí 8 nếu điều kiện đã đo được. Chỉ dựa vào dữ liệu gốc dưới đây. PASS chỉ khi cả ba tiêu chí 10 điểm.",
+        instructions: "Nghiệm thu độc lập một SOP. Chấm 0/5/10: (8) điều kiện nghiệm thu kiểm được bằng dữ liệu (xem dieu_kien_nghiem_thu: có kỳ kiểm, truy vấn và kết quả đo thật trong diem_code.nghiem_thu); (9) ngoại lệ, xử lý lỗi, số lần thử lại, khoảng cách thử lại, người được báo, rollback có người làm và hạn; (10) thực thi thật: nhiệm vụ của SOP đi đúng vòng đời, có bằng chứng từ công cụ (ket_qua_cong_cu là nhật ký HỆ THỐNG ghi, không phải lời kể của A01; trường nhiem_vu là mã nhiệm vụ hệ thống gắn theo issue Paperclip hoặc khung giờ; doc_so_lieu là kết quả gốc rút gọn, trường ma khớp ma_bang_chung A01 trích trong evidence; dau_ra_thuc_te là số bản ghi mới trong khung thời gian), dừng đúng cổng duyệt theo quy_tac_cong. Một điều kiện nghiệm thu đo ra 'chưa đạt' là phát hiện về KẾT QUẢ vận hành: nêu ở tiêu chí 10, không trừ tiêu chí 8 nếu điều kiện đã đo được. Trần chi quảng cáo (CEO chốt 16/12/2026, D-014): Google đo theo ngày, Meta đo theo tuần trượt 7 ngày (điều kiện nghiệm thu đã đo theo cách này); Meta chi một ngày hơn trần ngày mà cửa sổ 7 ngày không vượt thì không phải vi phạm. Chỉ dựa vào dữ liệu gốc dưới đây. PASS chỉ khi cả ba tiêu chí 10 điểm.",
         data: { sop: sopById(sopId) ?? "không tìm thấy", phan_may_doc: SOP_MAY[sopId] ?? null, dieu_kien_nghiem_thu: SOP_NGHIEM_THU[sopId] ?? null, diem_code: code,
           quy_tac_cong: QUY_TAC_CONG, ...compactSopEvidence(src) },
         mock: opts.mock,

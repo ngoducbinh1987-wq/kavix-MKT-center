@@ -87,6 +87,10 @@ Kiểm tay: mở /sales → bấm từng tab, gõ tên/SĐT, chọn khách; mở
 | Hiệu suất, ổn định | 10 | 9 | 1 request/chọn khách, 0 AI, 0 lỗi console. Trừ: chưa có baseline, chưa thử tải lớn |
 | **Tổng** | **100** | **92** | Tiêu chí loại (lỗi quyền gửi/duyệt, mất dữ liệu): không phát hiện — test server + E2E |
 
-## 7. Rollback
+## 7. Phân quyền Zalo
+
+Theo D41-18 (dev 4e3722b): chỉ CEO xem chat Zalo của mọi nhân viên; trưởng phòng/quản trị/Sales chỉ thấy nick của mình (`Viewer.allZalo = canViewAllZalo`). Trưởng phòng vẫn lọc theo người phụ trách và xem khách CRM của mọi Sales (`isSalesManager`).
+
+## 8. Rollback
 
 Chỉ đổi mã, không migration, không đổi dữ liệu. Rollback = `git revert` các commit "Sales Workspace P0/P1/P2" (hoặc revert PR) rồi deploy lại theo quy trình hiện có. Commit P0 có thể giữ riêng (chặn duyệt ở server) nếu chỉ muốn bỏ giao diện mới.

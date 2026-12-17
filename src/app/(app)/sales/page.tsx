@@ -8,7 +8,7 @@ import { can } from "@/lib/rbac";
 import { Flash, Hidden } from "@/components/ui";
 import { salesBoard } from "@/v41/dashboard";
 import { zaloManagerBoard, leadOptions } from "@/v41/zalo/view";
-import { isSalesManager, leadsByConvPhone } from "@/v41/zalo/access";
+import { isSalesManager, canViewAllZalo, leadsByConvPhone } from "@/v41/zalo/access";
 import { salesQueue, salesKpis, conversationDetail, parseFilters, filterQuery } from "@/v41/workspace";
 import type { RuleCtx } from "@/v41/workspace_rules";
 import { setSalesDrafting } from "@/app/actions/sales";
@@ -23,7 +23,8 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
   const showCost = u.role === "ceo" || u.role === "admin";
   const d = await db(u, async (c) => {
     const mgr = await isSalesManager(c, { userId: u.userId, role: u.role, orgId: u.orgId });
-    const v = { userId: u.userId, mgr, salesOnly: !mgr && u.role === "sales" };
+    // mgr (trưởng phòng/CEO): lọc theo người phụ trách + xem khách CRM của mọi Sales. Chat Zalo của người khác: chỉ CEO (D41-18).
+    const v = { userId: u.userId, allZalo: canViewAllZalo({ role: u.role }), salesOnly: !mgr && u.role === "sales" };
     const settings = (await c.query("select key, value from kmc.org_settings where key in ('sales_channels','sales_ai')")).rows;
     const ch = settings.find((x) => x.key === "sales_channels")?.value ?? {};
     const ai = settings.find((x) => x.key === "sales_ai")?.value ?? {};
@@ -51,7 +52,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     canWrite: can(u.role, "approval.decide.send_external") || u.role === "sales",
     canPrice: can(u.role, "approval.decide.price_commit"), showAiMeta: showCost,
     canMode: ["ceo", "sales", "admin"].includes(u.role),
-    canEditZalo: ["ceo", "admin"].includes(u.role) || (!!conv && conv.owner_user_id === u.userId),
+    canEditZalo: u.role === "ceo" || (!!conv && conv.owner_user_id === u.userId),
   };
   const chSend = !!conv && !!d.ch?.[conv.channel]?.send_enabled;
   const rc: RuleCtx = { now: Date.now(), isApprover: p.isApprover, isCeo: p.isCeo, channelSendOn: chSend, killSwitch: d.ks };
@@ -78,7 +79,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
       </div>
       <Flash sp={sp} />
       <KpiStrip k={d.kpis} f={f} />
-      <SummaryStrip k={d.kpis} b={d.board} zalo={d.zalo} orphanQuotes={d.orphanQuotes} showCost={showCost} canPrice={p.canPrice} zaloAdmin={["ceo", "admin"].includes(u.role)}
+      <SummaryStrip k={d.kpis} b={d.board} zalo={d.zalo} orphanQuotes={d.orphanQuotes} showCost={showCost} canPrice={p.canPrice} zaloAdmin={["ceo", "admin"].includes(u.role)} zaloChat={u.role === "ceo"}
         waitingHref={`/sales${filterQuery({ ...f, tab: "waiting", limit: 60 })}`} />
       <div className="sw-main" id="sw-main" data-profile="closed">
         <QueuePane rows={d.queue.rows} counts={d.queue.counts} f={f} selected={d.shown} owners={d.owners} mgr={d.mgr} />

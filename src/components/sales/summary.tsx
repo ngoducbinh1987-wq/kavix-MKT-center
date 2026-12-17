@@ -11,8 +11,8 @@ import { approveSalesQuote } from "@/app/actions/sales";
 type Row = Record<string, any>;
 const na = (v: number | null, f: (n: number) => string = String) => (v === null ? "chưa xác định" : f(v));
 
-export function SummaryStrip({ k, b, zalo, orphanQuotes, showCost, canPrice, waitingHref, zaloAdmin }: {
-  k: SalesKpis; b: SalesBoard; zalo: { waiting: Row[]; overdue: Row[]; attention: Row[]; accounts: Row[] }; orphanQuotes: Row[]; showCost: boolean; canPrice: boolean; waitingHref: string; zaloAdmin: boolean;
+export function SummaryStrip({ k, b, zalo, orphanQuotes, showCost, canPrice, waitingHref, zaloAdmin, zaloChat }: {
+  k: SalesKpis; b: SalesBoard; zalo: { waiting: Row[]; overdue: Row[]; attention: Row[]; accounts: Row[] }; orphanQuotes: Row[]; showCost: boolean; canPrice: boolean; waitingHref: string; zaloAdmin: boolean; zaloChat: boolean;
 }) {
   const tile = (label: string, v: string | number) => <div className="sw-tile"><span>{label}</span><b>{v}</b></div>;
   return (
@@ -44,7 +44,7 @@ export function SummaryStrip({ k, b, zalo, orphanQuotes, showCost, canPrice, wai
             {b.ly_do_mat.length > 0 && <p className="sw-muted">Lý do mất: {b.ly_do_mat.map((x) => `${x.ly_do} (${x.n})`).join(", ")}</p>}
             <p className="sw-muted">Cách đếm: KPI trên cùng tính theo hội thoại bạn được xem; CRM đếm theo hồ sơ khách (cơ hội), nên hai bên có thể khác số mà vẫn đúng.</p>
 
-            <h3>Zalo — khách chờ trả lời ({zalo.waiting.length}){zaloAdmin && <> · <Link href="/sales/zalo" prefetch={false} className="sw-h3-link">Quản lý nick Zalo →</Link></>}</h3>
+            <h3>Zalo — khách chờ trả lời ({zalo.waiting.length}){zaloChat && <> · <Link href="/sales/zalo/chat" prefetch={false} className="sw-h3-link">Màn hình chat Zalo nhân viên →</Link></>}{zaloAdmin && <> · <Link href="/sales/zalo" prefetch={false} className="sw-h3-link">Quản lý nick Zalo →</Link></>}</h3>
             {zalo.waiting.length === 0 ? <p className="sw-na">Không có.</p> : <ul className="sw-list">{zalo.waiting.map((w) => (
               <li key={w.conversation_id}><Link href={`/sales?c=${w.conversation_id}`} prefetch={false}>{w.display_name ?? "Khách"}</Link> · {w.owner_name ?? "chưa giao"} · khách nhắn {fmtDateTime(w.last_inbound_at)}
                 {w.data_gap && <span className="sw-st amber">Kênh gián đoạn chưa đối soát — chưa kết luận Sales chậm</span>}</li>))}</ul>}

@@ -55,7 +55,7 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
     const convs = await convsForLead(c, v, id);
     const quotes = await quotesForLead(c, id);
     const leads = await leadOptions(c, id);
-    const tl = await timeline(c, id, acc.scope.mgr, u.userId);
+    const tl = await timeline(c, id, u.role === "ceo" /* chat Zalo mọi nick: chỉ CEO */, u.userId);
     const ins = await codeInsight(c, id);
     const tasks = (await c.query("select * from kmc.care_tasks where lead_id = $1 order by created_at desc limit 8", [id])).rows;
     const children = (await c.query("select id, contact_name, contact_phone, created_at from kmc.leads where merged_into = $1", [id])).rows;

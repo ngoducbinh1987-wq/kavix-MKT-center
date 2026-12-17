@@ -25,3 +25,11 @@ export function overCapWeekSql(p: "meta", from: string): string {
 
 /** Vượt trần theo đúng cách đo của nền tảng (Google ngày, Meta tuần trượt). */
 export const overCapSql = (p: "google" | "meta", from: string) => (p === "meta" ? overCapWeekSql("meta", from) : overCapDaySql("google", from));
+
+/** Các cửa sổ 7 ngày của Meta kết thúc ở mỗi ngày trong `days` ngày gần nhất: tổng chi, tổng trần, có vượt không (cho A02 đối chiếu). */
+export function metaWeekWindowsSql(days = 14): string {
+  return `select d.d::text ngay_cuoi, (d.d - 6)::text ngay_dau,
+    (select coalesce(sum(a.spend_vnd), 0)::bigint from kmc.ad_daily a where a.platform = 'meta' and a.level = 'campaign' and a.date between d.d - 6 and d.d) chi_7_ngay,
+    (select sum(${capOn("meta", "g.g")})::bigint from (select (d.d - k) g from generate_series(0, 6) k) g) tran_7_ngay
+  from (select (${ICT} - k) d from generate_series(0, ${Math.max(0, Math.floor(days) - 1)}) k) d order by d.d`;
+}

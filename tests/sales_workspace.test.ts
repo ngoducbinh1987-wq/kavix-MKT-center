@@ -25,7 +25,7 @@ async function newConv(o: { channel?: "messenger" | "zalo"; owner?: string | nul
   return { convId: conv.id, msgId: m?.id ?? null, leadId: lead, ext };
 }
 const msg = (id: string) => as("system:test", async (c) => (await c.query("select * from kmc.sales_messages where id = $1", [id])).rows[0]);
-const viewer = (userId: string, mgr: boolean) => ({ userId, mgr, salesOnly: !mgr });
+const viewer = (userId: string, mgr: boolean) => ({ userId, allZalo: mgr, salesOnly: !mgr });
 const queue = (userId: string, mgr: boolean, sp: Record<string, string> = {}) => web(`user:${userId}`, (c) => salesQueue(c, viewer(userId, mgr), parseFilters(sp)));
 
 beforeAll(async () => {

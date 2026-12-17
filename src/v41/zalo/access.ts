@@ -1,5 +1,7 @@
-/* Zalo cá nhân — phân quyền theo vai trò hiện có: CEO/Quản trị/Trưởng phòng (users.is_sales_lead) xem mọi hội thoại Zalo;
-   Sales chỉ xem hội thoại của nick mình phụ trách. Tệp chỉ tải được khi xem được hội thoại chứa tệp. */
+/* Zalo cá nhân — phân quyền (CEO 17/12, D41-18): CHỈ CEO xem được chat Zalo của mọi nhân viên.
+   Trưởng phòng (users.is_sales_lead), Quản trị, Sales: chỉ xem cuộc chat của nick mình phụ trách.
+   isSalesManager vẫn dùng cho CRM (giao lead, gộp trùng…) — không dùng để mở nội dung chat Zalo.
+   Tệp chỉ tải được khi xem được hội thoại chứa tệp. */
 import type { PoolClient } from "pg";
 import { AppError, sha256 } from "@/lib/util";
 import type { Role } from "@/lib/rbac";
@@ -11,6 +13,9 @@ export async function isSalesManager(c: PoolClient, v: Viewer) {
   return !!(await c.query("select 1 from kmc.users where id = $1 and is_sales_lead and status = 'active'", [v.userId])).rowCount;
 }
 
+/** Người xem được nội dung chat Zalo của mọi nhân viên: chỉ CEO. */
+export const canViewAllZalo = (v: Pick<Viewer, "role">) => v.role === "ceo";
+
 /** Điều kiện SQL lọc hội thoại cho người xem ($n = userId). Kênh khác Zalo giữ hành vi 4.1 hiện có. */
 export const zaloVisibleSql = (alias: string, param: string) =>
   `(${alias}.channel <> 'zalo' or ${alias}.owner_user_id = ${param}::uuid)`;
@@ -19,12 +24,12 @@ export async function assertConvAccess(c: PoolClient, v: Viewer, convId: string,
   const cv = (await c.query("select id, channel, owner_user_id, lead_id from kmc.sales_conversations where id = $1", [convId])).rows[0];
   if (!cv) throw new AppError("NOT_FOUND", "Không thấy hội thoại", 404);
   if (cv.channel !== "zalo") return cv;
-  if (await isSalesManager(c, v)) return cv;
-  if (!["sales"].includes(v.role) || cv.owner_user_id !== v.userId) throw new AppError("FORBIDDEN", write ? "Chỉ Sales phụ trách hoặc trưởng phòng được sửa" : "Không có quyền xem hội thoại này", 403);
+  if (canViewAllZalo(v)) return cv;
+  if (cv.owner_user_id !== v.userId) throw new AppError("FORBIDDEN", write ? "Chỉ Sales phụ trách hoặc CEO được sửa" : "Không có quyền xem hội thoại này", 403);
   return cv;
 }
 
-/** Sales đánh dấu cuộc chat không phải công việc → ngừng lưu tin mới (tin cũ giữ, chỉ trưởng phòng xem). */
+/** Sales đánh dấu cuộc chat không phải công việc → ngừng lưu tin mới (tin cũ giữ, chỉ CEO xem). */
 export async function setWorkScope(c: PoolClient, v: Viewer, convId: string, scope: "work" | "excluded") {
   await assertConvAccess(c, v, convId, true);
   await c.query("update kmc.sales_conversations set work_scope = $2 where id = $1 and channel = 'zalo'", [convId, scope]);

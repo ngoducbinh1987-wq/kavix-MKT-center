@@ -55,7 +55,8 @@ export function filterQuery(f: QueueFilters, extra: Record<string, string | null
   return s ? `?${s}` : "";
 }
 
-export interface Viewer { userId: string; mgr: boolean; salesOnly: boolean }
+/** allZalo: xem được chat Zalo của mọi nhân viên — CHỈ CEO (D41-18, canViewAllZalo). salesOnly: Sales chỉ thấy khách CRM của mình. */
+export interface Viewer { userId: string; allZalo: boolean; salesOnly: boolean }
 
 export interface QueueRow {
   id: string; channel: string; display_name: string | null; stage: string; mode: string; owner_user_id: string | null; owner_name: string | null; lead_id: string | null;
@@ -134,7 +135,7 @@ export async function salesQueue(c: PoolClient, v: Viewer, f: QueueFilters): Pro
      select (select json_build_object('all', count(*), 'late', count(*) filter (where late), 'waiting', count(*) filter (where waiting),
                                       'need_sales', count(*) filter (where need_sales), 'approval', count(*) filter (where approval)) from f) counts,
             (select coalesce(json_agg(x), '[]') from (select * from f where ${TAB_SQL[f.tab]} order by ${SORT_SQL[f.sort]} limit $9) x) rows`,
-    [v.mgr, v.userId, likeEsc(f.q), f.channel, f.owner, f.mode, f.stage, digits.length >= 4 ? digits : "", f.limit])).rows[0];
+    [v.allZalo, v.userId, likeEsc(f.q), f.channel, f.owner, f.mode, f.stage, digits.length >= 4 ? digits : "", f.limit])).rows[0];
   return { rows: r.rows as QueueRow[], counts: r.counts as TabCounts };
 }
 
@@ -152,7 +153,7 @@ export async function salesKpis(c: PoolClient, v: Viewer, showCost: boolean): Pr
             (select count(*) from f where mode = 'human' and not closed)::int held_by_sales,
             (select count(*) from f where late)::int late, (select count(*) from f where waiting)::int waiting,
             (select coalesce(sum(drafts_pending), 0) from f)::int drafts_pending, (select coalesce(sum(drafts_blocked), 0) from f where not closed)::int drafts_blocked`,
-    [v.mgr, v.userId, "", "", "", "", "", ""])).rows[0];
+    [v.allZalo, v.userId, "", "", "", "", "", ""])).rows[0];
   const money = (await c.query(
     `with l as (select id, stage from kmc.leads l where l.merged_into is null and not l.is_test and ${leadVisibleSql("l", "$1", "$2")})
      select (select count(*) from kmc.quotes q where q.status in ('sent','accepted') and q.sent_at > now() - interval '30 days'
@@ -180,7 +181,7 @@ export async function conversationDetail(c: PoolClient, v: Viewer, convId: strin
             co.legal_name company, l.last_contact_at, l.last_customer_reply_at
        from kmc.sales_conversations c left join kmc.users u on u.id = c.owner_user_id left join kmc.zalo_accounts za on za.id = c.zalo_account_id
        left join kmc.leads l on l.id = c.lead_id left join kmc.users lu on lu.id = l.sales_owner left join kmc.companies co on co.id = l.company_id
-      where c.id = $1 and ($2::boolean or ${zaloVisibleSql("c", "$3")})`, [convId, v.mgr, v.userId])).rows[0] ?? null;
+      where c.id = $1 and ($2::boolean or ${zaloVisibleSql("c", "$3")})`, [convId, v.allZalo, v.userId])).rows[0] ?? null;
   if (!conv) return null;
   const msgs = (await c.query(
     `select * from (select m.id, m.direction, m.author_kind, m.author_ref, m.body, m.status, m.platform_at, m.created_at, m.block_reason, m.original_body, m.ai_meta,
@@ -197,6 +198,6 @@ export async function conversationDetail(c: PoolClient, v: Viewer, convId: strin
     `select id, title, status, due_at, channel from kmc.care_tasks where lead_id = $1 and status in ('open','pending_approval') order by due_at limit 3`, [conv.lead_id])).rows : [];
   const others = conv.lead_id ? (await c.query(
     `select c.id, c.channel, c.display_name from kmc.sales_conversations c where c.lead_id = $1 and c.id <> $2 and ($3::boolean or ${zaloVisibleSql("c", "$4")}) limit 5`,
-    [conv.lead_id, convId, v.mgr, v.userId])).rows : [];
+    [conv.lead_id, convId, v.allZalo, v.userId])).rows : [];
   return { conv, msgs, files, quotes, care, others };
 }
