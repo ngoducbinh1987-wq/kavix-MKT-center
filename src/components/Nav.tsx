@@ -53,7 +53,7 @@ export function SideNav({ pending }: { pending: number }) {
   return (
     <nav className="sidenav" aria-label="Điều hướng chính">
       {NAV.map((n) => (
-        <Link key={n.href} href={n.href} className={active(p, n.href) ? "active" : ""}>
+        <Link key={n.href} href={n.href} className={active(p, n.href) ? "active" : ""} title={n.label}>
           <Icon d={n.icon} />
           <span>{n.label}</span>
           {n.href === "/approvals" && pending > 0 && <span className="chip warn" style={{ marginLeft: "auto" }}>{pending}</span>}

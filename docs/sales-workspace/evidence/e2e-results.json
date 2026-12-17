@@ -1,0 +1,211 @@
+{
+  "at": "2026-12-17T04:06:26.359Z",
+  "base": "http://localhost:3100",
+  "results": [
+    {
+      "name": "1366×768: không cuộn cả trang/không tràn ngang",
+      "ok": true,
+      "info": "dư ngang 0px, dư dọc 0px"
+    },
+    {
+      "name": "1366×768: đủ 6 KPI, không phải cuộn ngang dải KPI",
+      "ok": true,
+      "info": "dư 0px"
+    },
+    {
+      "name": "1366×768: thấy KPI, hàng đợi, hội thoại, khung soạn trong một màn hình",
+      "ok": true,
+      "info": "true,true,true,true"
+    },
+    {
+      "name": "1366×768: hồ sơ khách hiện cố định",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "1920×1080: không cuộn cả trang/không tràn ngang",
+      "ok": true,
+      "info": "dư ngang 0px, dư dọc 0px"
+    },
+    {
+      "name": "1920×1080: đủ 6 KPI, không phải cuộn ngang dải KPI",
+      "ok": true,
+      "info": "dư 0px"
+    },
+    {
+      "name": "1920×1080: thấy KPI, hàng đợi, hội thoại, khung soạn trong một màn hình",
+      "ok": true,
+      "info": "true,true,true,true"
+    },
+    {
+      "name": "1920×1080: hồ sơ khách hiện cố định",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "1024×768: không cuộn cả trang/không tràn ngang",
+      "ok": true,
+      "info": "dư ngang 0px, dư dọc 0px"
+    },
+    {
+      "name": "1024×768: đủ 6 KPI, không phải cuộn ngang dải KPI",
+      "ok": true,
+      "info": "dư 0px"
+    },
+    {
+      "name": "1024×768: thấy KPI, hàng đợi, hội thoại, khung soạn trong một màn hình",
+      "ok": true,
+      "info": "true,true,true,true"
+    },
+    {
+      "name": "1024×768: hồ sơ khách là ngăn kéo (ẩn tới khi bấm)",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "tab Chờ duyệt: số hàng = bộ đếm tab, ít hơn Tất cả",
+      "ok": true,
+      "info": "4/4/40"
+    },
+    {
+      "name": "KPI 'Tin chờ duyệt' được đánh dấu khi đang ở tab tương ứng",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "tìm kiếm theo tên công ty (debounce 300 ms, đổi URL)",
+      "ok": true,
+      "info": "1 kết quả"
+    },
+    {
+      "name": "tìm kiếm theo số điện thoại",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "lọc kênh Zalo: mọi hàng là Zalo",
+      "ok": true,
+      "info": "Zalo|Zalo"
+    },
+    {
+      "name": "không kết quả: có lời giải thích + nút Bỏ lọc",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "chọn khách → hội thoại + hồ sơ đổi đúng khách",
+      "ok": true,
+      "info": "Anh Tuấn — Đại lý Điện Thử Nghiệm / Anh Tuấn — Đại lý Điện Thử Nghiệm"
+    },
+    {
+      "name": "chọn khách: 1 request điều hướng (không tải trước 40 hàng, không polling)",
+      "ok": true,
+      "info": "1 request"
+    },
+    {
+      "name": "hàng đang chọn được đánh dấu",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "nháp bị chặn (nêu giá) hiện lý do chặn",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "Sales đã tiếp quản: KHÔNG có nút 'Duyệt' cho nháp AI",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "…và có lời giải thích + 'Chép vào khung soạn' + 'Bỏ nháp'",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "chép nháp vào khung soạn (Sales tự gửi dưới tên mình)",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "giữ nháp theo từng khách khi chuyển qua lại",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "hội thoại nhiều tin: mở ở tin mới nhất (cuộn trong khung, không cuộn trang)",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "nháp AI hợp lệ (CEO, trong 24 giờ): có nút 'Duyệt & gửi'",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "deep link /sales?c=<id> mở đúng hội thoại",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "deep link sai/không quyền: báo rõ, không lỗi",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "Chi tiết chỉ số: giữ đủ 18 ô số liệu cũ (+ 'Cần Sales nhận')",
+      "ok": true,
+      "info": "18 ô"
+    },
+    {
+      "name": "1024×768: bấm 'Hồ sơ khách' mở ngăn hồ sơ",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "1024×768: Esc đóng ngăn hồ sơ",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "390×844: danh sách không tràn ngang/không cuộn cả trang",
+      "ok": true,
+      "info": "0/0"
+    },
+    {
+      "name": "390×844: mặc định hiện hàng đợi, ẩn hội thoại",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "390×844: chạm khách → màn hội thoại, khung soạn nhìn thấy",
+      "ok": true,
+      "info": "0/0"
+    },
+    {
+      "name": "390×844: mở hồ sơ khách toàn màn hình",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "390×844: quay lại giữ bộ lọc kênh",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "Sales: thấy Zalo của mình, không thấy Zalo của Sales 2",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "Sales: không thấy chi phí AI (chỉ CEO/quản trị)",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "không có lỗi console/JS trong toàn bộ lượt kiểm",
+      "ok": true,
+      "info": ""
+    }
+  ]
+}

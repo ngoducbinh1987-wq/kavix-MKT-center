@@ -26,6 +26,9 @@
 ## AI Resource Manager (branch claude/project-thread-ixq8xq)
 - Thiết kế, audit đường gọi, statusLine, rollback: `docs/rm/README.md`; baseline `docs/rm/BASELINE.md`; quyết định `docs/rm/DECISIONS.md`. Migration 0110. Code `src/rm/*`, trang `/ai-resources`. Cờ org_settings `resource_manager` (OFF/SHADOW/ENFORCE theo nhóm).
 
+## Sales Workspace /sales (branch claude/project-thread-2tmqx7)
+- Thiết kế, bảng KPI, kiểm thử, rollback: `docs/sales-workspace/README.md`. Code `src/v41/workspace*.ts`, `src/components/sales/*`. Không migration. E2E `tests/ui/sales_workspace.ts`.
+
 ## Quy tắc bắt buộc
 - Trao đổi tiếng Việt, ngắn. Không bịa số liệu, thông số, chứng nhận; thiếu dữ liệu ghi "chưa xác định"/N/A, không thay bằng 0.
 - Không merge vào `dev`/production, không deploy, không phát sinh chi phí, không đổi kiến trúc đã chốt khi CEO chưa duyệt.

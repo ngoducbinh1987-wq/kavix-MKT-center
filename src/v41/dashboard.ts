@@ -2,7 +2,7 @@
 import type { PoolClient } from "pg";
 
 export interface SalesBoard {
-  khach_moi_7n: number; dang_tu_van: number; nhu_cau_xac_dinh: number; sap_lay_hang: number; can_cham_soc: number; can_sales: number; xu_ly_gia_rieng: number;
+  khach_moi_7n: number; dang_tu_van: number; nhu_cau_xac_dinh: number; sap_lay_hang: number; can_cham_soc: number; can_sales: number; can_sales_nhan: number; xu_ly_gia_rieng: number;
   bao_gia_cho_duyet: number; bao_gia_da_gui_30n: number; tin_cho_duyet: number; hoi_thoai_30n: number; thang_30n: number; ty_le_chuyen_doi: number | null;
   doanh_so_30n: number | null; ly_do_mat: { ly_do: string; n: number }[]; chi_phi_ai_30n: number; chi_phi_moi_hoi_thoai: number | null;
   chi_phi_moi_lead_du_dk: number | null; chi_phi_moi_co_hoi: number | null; vi_pham_30n: number; ty_le_sua_cua_ceo: number | null;
@@ -21,7 +21,9 @@ export async function salesBoard(c: PoolClient): Promise<SalesBoard> {
       (select count(*) from kmc.sales_conversations where stage in ('need_defined','quote_requested'))::int nhu_cau_xac_dinh,
       (select count(*) from fu where ly_do = 'sap_lay_hang')::int sap_lay_hang,
       (select count(*) from fu)::int can_cham_soc,
+      -- can_sales = hội thoại Sales đang giữ (mode human, mọi người phụ trách); can_sales_nhan = chưa có ai nhận (cùng định nghĩa v41_sales_followups 'can_sales_nhan').
       (select count(*) from kmc.sales_conversations where mode = 'human' and stage not in ('won','lost'))::int can_sales,
+      (select count(*) from kmc.sales_conversations where mode = 'human' and owner_user_id is null and stage not in ('won','lost') and not opted_out)::int can_sales_nhan,
       (select count(*) from kmc.sales_conversations where pricing_route in ('sales_decides','verify_first') and stage not in ('won','lost'))::int xu_ly_gia_rieng,
       (select count(*) from kmc.quotes where status = 'pending_approval')::int bao_gia_cho_duyet,
       (select count(*) from kmc.quotes where status in ('sent','accepted') and sent_at > now() - interval '30 days')::int bao_gia_da_gui_30n,
