@@ -13,7 +13,8 @@ export interface PanelConv {
   owner_name?: string | null; zalo_phone?: string | null; zalo_status?: string | null;
 }
 
-export function ZaloConvPanel({ conv, back, canEdit, leads, currentLead }: { conv: PanelConv; back: string; canEdit: boolean; leads?: { id: string; label: string; stage: string }[]; currentLead?: string | null }) {
+/** insightsOnly: chỉ hiện vướng mắc/cảnh báo giá + thao tác (Sales Workspace đã có ô nhu cầu, việc tiếp theo, người phụ trách ở hồ sơ). */
+export function ZaloConvPanel({ conv, back, canEdit, leads, currentLead, insightsOnly = false }: { conv: PanelConv; back: string; canEdit: boolean; leads?: { id: string; label: string; stage: string }[]; currentLead?: string | null; insightsOnly?: boolean }) {
   const p = conv.profile ?? {};
   const ins = conv.insights ?? {};
   const ref = (src?: string | null) => (src ? <a href={`#m-${src}`} className="muted"> (tin gốc)</a> : null);
@@ -21,13 +22,14 @@ export function ZaloConvPanel({ conv, back, canEdit, leads, currentLead }: { con
     <div className="stack" style={{ marginBottom: 8 }}>
       {conv.channel === "zalo" && <p className="muted">Zalo {conv.zalo_phone ?? ""} · Sales: {conv.owner_name ?? "chưa rõ"}{conv.zalo_status && conv.zalo_status !== "linked" ? ` · nick: ${conv.zalo_status === "disconnected" ? "đang mất kết nối (dữ liệu có thể thiếu)" : conv.zalo_status}` : ""}</p>}
       <dl className="kv">
-        {FIELDS.map(([k, label]) => (
+        {!insightsOnly && FIELDS.map(([k, label]) => (
           <div key={k} style={{ display: "contents" }}><dt>{label}</dt><dd>{p[k] ? <>{p[k]!.v}{p[k]!.s === "inferred" ? " (suy luận)" : ""}{ref(p[k]!.src)}</> : NA}</dd></div>))}
         <dt>Vướng mắc</dt><dd>{ins.vuong_mac?.length ? ins.vuong_mac.slice(-3).map((x, i) => <div key={i}>{x.text}{ref(x.src)}</div>) : NA}</dd>
         {ins.canh_bao_gia?.length ? (<><dt>Cảnh báo giá</dt><dd>{ins.canh_bao_gia.slice(-3).map((x, i) => <div key={i} className="bad">{x.text}{ref(x.src)}</div>)}</dd></>) : null}
+        {!insightsOnly && <>
         <dt>Việc tiếp theo</dt><dd>{conv.next_action ?? NA}</dd>
         <dt>Hạn xử lý</dt><dd>{conv.next_action_at ? <When d={conv.next_action_at} /> : NA}</dd>
-        <dt>Người phụ trách</dt><dd>{conv.owner_name ?? NA}</dd>
+        <dt>Người phụ trách</dt><dd>{conv.owner_name ?? NA}</dd></>}
       </dl>
       {canEdit && conv.channel === "zalo" && leads && leads.length > 1 && (
         <form action={setZaloLead} style={{ display: "flex", gap: 6 }}>
