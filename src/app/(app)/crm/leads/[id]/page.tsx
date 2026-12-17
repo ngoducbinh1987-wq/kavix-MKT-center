@@ -1,6 +1,7 @@
 /* CRM — hồ sơ khách 360°: thông tin, AI tóm tắt + đề xuất, chăm sóc (chế độ, lịch, kênh, Zalo), cập nhật bán hàng, báo giá, chat, lịch sử mọi kênh.
    Quyền kiểm ở server (assertLeadAccess): Sales chỉ mở khách được giao; quản lý/CEO mở mọi khách. */
 import Link from "next/link";
+import { canViewAllZalo } from "@/v41/zalo/access";
 import { notFound, redirect } from "next/navigation";
 import { requirePage, db } from "@/lib/session";
 import { can } from "@/lib/rbac";
@@ -55,7 +56,7 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
     const convs = await convsForLead(c, v, id);
     const quotes = await quotesForLead(c, id);
     const leads = await leadOptions(c, id);
-    const tl = await timeline(c, id, u.role === "ceo" /* chat Zalo mọi nick: chỉ CEO */, u.userId);
+    const tl = await timeline(c, id, canViewAllZalo({ role: u.role }) /* chat Zalo mọi nick: CEO, Quản trị */, u.userId);
     const ins = await codeInsight(c, id);
     const tasks = (await c.query("select * from kmc.care_tasks where lead_id = $1 order by created_at desc limit 8", [id])).rows;
     const children = (await c.query("select id, contact_name, contact_phone, created_at from kmc.leads where merged_into = $1", [id])).rows;
