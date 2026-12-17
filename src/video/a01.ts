@@ -7,7 +7,7 @@ import type { AgentTool } from "@/core/ai/agent_loop";
 import type { Evidence } from "@/v32/tools";
 import { out, type Handler } from "@/agents/ctx";
 import { TEMPLATES, SHOT_TAGS, type TemplateId } from "./templates";
-import { VideoScriptSchema, scriptInstructions, FIELD_MAX } from "./planner";
+import { VideoScriptSchema, scriptInstructions, checkScript, completeCta, FIELD_MAX, type VideoScript } from "./planner";
 import { createVideo, loadFacts, loadShotPool, videoSettings, type CreateVideoInput } from "./store";
 import { addBrief, loadPlan } from "./auto";
 import { AspectSchema } from "./storyboard";
@@ -40,13 +40,23 @@ export const a01Video: Handler = async (h) => {
   const prm = p.data;
   const t = TEMPLATES[prm.template_id];
   const prep = await h.db(async (c) => ({ ...(await loadFacts(c, prm.product_code)), shots: await shotSummary(c) }));
-  const gen = await h.llm({
-    instructions: scriptInstructions(t, { template_id: t.id, topic: prm.topic, audience: prm.audience, goal: prm.goal, product_code: prm.product_code }, prep.facts, !!prep.specs),
-    data: { approved_facts: prep.facts.map((f) => ({ code: f.code, statement: f.statement })), mes_specs: prep.specs?.rows ?? null, cta_contact: prep.contact, available_shots_by_tag: prep.shots },
-    schema: VideoScriptSchema, toolName: "video_script",
-    quality: (s) => s.beats.length < 3 ? ["kịch bản quá ngắn"] : [],
-  });
-  if (gen.mode === "unavailable") return out({ status: "blocked", summary: `Không viết được kịch bản tự động: ${gen.reason}. Dùng Creative Mode (Claude Code) hoặc bật model cho A01.`, missing_inputs: [gen.reason] });
+  // Kịch bản sai cấu trúc/số liệu → viết lại MỘT lần kèm danh sách lỗi (như W24), rồi mới chặn (video tự động 17/12/2026 bị chặn vì không có vòng sửa).
+  let problems: string[] = [];
+  let gen: Awaited<ReturnType<typeof h.llm<VideoScript>>> | null = null;
+  for (let round = 0; round < 2; round++) {
+    gen = await h.llm<VideoScript>({
+      instructions: scriptInstructions(t, { template_id: t.id, topic: prm.topic, audience: prm.audience, goal: prm.goal, product_code: prm.product_code }, prep.facts, !!prep.specs),
+      data: { approved_facts: prep.facts.map((f) => ({ code: f.code, statement: f.statement })), mes_specs: prep.specs?.rows ?? null, cta_contact: prep.contact, available_shots_by_tag: prep.shots,
+        ...(problems.length ? { loi_lan_truoc_phai_sua: problems, chi_dung_role: t.slots.map((x) => x.role) } : {}) },
+      schema: VideoScriptSchema, toolName: "video_script",
+      quality: (s) => s.beats.length < 3 ? ["kịch bản quá ngắn"] : [],
+    });
+    if (gen.mode !== "real") break;
+    const draft = completeCta(t, gen.output, { contact: prep.contact }).script;
+    problems = checkScript(t, draft, prep.facts, { contact: prep.contact, specText: prep.specText }).problems;
+    if (!problems.length) break;
+  }
+  if (!gen || gen.mode === "unavailable") return out({ status: "blocked", summary: `Không viết được kịch bản tự động: ${gen?.mode === "unavailable" ? gen.reason : "không rõ"}. Dùng Creative Mode (Claude Code) hoặc bật model cho A01.`, missing_inputs: gen?.mode === "unavailable" ? [gen.reason] : [] });
   const res = await h.db((c) => createVideo(c, h.orgId, h.actor, {
     template_id: t.id, title: gen.output.title, channel: prm.channel, product_code: prm.product_code ?? null, aspects: prm.aspects, variants: prm.variants,
     mode: "auto", quality: prm.quality, script: gen.output, task_id: h.task.id, campaign_id: h.task.campaign_id,

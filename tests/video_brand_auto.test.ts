@@ -38,6 +38,15 @@ describe("Nhận diện bắt buộc (CEO 15/12/2026)", () => {
       beats: [{ role: "intro", vars: { kicker: "a", title: "b", sub: "c" }, voice: "", claim_codes: [] }] };
     expect(checkScript(TEMPLATES.brand, s, [], {}).unverifiedNumbers).toContain("950");
   });
+  it("số thứ tự bước (01–05) không bị coi là số liệu; số lạ trong ghi chú bước vẫn bị chặn", () => {
+    const step = (n: string, note = "Bọc lõi") => ({ role: "step", vars: { num: n, title: "Công đoạn", note }, voice: "", claim_codes: [] });
+    const s = { title: "Nhà máy", angle: "", alt_hooks: [], alt_ctas: [], beats: [
+      { role: "intro", vars: { kicker: "a", title: "b", sub: "c" }, voice: "", claim_codes: [] },
+      step("01"), step("02"), step("03"), step("04", "Chịu 950 độ"),
+      { role: "cta", vars: { headline: "h", cta: "c", contact: "kavix.vn" }, voice: "", claim_codes: [] }] };
+    const r = checkScript(TEMPLATES.factory, s, [], { contact: "kavix.vn" });
+    expect(r.unverifiedNumbers).toEqual(["950"]);
+  });
 });
 
 describe("Tự làm video theo lịch", () => {
