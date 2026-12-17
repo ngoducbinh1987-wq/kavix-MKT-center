@@ -75,6 +75,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
                 <span className={`sw-dot ${d.ai?.drafting === true ? "on" : ""}`} aria-hidden />{`AI soạn nháp: ${d.ai?.drafting === true ? "bật" : "tắt"}`}
               </button></form>
           ) : <span className="sw-st gray"><span className={`sw-dot ${d.ai?.drafting === true ? "on" : ""}`} aria-hidden />AI soạn nháp {d.ai?.drafting === true ? "bật" : "tắt"}</span>}
+          {u.role === "ceo" && <Link className="btn small" href="/sales/zalo/chat" prefetch={false} title="Xem chat Zalo của từng Sales (chỉ CEO, chỉ đọc)">Chat Zalo nhân viên</Link>}
           {["ceo", "admin"].includes(u.role) && <Link className="btn small sw-hide-sm" href="/sales/zalo" prefetch={false}>Nick Zalo</Link>}
           <Link className="btn small primary" href="/crm/leads" prefetch={false}>Mở CRM</Link>
         </div>
