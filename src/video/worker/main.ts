@@ -1,5 +1,5 @@
 /* KMC Video Worker — chạy trên VPS trong Docker (không chạy trên Vercel).
-   Không có mật khẩu DB, không có khóa AI: chỉ VIDEO_WORKER_TOKEN để gọi API KMC; FPT_TTS_API_KEY (tùy chọn) cho giọng đọc.
+   Không có mật khẩu DB, không có khóa AI: chỉ VIDEO_WORKER_TOKEN để gọi API KMC; GOOGLE_TTS_API_KEY / AZURE_TTS_KEY / FPT_TTS_API_KEY (tùy chọn) cho giọng đọc.
    Vòng lặp: nhận việc → phân tích tư liệu (FFmpeg) hoặc render (HyperFrames) → đo → báo kết quả. Có lease/heartbeat, thử lại giới hạn,
    tiếp tục từ bước đã xong (cache theo spec_hash), dừng khi KMC bật dừng khẩn cấp. Tiến trình con chạy với môi trường tối thiểu. */
 import fs from "node:fs";
@@ -10,7 +10,7 @@ import { StoryboardSchema, totalDuration, type Storyboard } from "../storyboard"
 import { summarizeCheck, type RenderMetrics } from "../qa";
 import { writeProject, runtimeFromEnv } from "./project";
 import { blackAndFreeze, gradeFor, loudness, measure, normalizeAudio, probe, run, sceneCuts, segmentShots, shotQuality, thumbnail } from "./ff";
-import { fptTts, placeClips, wordTimes } from "./tts";
+import { azureTts, fptTts, googleTts, monthlyBudget, placeClips, wordTimes } from "./tts";
 import { startFileServer } from "./server";
 
 const env = process.env;
@@ -20,6 +20,19 @@ const DATA = env.VIDEO_DATA_DIR ?? "/data";
 const HF = env.HYPERFRAMES_BIN ?? "hyperframes";
 const WORKER = env.WORKER_ID ?? `vps-${process.pid}`;
 const TTS_KEY = env.FPT_TTS_API_KEY ?? "";
+const AZ_KEY = env.AZURE_TTS_KEY ?? "", AZ_REGION = (env.AZURE_TTS_REGION ?? "").trim().toLowerCase();
+const AZ_VOICE = env.AZURE_TTS_VOICE || "vi-VN-HoaiMyNeural";
+const AZ_CAP = Number(env.AZURE_TTS_MONTHLY_CHAR_CAP ?? "400000"); // F0 cho 500.000/tháng; chừa biên an toàn
+const G_KEY = env.GOOGLE_TTS_API_KEY ?? "", G_VOICE = env.GOOGLE_TTS_VOICE || "vi-VN-Chirp3-HD-Aoede";
+const G_CAP = Number(env.GOOGLE_TTS_MONTHLY_CHAR_CAP ?? "500000"); // free 1 triệu/tháng, vượt là tính tiền → trần một nửa
+type Speak = (text: string, out: string) => Promise<{ chars: number }>;
+/** Chọn nhà cung cấp: Google Chirp 3 HD → Azure F0 → FPT (khóa cũ) → không lời. */
+function speaker(): Speak | null {
+  if (G_KEY) return (t, o) => googleTts(t, o, { key: G_KEY, voice: G_VOICE });
+  if (AZ_KEY && AZ_REGION) return (t, o) => azureTts(t, o, { key: AZ_KEY, region: AZ_REGION, voice: AZ_VOICE });
+  if (TTS_KEY) return (t, o) => fptTts(t, o, { apiKey: TTS_KEY });
+  return null;
+}
 const TTS_VND_PER_KCHAR = Number(env.FPT_TTS_VND_PER_1000_CHARS ?? "0"); // gói free = 0; gói trả phí: 500.000 đ / 1,5 triệu ký tự ≈ 333
 // Tiến trình con chỉ nhận biến không bí mật: tắt telemetry + đường dẫn trình duyệt (không chuyển token/khóa).
 const PASS = ["PUPPETEER_EXECUTABLE_PATH", "CHROME_PATH", "CHROME_BIN", "PRODUCER_HEADLESS_SHELL_PATH", "XDG_CACHE_HOME"];
@@ -80,7 +93,11 @@ interface RenderJob { job: { id: string; quality: "draft" | "standard" | "high";
 /** Lời đọc: TTS từng cảnh → một track; phụ đề theo thời điểm từ. Không có khóa → không lời. */
 async function voiceOver(sb: Storyboard, dir: string): Promise<{ sb: Storyboard; chars: number }> {
   const beats = sb.beats.filter((b) => b.voice.trim());
-  if (!TTS_KEY || !beats.length) return { sb, chars: 0 };
+  const speak = speaker();
+  if (!speak || !beats.length) return { sb, chars: 0 };
+  const need = beats.reduce((n, b) => n + b.voice.trim().length, 0);
+  const budget = monthlyBudget(path.join(DATA, "tts-usage.json"), G_KEY ? G_CAP : AZ_KEY ? AZ_CAP : Infinity);
+  if (!budget.canSpend(need)) throw new Error(`Đã dùng ${budget.used()} ký tự giọng đọc tháng này, chạm trần ${G_KEY ? G_CAP : AZ_CAP} — dựng video không lời`);
   const clips: { file: string; at: number }[] = [];
   const words: { text: string; start: number; end: number }[] = [];
   let at = 0, chars = 0;
@@ -88,7 +105,8 @@ async function voiceOver(sb: Storyboard, dir: string): Promise<{ sb: Storyboard;
   for (const b of sb.beats) {
     if (b.voice.trim()) {
       const f = path.join(dir, "tts", `${b.id}.mp3`);
-      chars += (await fptTts(b.voice.trim(), f, { apiKey: TTS_KEY })).chars;
+      const c = (await speak(b.voice.trim(), f)).chars;
+      chars += c; budget.add(c);
       const d = (await probe(f)).duration;
       const start = at + 0.25;
       clips.push({ file: f, at: start });
@@ -112,7 +130,7 @@ export async function render(j: RenderJob, heartbeat: (p: Record<string, unknown
   const checkFile = path.join(DATA, "renders", `${j.job.spec_hash.slice(0, 32)}.check.json`);
   fs.mkdirSync(path.join(DATA, "renders"), { recursive: true });
   if (!fs.existsSync(outFile)) {                                     // cache: cùng spec_hash đã render → dùng lại
-    // Giọng đọc lỗi (vd. hết 100.000 ký tự miễn phí/tháng của FPT.AI) → vẫn dựng video không lời, không chặn, không phát sinh tiền.
+    // Giọng đọc lỗi (hết hạn mức miễn phí, sai khóa, chạm trần tháng) → vẫn dựng video không lời, không chặn, không phát sinh tiền.
     try { const v = await voiceOver(sb, dir); sb = v.sb; chars = v.chars; }
     catch (e) { await heartbeat({ step: "voice_skipped", reason: String((e as Error).message).slice(0, 200) }); }
     await heartbeat({ step: "compose" });

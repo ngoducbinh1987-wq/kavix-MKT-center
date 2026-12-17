@@ -35,7 +35,16 @@ if [ ! -f "$ETC/worker.env" ]; then
 KMC_URL=https://kavix-mkt-center.vercel.app
 VIDEO_WORKER_TOKEN=$TOKEN
 WORKER_ID=ovh-1
-# Giọng đọc tiếng Việt FPT.AI (để trống = video không lời). Gói free 100.000 ký tự/tháng.
+# Giọng đọc tiếng Việt ưu tiên: Google Cloud TTS Chirp 3: HD (free 1 triệu ký tự/tháng, vượt là tính tiền → trần 500.000)
+GOOGLE_TTS_API_KEY=
+GOOGLE_TTS_VOICE=vi-VN-Chirp3-HD-Aoede
+GOOGLE_TTS_MONTHLY_CHAR_CAP=500000
+# Dự phòng: Azure AI Speech gói Free F0 (để trống = video không lời). Xem docs/video/README.md.
+AZURE_TTS_KEY=
+AZURE_TTS_REGION=
+AZURE_TTS_VOICE=vi-VN-HoaiMyNeural
+AZURE_TTS_MONTHLY_CHAR_CAP=400000
+# FPT.AI (đường cũ; FPT ngừng nhận đăng ký TTS mới từ 06/07/2026)
 FPT_TTS_API_KEY=
 FPT_TTS_VND_PER_1000_CHARS=0
 X
@@ -43,6 +52,10 @@ X
   echo "VIDEO_WORKER_TOKEN=$TOKEN"
   echo "*******************************************************************************"
 fi
+# Bổ sung dòng cấu hình giọng đọc Azure cho máy đã cài trước (không đụng giá trị sẵn có)
+for kv in GOOGLE_TTS_API_KEY= GOOGLE_TTS_VOICE=vi-VN-Chirp3-HD-Aoede GOOGLE_TTS_MONTHLY_CHAR_CAP=500000 AZURE_TTS_KEY= AZURE_TTS_REGION= AZURE_TTS_VOICE=vi-VN-HoaiMyNeural AZURE_TTS_MONTHLY_CHAR_CAP=400000; do
+  grep -q "^${kv%%=*}=" "$ETC/worker.env" || echo "$kv" >> "$ETC/worker.env"
+done
 
 say "5/5 Chạy worker (giới hạn 3 GB RAM, 3 CPU, không đặc quyền, hệ thống tệp chỉ đọc)"
 docker rm -f kmc-video-worker >/dev/null 2>&1 || true

@@ -7,7 +7,7 @@ import { fbConfigFromEnv, publishPhotoPost, publishPost } from "./adapters/faceb
 /** Lời bài ảnh: bài ảnh không có khung xem trước link → đặt đường dẫn bài kavix.vn cuối lời. */
 export const photoCaption = (body: string, link: string | null, hotline?: string | null) =>
   [body.trim(), [link ? `👉 Đọc chi tiết: ${link}` : "", hotline ? `📞 Hotline/Zalo: ${hotline}` : ""].filter(Boolean).join("\n")].filter(Boolean).join("\n\n");
-import { upsertPost, wpCategoryFor, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
+import { ensureFeaturedImage, upsertPost, wpCategoryFor, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
 import { dispatchSalesMessage } from "@/v41/send";
 
 /** Bài Facebook không đăng được: báo rõ, không để lịch hiện "sắp đăng" mãi. */
@@ -85,6 +85,19 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
           await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','wordpress.upsert','outbox',$2,$3)",
             [orgId, o.id, JSON.stringify({ wp_id: res.id, link: res.link, reconciled: res.reconciled, env, site: cfg.baseUrl, draft_only: !!cfg.draftOnly })]);
         });
+        // V4.3 P12: ảnh đại diện từ Creative Studio (A14 đã duyệt). Bài đã đăng/đã lưu ở trên — lỗi ảnh chỉ ghi nhật ký, không chặn bài.
+        let feat: Record<string, unknown>;
+        try {
+          const { websiteFeaturedImage } = await import("@/creative/social");
+          const w = await websiteFeaturedImage(orgId, { id: v.item_id, title: v.title, text: v.body });
+          if (!w.img) feat = { skipped: w.note ?? "off", cost_vnd: w.cost_vnd };
+          else {
+            const r = await ensureFeaturedImage(cfg, res.id, w.img);
+            feat = { ...r, asset_id: w.img.asset_id, sha256: w.img.sha256, generated: w.img.generated, cost_vnd: w.cost_vnd };
+          }
+        } catch (e) { feat = { error: (e as Error).message.slice(0, 300) }; }
+        if (feat.skipped !== "off") await withOrg(ctx, (c) => c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','wordpress.featured_image','outbox',$2,$3)",
+          [orgId, o.id, JSON.stringify({ wp_id: res.id, ...feat })]));
       } else if (o.action_type === "publish_social" && o.payload?.kind === "video") {
         // Video Studio (CEO 15/12/2026): đăng video đã duyệt lên Fanpage. Không tự thử lại sau lần gửi không rõ kết quả (tránh đăng trùng).
         const stop = !o.approval_id || !v || v.hash !== o.artifact_hash || v.channel !== "facebook" ? "Thiếu phê duyệt hoặc sai nội dung"
@@ -127,7 +140,10 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
           try {
             hotline = (await withOrg(ctx, (c) => c.query("select value->>'hotline' h from kmc.org_settings where key = 'video_studio'"))).rows[0]?.h as string | undefined;
             if (!hotline) throw new Error("Chưa cài hotline");
-            jpeg = await (await import("@/social/photo")).rebuildApproved(v.meta.photo, hotline);
+            // Ảnh Creative Studio (CEO 16/12 23:38): đọc đúng tệp A14 đã duyệt (kiểm sha256); ảnh bài kavix.vn: dựng lại + đối chiếu mã băm.
+            jpeg = v.meta.photo.kind === "creative"
+              ? await withOrg(ctx, async (c) => (await import("@/creative/social")).creativePhotoJpeg(c, v.meta.photo))
+              : await (await import("@/social/photo")).rebuildApproved(v.meta.photo, hotline);
           } catch (e) {
             await withOrg(ctx, (c) => blockSocial(c, orgId, o, `Không đăng: ${(e as Error).message}`.slice(0, 500)));
             continue;

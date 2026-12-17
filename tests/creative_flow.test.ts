@@ -1,6 +1,7 @@
 /* V4.3 — luồng đầu-cuối trên DB kiểm thử: cờ, tạo ảnh (1 hoặc 3 concept), SKU mơ hồ, tìm kiếm tiếng Việt, đa dạng (chống lặp 30 ngày),
    backlog từ kế hoạch nội dung (không trùng), lô hàng loạt (lỗi từng mục độc lập), Playbook (chỉ người duyệt). Không gọi AI thật (AI_MODE=mock). */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import sharp from "sharp";
 import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, asDefiner } from "./helpers";
 import { putBytes } from "@/creative/storage";
@@ -188,5 +189,60 @@ describe("V4.3 P10 (CEO 16/12): nền không chữ in sẵn + trần Gemini 3 l�
       const spent = await withOrg(ctx(), async (c) => Number((await c.query("select spent from kmc.budgets where scope = 'ai:agent:A13:day' and period_start = kmc.budget_period('ai:agent:A13:day')")).rows[0].spent));
       expect(spent).toBe(4200);                                              // 3 × 1.400 đ; lượt lỗi không tính
     } finally { delete process.env.GEMINI_API_KEY; }
+  });
+});
+
+describe("V4.3 P11 (CEO 16/12 23:38): ảnh Creative Studio cho bài Facebook", () => {
+  it("cờ tắt → không làm gì; bật + có ảnh gốc SKU + A14 duyệt → ảnh Studio; đăng đọc đúng tệp đã duyệt", async () => {
+    const { creativePhotoForArticle, creativePhotoJpeg, linkCreativePhoto } = await import("@/creative/social");
+    const { mockReviewFrom: mr } = await import("@/creative/review");
+    const art = { title: "Cáp F120-KV15S2LZ cho hệ thống báo cháy", text: "Cáp tín hiệu chống cháy F120-KV15S2LZ dùng cho mạch báo cháy địa chỉ, đi trong thang cáp công trình." };
+    const off = await creativePhotoForArticle(org, art, { actor });
+    expect(off.meta).toBeNull();
+    expect(off.note).toBeUndefined();
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "social_posts", true));
+    const none = await creativePhotoForArticle(org, { title: "Nhà máy KAVIX tại Hưng Yên", text: "Giới thiệu dây chuyền sản xuất." }, { actor });
+    expect(none.meta).toBeNull();
+    expect(none.note).toMatch(/không gắn mã sản phẩm/);
+    const r = await creativePhotoForArticle(org, art, { actor, mock: (ch) => mr(ch, [], HIGH) });
+    expect(r.note).toBeUndefined();
+    expect(r.meta?.kind).toBe("creative");
+    expect(r.meta?.sku).toBe("F120-KV15S2LZ");
+    expect(r.meta?.ai?.ok).toBe(true);
+    const jpeg = await withOrg(ctx(), (c) => creativePhotoJpeg(c, r.meta!));
+    expect(jpeg.subarray(0, 2).toString("hex")).toBe("ffd8");
+    await expect(withOrg(ctx(), (c) => creativePhotoJpeg(c, { ...r.meta!, sha256: "0".repeat(64) }))).rejects.toThrow(/không còn khớp/);
+    const item = await withOrg(ctx(), async (c) => (await c.query("insert into kmc.content_items (org_id, channel, content_type, title, created_by) values ($1,'facebook','social_post','t','agent:A06') returning id", [org])).rows[0].id as string);
+    expect(await withOrg(ctx(), (c) => linkCreativePhoto(c, org, r.meta!, item, "facebook"))).toBeNull();
+    const n = await withOrg(ctx(), async (c) => (await c.query("select count(*)::int n from kmc.creative_asset_links where asset_id = $1 and content_item_id = $2", [r.meta!.asset_id, item])).rows[0].n);
+    expect(n).toBe(1);
+    // A14 không duyệt → không dùng ảnh Studio (bài giữ ảnh cũ)
+    const low = await creativePhotoForArticle(org, art, { actor, mock: (ch) => mr(ch, [], { ...HIGH, total_score: 70, scores: { technical_accuracy: 12, brand_compliance: 10, visual_aesthetics: 10, marketing_effectiveness: 10, creativity: 6, content_relevance: 8, typography_layout: 8, image_quality: 4 } }) });
+    expect(low.meta).toBeNull();
+    expect(low.note).toMatch(/A14/);
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "social_posts", false));
+  });
+});
+
+describe("V4.3 P12 (CEO 16/12 23:47): ảnh đại diện bài website", () => {
+  it("cờ tắt → không làm gì; bài chung không SKU vẫn có ảnh 1200×628 do A14 duyệt; lần sau dùng lại ảnh đã gắn", async () => {
+    const { websiteFeaturedImage } = await import("@/creative/social");
+    const { mockReviewFrom: mr } = await import("@/creative/review");
+    const item = await withOrg(ctx(), async (c) => (await c.query("insert into kmc.content_items (org_id, channel, content_type, title, created_by) values ($1,'website','blog','Nhà máy KAVIX','agent:A04') returning id", [org])).rows[0].id as string);
+    const art = { id: item, title: "Cáp chống cháy cho tòa nhà cao tầng", text: "Yêu cầu cáp tín hiệu chống cháy trong hệ thống báo cháy tòa nhà, lắp đặt trong thang cáp." };
+    const off = await websiteFeaturedImage(org, art);
+    expect(off.img).toBeNull();
+    expect(off.note).toBeUndefined();
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "social_posts", true));
+    const r = await websiteFeaturedImage(org, art, { mock: (ch) => mr(ch, [], HIGH) });
+    expect(r.note).toBeUndefined();
+    expect(r.img?.generated).toBe(true);
+    expect(r.img?.jpeg.subarray(0, 2).toString("hex")).toBe("ffd8");
+    const meta = await sharp(r.img!.jpeg).metadata();
+    expect([meta.width, meta.height]).toEqual([1200, 628]);
+    const again = await websiteFeaturedImage(org, art, { mock: () => { throw new Error("không được gọi lại A14"); } });
+    expect(again.img?.generated).toBe(false);
+    expect(again.img?.asset_id).toBe(r.img!.asset_id);
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "social_posts", false));
   });
 });

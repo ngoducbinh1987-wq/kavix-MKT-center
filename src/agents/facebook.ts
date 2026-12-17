@@ -7,6 +7,7 @@ import { saveFacebookDraft, scheduleSocial } from "@/core/social";
 import { fbConfigFromEnv } from "@/core/adapters/facebook";
 import { performanceLessons } from "@/core/performance";
 import type { Finding } from "@/core/qa/rules";
+import { creativePhotoForArticle, linkCreativePhoto, type CreativePhotoMeta } from "@/creative/social";
 import { buildPostPhoto, featuredImageUrl, fetchSourceImage, previewJpeg, PhotoCheck, PHOTO_CHECK_INSTRUCTIONS, type PhotoCheckResult } from "@/social/photo";
 
 /** image: bài có ảnh đại diện (featured_media). Không có thì Facebook lấy logo trang làm ảnh xem trước, bị cắt xấu (CEO 15/12/2026). */
@@ -79,6 +80,7 @@ export const a06Facebook: Handler = async (h) => {
       if (photo.meta?.ai && !photo.meta.ai.ok) extra.push({ rule: "FB_PHOTO", severity: "warn", message: `AI kiểm ảnh: ${photo.meta.ai.issues.join("; ") || "ảnh chưa đạt"}` });
       if (photo.note) extra.push({ rule: "FB_PHOTO", severity: "warn", message: photo.note });
       const s = await saveFacebookDraft(c, h.orgId, { articleTitle: art.title, link: art.link, message, generatedBy: gen.mode, taskId: h.task.id, itemId, extraFindings: extra, photo: photo.meta });
+      if (photo.meta?.kind === "creative" && !itemId) await linkCreativePhoto(c, h.orgId, photo.meta, s.itemId, "facebook");
       // CEO 10/12/2026 23:43: "tự viết, tự đăng bài trên facebook" → bài đã qua QA được duyệt theo ủy quyền thường trực (org_settings.fb_autopublish), xếp lịch đăng như CEO duyệt.
       // Ảnh chưa được AI xác nhận đạt → không tự duyệt, CEO xem ảnh.
       const photoOk = !photo.meta || photo.meta.ai?.ok === true;
@@ -99,10 +101,19 @@ export const a06Facebook: Handler = async (h) => {
   return out({ status: "needs_review", summary: `Bài Facebook từ "${art.title}" chưa đạt luật kiểm sau 2 lần: ${problems.join("; ")}`.slice(0, 600), warnings: problems });
 };
 
-export interface PhotoMeta { src_url: string; sha256: string; version: number; width: number; height: number; src_width: number; src_height: number; sharpness: number; ai: PhotoCheckResult | null }
+export interface ArticlePhotoMeta { kind?: undefined; src_url: string; sha256: string; version: number; width: number; height: number; src_width: number; src_height: number; sharpness: number; ai: PhotoCheckResult | null }
+export type PhotoMeta = ArticlePhotoMeta | CreativePhotoMeta;
+
+/** Ảnh bài: ưu tiên ảnh Creative Studio dựng từ ảnh gốc SKU (cờ creative_studio.social_posts, A14 ≥ 90); không có → ảnh thật của bài kavix.vn. */
+async function preparePhoto(h: Parameters<Handler>[0], art: Article): Promise<{ meta: PhotoMeta | null; note?: string }> {
+  const cr = await creativePhotoForArticle(h.orgId, art);
+  if (cr.meta) return { meta: cr.meta };
+  const old = await articlePhoto(h, art);
+  return { meta: old.meta, note: [cr.note, old.note].filter(Boolean).join(" · ") || undefined };
+}
 
 /** Dựng ảnh đăng bài + AI kiểm. Tắt (org_settings social_photo.enabled) hoặc lỗi → không có ảnh, bài đăng dạng link như trước. */
-async function preparePhoto(h: Parameters<Handler>[0], art: Article): Promise<{ meta: PhotoMeta | null; note?: string }> {
+async function articlePhoto(h: Parameters<Handler>[0], art: Article): Promise<{ meta: ArticlePhotoMeta | null; note?: string }> {
   const cfg = await h.db(async (c) => ({
     on: (await c.query("select (value->>'enabled')::boolean e from kmc.org_settings where key = 'social_photo'")).rows[0]?.e === true,
     hotline: (await c.query("select value->>'hotline' h from kmc.org_settings where key = 'video_studio'")).rows[0]?.h as string | undefined,

@@ -125,6 +125,33 @@ export async function upsertPost(cfg: WpConfig, a: { slug: string; title: string
   }
 }
 
+/** Ảnh đại diện bài (CEO 16/12/2026 23:47: tài khoản kmc-ai là Author, được tải ảnh). Tên tệp chứa mã băm → tải lại không tạo bản trùng.
+    Chỉ đặt ảnh khi bài CHƯA có ảnh đại diện (không ghi đè ảnh người chọn); chế độ chỉ-nháp chỉ đụng bài nháp. */
+export async function ensureFeaturedImage(cfg: WpConfig, postId: number, img: { jpeg: Buffer; sha256: string; alt: string }): Promise<{ media_id: number; set: boolean; reason?: string }> {
+  const post = await call(cfg, `/wp/v2/posts/${postId}?context=edit&_fields=id,status,featured_media`);
+  if (post.status !== 200) throw new Error(`WP không đọc được bài ${postId} (HTTP ${post.status})`);
+  const pj = post.json as { status: string; featured_media?: number };
+  if ((pj.featured_media ?? 0) > 0) return { media_id: pj.featured_media!, set: false, reason: "bài đã có ảnh đại diện" };
+  if (cfg.draftOnly && !["draft", "pending"].includes(pj.status)) return { media_id: 0, set: false, reason: `bài đang ${pj.status} (chế độ chỉ-nháp)` };
+  const name = `kmc-${img.sha256.slice(0, 16)}`;
+  const found = await call(cfg, `/wp/v2/media?search=${encodeURIComponent(name)}&per_page=5&_fields=id,slug,source_url`);
+  let mediaId = Array.isArray(found.json) ? ((found.json as { id: number; slug: string }[]).find((m) => m.slug.startsWith(name))?.id ?? 0) : 0;
+  if (!mediaId) {
+    const res = await fetch(`${cfg.baseUrl}/wp-json/wp/v2/media`, {
+      method: "POST", body: new Uint8Array(img.jpeg), signal: AbortSignal.timeout(60_000),
+      headers: { authorization: auth(cfg), "content-type": "image/jpeg", "content-disposition": `attachment; filename="${name}.jpg"` },
+    });
+    const j = await res.json().catch(() => ({})) as { id?: number };
+    if (res.status >= 500 || res.status === 429) throw new UnknownOutcomeError(`WP media HTTP ${res.status}`);
+    if (res.status !== 201 || !j.id) throw new Error(`WP từ chối tải ảnh: HTTP ${res.status}`);
+    mediaId = j.id;
+    await call(cfg, `/wp/v2/media/${mediaId}`, { method: "POST", body: JSON.stringify({ alt_text: img.alt.slice(0, 200) }) });
+  }
+  const up = await call(cfg, `/wp/v2/posts/${postId}`, { method: "POST", body: JSON.stringify({ featured_media: mediaId }) });
+  if (up.status !== 200) throw new Error(`WP không đặt được ảnh đại diện (HTTP ${up.status})`);
+  return { media_id: mediaId, set: true };
+}
+
 export async function testConnection(cfg: WpConfig) {
   const r = await call(cfg, "/wp/v2/users/me?context=edit&_fields=id,roles,capabilities");
   if (r.status !== 200) return { ok: false, detail: `HTTP ${r.status}` };

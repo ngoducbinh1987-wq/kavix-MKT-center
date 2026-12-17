@@ -23,7 +23,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: SP
           <ul className="list">{rows.map((a) => (
             <li key={a.id}>
               <div className="row between"><Link className="item-title" href={`/approvals/${a.id}`}>{a.summary}</Link><Chip map={APPROVAL_STATUS} value={a.status} /></div>
-              <div className="muted">{ACTION_LABEL[a.action_type]} · đề xuất bởi {a.requester ?? `Agent ${a.requested_by_agent}`} · <When d={a.created_at} />{a.status === "pending" && (can(u.role, `approval.decide.${a.action_type}` as Permission) ? " · bạn có quyền duyệt" : " · không thuộc quyền bạn")}{a.approver ? ` · ${a.approver}` : ""}</div>
+              <div className="muted">{ACTION_LABEL[a.action_type] ?? a.action_type} · đề xuất bởi {a.requester ?? `Agent ${a.requested_by_agent}`} · <When d={a.created_at} />{a.status === "pending" && (can(u.role, `approval.decide.${a.action_type}` as Permission) ? " · bạn có quyền duyệt" : " · không thuộc quyền bạn")}{a.approver ? ` · ${a.approver}` : ""}</div>
             </li>
           ))}</ul>
         )}

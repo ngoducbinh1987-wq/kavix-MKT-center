@@ -10,7 +10,7 @@ export function providerDailyMax(p: Pick<ImageProviderCfg, "id" | "max_per_day">
   return typeof p.max_per_day === "number" && Number.isFinite(p.max_per_day) && p.max_per_day >= 0 ? Math.floor(p.max_per_day) : DEFAULT_DAILY_MAX[p.id] ?? null;
 }
 export interface CreativeSettings {
-  enabled: boolean; ai_generation: boolean; ai_editing: boolean; gpt_review: boolean; batch: boolean; learning: boolean;
+  enabled: boolean; ai_generation: boolean; ai_editing: boolean; gpt_review: boolean; batch: boolean; learning: boolean; social_posts: boolean;
   storage: "auto" | "db" | "supabase"; db_storage_cap_mb: number;
   image_providers: ImageProviderCfg[];
   max_auto_revisions: number; review_policy_version: string; review_max_cost_vnd: number; designer_max_cost_vnd: number;
@@ -18,15 +18,15 @@ export interface CreativeSettings {
   library_targets: Record<string, number>;
   fidelity_max_diff: number; near_duplicate_hamming: number;
 }
-export const FLAGS = ["enabled", "ai_generation", "ai_editing", "gpt_review", "batch", "learning"] as const;
+export const FLAGS = ["enabled", "ai_generation", "ai_editing", "gpt_review", "batch", "learning", "social_posts"] as const;
 export type Flag = (typeof FLAGS)[number];
 export const FLAG_LABEL: Record<Flag, string> = {
   enabled: "Creative Studio", ai_generation: "Tạo ảnh AI (trả phí)", ai_editing: "AI Designer Claude: brief, concept, lệnh sửa bằng AI (trả phí)", gpt_review: "GPT kiểm duyệt (trả phí)",
-  batch: "Sản xuất hàng loạt", learning: "Học tập sáng tạo",
+  batch: "Sản xuất hàng loạt", learning: "Học tập sáng tạo", social_posts: "Ảnh Studio cho bài Facebook (dựng từ ảnh gốc SKU, A14 duyệt)",
 };
 
 export const CREATIVE_DEFAULTS: CreativeSettings = {
-  enabled: false, ai_generation: false, ai_editing: false, gpt_review: false, batch: false, learning: false,
+  enabled: false, ai_generation: false, ai_editing: false, gpt_review: false, batch: false, learning: false, social_posts: false,
   storage: "auto", db_storage_cap_mb: 150,
   image_providers: [
     { id: "openai", enabled: false, model: null, price_vnd_per_image: null, price_verified_by: null, price_verified_at: null },

@@ -110,7 +110,7 @@ export default async function ZaloAccountsPage({ searchParams }: { searchParams:
       <section className="card">
         <h2>Gián đoạn và lấy bù</h2>
         {d.gaps.length === 0 ? <Empty>Chưa có gián đoạn.</Empty> : <ul className="list">{d.gaps.map((g) => (
-          <li key={g.id}>{g.phone}: <When d={g.started_at} /> → {g.ended_at ? <When d={g.ended_at} /> : "chưa nối lại"} · <b>{GAP[g.status]}</b>
+          <li key={g.id}>{g.phone}: <When d={g.started_at} /> → {g.ended_at ? <When d={g.ended_at} /> : "chưa nối lại"} · <b>{GAP[g.status]}</b>{g.detail?.kind === "initial_backfill" && <span className="muted"> (lấy lịch sử chat khi vừa kết nối, không phải gián đoạn)</span>}
             {g.detail?.stored != null && <span className="muted"> · lấy bù {g.detail.stored} tin mới / {g.detail.seen} tin đã quét</span>}
             {g.detail?.last_error && <span className="muted"> · lỗi: {g.detail.last_error}</span>}</li>))}</ul>}
         <p className="muted">Khoảng gián đoạn chưa đối soát xong không được dùng để kết luận Sales chậm phản hồi. <Link href="/sales">Về Bán hàng</Link></p>

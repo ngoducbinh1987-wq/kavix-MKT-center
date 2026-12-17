@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { brandBoard, hotlineContact, postCaption, checkScript } from "@/video/planner";
+import { brandBoard, hotlineContact, postCaption, checkScript, scriptInstructions, type VideoScript } from "@/video/planner";
 import { compileProject, loadKit } from "@/video/compose";
 import { vnClock, eligibleTemplates } from "@/video/auto";
 import type { Storyboard } from "@/video/storyboard";
@@ -37,6 +37,19 @@ describe("Nhận diện bắt buộc (CEO 15/12/2026)", () => {
     const s = { title: "Video KAVIX", angle: "", alt_hooks: [], alt_ctas: [], caption: "Cáp chịu 950 độ",
       beats: [{ role: "intro", vars: { kicker: "a", title: "b", sub: "c" }, voice: "", claim_codes: [] }] };
     expect(checkScript(TEMPLATES.brand, s, [], {}).unverifiedNumbers).toContain("950");
+  });
+  it("số thứ tự bước (01–05) không bị coi là số liệu; số lạ trong ghi chú bước vẫn bị chặn", () => {
+    const step = (n: string, note = "Bọc lõi") => ({ role: "step", vars: { num: n, title: "Công đoạn", note } as Record<string, string>, voice: "", claim_codes: [] as string[] });
+    const s: VideoScript = { title: "Nhà máy", angle: "", alt_hooks: [], alt_ctas: [], beats: [
+      { role: "intro", vars: { kicker: "a", title: "b", sub: "c" }, voice: "", claim_codes: [] },
+      step("01"), step("02"), step("03"), step("04", "Chịu 950 độ"),
+      { role: "cta", vars: { headline: "h", cta: "c", contact: "kavix.vn" }, voice: "", claim_codes: [] }] };
+    const r = checkScript(TEMPLATES.factory, s, [], { contact: "kavix.vn" });
+    expect(r.unverifiedNumbers).toEqual(["950"]);
+  });
+  it("lời dặn AI chỉ nhắc cảnh specs khi template có cảnh đó", () => {
+    expect(scriptInstructions(TEMPLATES.factory, { template_id: "factory", topic: "Nhà máy" }, [], true)).not.toContain('Cảnh "specs"');
+    expect(scriptInstructions(TEMPLATES.product, { template_id: "product", topic: "F120" }, [], true)).toContain('Cảnh "specs"');
   });
 });
 

@@ -22,7 +22,7 @@ export function nextSocialSlot(now: Date, taken: Date[]): Date {
 
 export interface FacebookDraft { articleTitle: string; link: string; message: string; generatedBy: string; taskId: string | null; itemId?: string; extraFindings?: Finding[];
   /** Ảnh đã chỉnh (CEO 16/12/2026): đăng dạng ảnh + chữ + link; mã băm ảnh nằm trong phiên bản → duyệt đúng ảnh. */
-  photo?: { src_url: string; sha256: string } | null }
+  photo?: { sha256: string; kind?: "creative"; src_url?: string; asset_id?: string } | null }
 
 /** Lưu nháp + chạy luật kiểm. Đạt thì gửi CEO duyệt; trượt thì giữ lại, không gửi. */
 export async function saveFacebookDraft(c: PoolClient, orgId: string, d: FacebookDraft) {
@@ -34,7 +34,7 @@ export async function saveFacebookDraft(c: PoolClient, orgId: string, d: Faceboo
   if (qa.verdict !== "pass" || d.generatedBy === "mock") return { itemId, approvalId: null, problems };
   const ap = await requestApproval(c, { orgId, actionType: "publish_social", targetType: "content_item", targetId: itemId, hash: v.hash, ttlHours: 24 * 7, requestedByAgent: "A06",
     scope: { channel: "social", env: "production", page: "Kavix Việt Nam", link: d.link, once: true, ...(d.photo ? { photo_sha256: d.photo.sha256 } : {}) },
-    summary: `Đăng Facebook${d.photo ? " (ảnh đã chỉnh + logo, hotline)" : ""}: ${d.articleTitle}`.slice(0, 200) });
+    summary: `Đăng Facebook${d.photo ? (d.photo.kind === "creative" ? " (ảnh Creative Studio, A14 đã duyệt)" : " (ảnh đã chỉnh + logo, hotline)") : ""}: ${d.articleTitle}`.slice(0, 200) });
   return { itemId, approvalId: ap.id, problems };
 }
 

@@ -300,6 +300,20 @@ describe("Luồng đầy đủ trên DB", () => {
     await asDefiner((c) => c.query("update kmc.org_settings set value = value || '{\"auto_mode\": false}' where key = 'video_studio'"));
   });
 
+  it("W30: kịch bản sai cấu trúc → A01 viết lại 1 lần kèm lỗi; lần 2 đúng thì không chặn vì kịch bản", async () => {
+    const { a01Video } = await import("@/video/a01");
+    const bad = brandScript({ title: "Sai role" }); bad.beats = [{ role: "specs", vars: {}, voice: "", claim_codes: [] }, ...bad.beats];
+    const seen: Record<string, unknown>[] = [];
+    const outs = [bad, brandScript({ title: "Đã sửa role" })];
+    const h = { orgId: org, actor: "agent:A01", task: { id: null, input_json: { template_id: "brand", topic: "Năng lực nhà máy BMT" }, campaign_id: null },
+      db: <T,>(fn: (c: never) => Promise<T>) => withOrg(ctxW(), fn as never),
+      llm: async (a: { data: Record<string, unknown> }) => { seen.push(a.data); return { mode: seen.length === 1 ? "cache_hit" : "real", output: outs[seen.length - 1] }; } } as never;
+    const r = await a01Video(h);
+    expect(seen).toHaveLength(2);
+    expect(String(seen[1].loi_lan_truoc_phai_sua)).toMatch(/Role lạ "specs"/);
+    expect(r.summary).not.toMatch(/Role lạ/);
+  });
+
   it("giới hạn video/ngày, dừng khẩn cấp", async () => {
     await asDefiner((c) => c.query("update kmc.org_settings set value = value || '{\"daily_max_videos\": 2}' where key = 'video_studio'"));
     const r = await withOrg(ctxW(), (c) => createVideo(c, org, "agent:A01", { template_id: "brand", mode: "auto", script: brandScript({ title: "Thứ ba" }) }));
