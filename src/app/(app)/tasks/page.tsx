@@ -9,7 +9,7 @@ type SP = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function TasksPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const u = await requirePage("task.read");
+  const u = await requirePage("ops.read");
   const filter = typeof sp.filter === "string" ? sp.filter : "";
   const runs = await db(u, async (c) => (await c.query(`
     select r.id, r.workflow_id, r.title, r.created_at, r.created_by, r.due_at,

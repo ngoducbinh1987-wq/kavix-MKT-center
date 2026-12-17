@@ -21,7 +21,7 @@ function Items({ items }: { items: DirItem[] }) {
 }
 
 export default async function DirectorPage() {
-  const u = await requirePage();
+  const u = await requirePage("ops.read");
   const today = ictDate();
   const d = await db(u, async (c) => {
     const quarter = (await c.query("select period_start::text s, items, narrative, created_at from kmc.plans where period = 'quarter' order by period_start desc limit 1")).rows[0] as { s: string; items: DirItem[]; narrative: string | null; created_at: Date } | undefined;

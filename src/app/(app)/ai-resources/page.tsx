@@ -36,7 +36,7 @@ function Win({ w, label }: { w: WindowState; label: string }) {
 
 export default async function AiResourcesPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const u = await requirePage("metrics.read");
+  const u = await requirePage("ops.read");
   const period = (["day", "week", "cycle"].includes(String(sp.period)) ? sp.period : "day") as Period;
   const pick = (k: string) => (typeof sp[k] === "string" && /^[\w:-]{1,40}$/.test(sp[k] as string) ? (sp[k] as string) : undefined);
   const f = { period, provider: pick("provider"), agent: pick("agent"), taskType: pick("type"), status: pick("status") };

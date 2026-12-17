@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import type { Role } from "@/lib/rbac";
+import { menuFor, bottomFor, MORE_SECTIONS } from "@/lib/menu";
 
 const I = {
   home: "M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
@@ -25,36 +27,15 @@ function Icon({ d }: { d: string }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>;
 }
 
-export const NAV = [
-  { href: "/", label: "Tổng quan", icon: I.home },
-  { href: "/chat", label: "Trao đổi với CMO AI", short: "Trao đổi", icon: I.chat },
-  { href: "/goals", label: "Mục tiêu", icon: I.target },
-  { href: "/sales", label: "Bán hàng (Sales AI)", short: "Bán hàng", icon: I.chat },
-  { href: "/crm/leads", label: "Khách hàng (CRM)", short: "CRM", icon: I.crm },
-  { href: "/pipeline", label: "Phễu khách hàng", short: "Khách", icon: I.crm },
-  { href: "/approvals", label: "Phê duyệt", short: "Duyệt", icon: I.approve },
-  { href: "/content", label: "Nội dung", icon: I.content },
-  { href: "/creative", label: "Creative Studio", short: "Ảnh", icon: I.image },
-  { href: "/ads", label: "Quảng cáo", icon: I.megaphone },
-  { href: "/pricing", label: "Bảng giá", icon: I.tag },
-  { href: "/team", label: "Nhân sự AI", icon: I.team },
-  { href: "/automation", label: "Workflow", icon: I.flow },
-  { href: "/quality", label: "Chất lượng & hiệu quả", icon: I.clip },
-  { href: "/analytics/cost", label: "Ngân sách & chi phí", icon: I.chart },
-  { href: "/ai-resources", label: "Tài nguyên AI", icon: I.chart },
-  { href: "/knowledge", label: "Kho kiến thức", icon: I.book },
-  { href: "/more", label: "Thêm", icon: I.more },
-];
-
 const active = (p: string, href: string) => (href === "/" ? p === "/" : p === href || p.startsWith(href + "/"));
 
-export function SideNav({ pending }: { pending: number }) {
+export function SideNav({ pending, role }: { pending: number; role: Role }) {
   const p = usePathname();
   return (
     <nav className="sidenav" aria-label="Điều hướng chính">
-      {NAV.map((n) => (
+      {menuFor(role).map((n) => (
         <Link key={n.href} href={n.href} className={active(p, n.href) ? "active" : ""}>
-          <Icon d={n.icon} />
+          <Icon d={I[n.icon]} />
           <span>{n.label}</span>
           {n.href === "/approvals" && pending > 0 && <span className="chip warn" style={{ marginLeft: "auto" }}>{pending}</span>}
         </Link>
@@ -63,19 +44,19 @@ export function SideNav({ pending }: { pending: number }) {
   );
 }
 
-export function BottomNav({ pending }: { pending: number }) {
+export function BottomNav({ pending, role }: { pending: number; role: Role }) {
   const p = usePathname();
-  const pick = (h: string) => NAV.find((n) => n.href === h)!;
-  const items = [pick("/"), pick("/chat"), pick("/sales"), pick("/approvals"), { href: "/more", label: "Thêm", short: "Thêm", icon: I.more }];
+  const items = bottomFor(role);
+  const onBar = items.filter((n) => n.href !== "/more").map((n) => n.href);
   return (
     <nav className="bottomnav" aria-label="Điều hướng">
       {items.map((n) => {
         const isMore = n.href === "/more";
-        const on = isMore ? ["/pipeline", "/goals", "/team", "/automation", "/quality", "/system", "/ceo-tasks", "/ads", "/dashboard", "/director", "/tasks", "/crm", "/content", "/analytics", "/knowledge", "/settings", "/more", "/notifications", "/pricing", "/creative"].some((x) => active(p, x)) : active(p, n.href);
+        const on = isMore ? MORE_SECTIONS.some((x) => active(p, x)) && !onBar.some((h) => active(p, h)) : active(p, n.href);
         return (
           <Link key={n.href} href={n.href} className={on ? "active" : ""}>
-            <Icon d={n.icon} />
-            <span>{("short" in n && n.short) || n.label}{n.href === "/approvals" && pending > 0 ? ` (${pending})` : ""}</span>
+            <Icon d={I[n.icon]} />
+            <span>{n.short || n.label}{n.href === "/approvals" && pending > 0 ? ` (${pending})` : ""}</span>
           </Link>
         );
       })}

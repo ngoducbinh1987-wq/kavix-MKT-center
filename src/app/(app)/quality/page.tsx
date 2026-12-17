@@ -7,7 +7,7 @@ import { PageHead, Empty } from "@/components/ui";
 
 const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "N/A");
 export default async function QualityPage() {
-  const u = await requirePage();
+  const u = await requirePage("ops.read");
   const d = await db(u, async (c) => {
     const q = async (s: string) => (await c.query(s)).rows;
     return {

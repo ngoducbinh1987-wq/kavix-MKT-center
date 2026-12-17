@@ -12,7 +12,7 @@ import { Meter } from "@/components/v3";
 type Row = { position_id: string; agents: string; done_30d: number; stuck_30d: number; cost_month: number; waste_month: number; month_cap_vnd: number };
 export default async function TeamPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
-  const u = await requirePage();
+  const u = await requirePage("ops.read");
   const rows = await db(u, async (c) => (await c.query("select position_id, agents, done_30d, stuck_30d, cost_month::float, waste_month::float, month_cap_vnd::float from kmc.v3_position_performance order by sort")).rows as Row[]);
   const total = rows.reduce((s, r) => s + r.month_cap_vnd, 0);
   return (

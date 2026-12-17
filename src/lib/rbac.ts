@@ -54,6 +54,9 @@ export const PERMISSIONS = {
   "audit.read": ["ceo", "admin"],
   "dlq.replay": ["ceo", "admin"],
   "user.manage": ["ceo", "admin"],
+  // Trang điều hành AI/chi phí (Nhân sự AI, Workflow, Chất lượng, Ngân sách & chi phí, Tài nguyên AI, Hệ thống, Điều hành CMO,
+  // Việc CEO giao, Việc của AI, Dashboard, Báo cáo CEO). Menu theo vai trò — CEO yêu cầu 17/12/2026.
+  "ops.read": ["ceo", "admin"],
   // Bảng giá Kavix (giá bán trực tiếp đã duyệt). Ban hành giá: CEO hoặc tài khoản được cấp quyền BoD theo ID (kiểm ở DB).
   // Dữ liệu đối thủ / So sánh F120 KHÔNG cấp theo vai trò: chỉ tài khoản có quyền 'intel' theo ID (kmc.pricing_access).
   "pricing.read": ["ceo", "admin", "sales"],

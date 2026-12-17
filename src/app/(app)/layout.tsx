@@ -32,10 +32,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </div>
       )}
       <div className="shell">
-        <SideNav pending={pending} />
+        <SideNav pending={pending} role={u.role} />
         <main className="content">{children}</main>
       </div>
-      <BottomNav pending={pending} />
+      <BottomNav pending={pending} role={u.role} />
     </>
   );
 }

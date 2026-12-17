@@ -12,7 +12,7 @@ const MODE: Record<string, string> = { real: "Gọi thật", batch: "Batch", cac
 
 export default async function CostPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
-  const u = await requirePage("metrics.read");
+  const u = await requirePage("ops.read");
   const days = [7, 30, 90].includes(Number(sp.days)) ? Number(sp.days) : 30;
   const d = await db(u, async (c) => ({
     s: await costSummary(c, days),

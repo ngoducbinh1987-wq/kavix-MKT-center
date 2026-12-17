@@ -11,7 +11,7 @@ import { Flash, PageHead, Empty, Hidden } from "@/components/ui";
 const ST: Record<string, [string, string]> = { success: ["Đạt", "ok"], partial: ["Một phần", "warn"], error: ["Lỗi", "bad"] };
 export default async function AutomationPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
-  const u = await requirePage();
+  const u = await requirePage("ops.read");
   const d = await db(u, async (c) => {
     const q = async (s: string) => (await c.query(s)).rows;
     return {
