@@ -11,6 +11,7 @@ import { detectIntents } from "@/v41/guard";
 const back = (f: FormData) => {
   const b = String(f.get("back") ?? "");
   if (/^\/crm\/leads\/[0-9a-f-]{36}$/.test(b)) return `${b}#chat`;   // khung chat trên trang lead (chỉ đường dẫn nội bộ cố định)
+  if (/^\/sales(\?[A-Za-z0-9=&%._~+-]{0,400})?$/.test(b)) return b;   // Sales Workspace: quay lại đúng hội thoại + bộ lọc đang dùng
   const c = str(f, "c", 60); return c ? `/sales?c=${c}` : "/sales";
 };
 const who = (u: Awaited<ReturnType<typeof requireAction>>) => ({ userId: u.userId, role: u.role, orgId: u.orgId });

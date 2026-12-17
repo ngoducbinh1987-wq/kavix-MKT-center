@@ -208,9 +208,16 @@ async function allowedApprover(c: PoolClient, role: Role) {
 /** Người duyệt (giai đoạn 1: CEO) duyệt nguyên văn hoặc sửa rồi duyệt. Sửa → lưu bản AI gốc để học, kiểm lại rule engine. */
 export async function approveMessage(c: PoolClient, who: Who, msgId: string, editedBody?: string | null, allowedFacts: string[] = []) {
   if (!(await allowedApprover(c, who.role))) throw new AppError("FORBIDDEN", "Giai đoạn giám sát: chỉ CEO duyệt tin gửi khách", 403);
-  const m = (await c.query("select m.*, c.channel, c.profile from kmc.sales_messages m join kmc.sales_conversations c on c.id = m.conversation_id where m.id = $1 for update of m", [msgId])).rows[0];
+  const m = (await c.query(
+    `select m.*, c.channel, c.profile, c.mode conv_mode, c.opted_out conv_opted_out from kmc.sales_messages m join kmc.sales_conversations c on c.id = m.conversation_id
+      where m.id = $1 for update of m`, [msgId])).rows[0];
   if (!m || m.direction !== "out") throw new AppError("NOT_FOUND", "Không thấy tin", 404);
   if (!["pending_approval", "blocked", "draft"].includes(m.status)) throw new AppError("NOT_PENDING", `Tin đang ở trạng thái ${m.status}`, 409);
+  // 17/12/2026: các điều kiện chắc chắn không gửi được (DB sales_assert_sendable cũng chặn) → từ chối duyệt ngay, không tạo phê duyệt "đã duyệt, chưa gửi" vô ích.
+  if (m.conv_opted_out) throw new AppError("SALES_OPTED_OUT", "Khách đã xin ngừng liên hệ — không duyệt gửi", 409);
+  if (m.conv_mode === "paused") throw new AppError("SALES_PAUSED", "Hội thoại đang tạm dừng — không duyệt gửi", 409);
+  if (m.conv_mode === "human" && m.author_kind === "sales_ai")
+    throw new AppError("SALES_HUMAN_OWNS", "Sales đã tiếp quản: bản nháp AI không được duyệt gửi. Chép nội dung vào khung soạn để Sales tự gửi, hoặc bỏ bản nháp.", 409);
   const body = (editedBody ?? m.body).trim();
   const g = guardDraft({ text: body, allowedFacts, hasApprovedQuote: !!m.quote_id, confirmedSlots: confirmedSlots(m.profile), channel: m.channel, customerAskedAi: true });
   const hard = g.violations.filter((v) => !/^Thông số|^Tiêu chuẩn/.test(v)); // người duyệt chịu trách nhiệm thông số tự viết; cấm tuyệt đối vẫn chặn
