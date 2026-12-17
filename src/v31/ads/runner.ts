@@ -103,7 +103,7 @@ export async function adsCycle(orgId: string, opts: { now?: Date; exec?: Executo
 export async function messagesPipeline(c: PoolClient, orgId: string, now = new Date()) {
   const row = (await c.query("select value from kmc.org_settings where key = 'meta_messages_plan'")).rows[0];
   if (!row) return null;
-  type St = { stage: string; plan: MetaMessagesPlan; audiences?: AudienceState; create_action_id?: string; enable_action_id?: string; campaign_id?: string; ceo_order?: string; error?: string };
+  type St = { stage: string; plan: MetaMessagesPlan; audiences?: AudienceState; create_action_id?: string; enable_action_id?: string; campaign_id?: string; watch_campaign_ids?: string[]; ceo_order?: string; error?: string };
   const st = row.value as St;
   const save = (v: St) => c.query("update kmc.org_settings set value = $1, updated_at = now() where key = 'meta_messages_plan'", [JSON.stringify(v)]);
   const m = metaAdsConfigFromEnv();
@@ -254,8 +254,10 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
     }
     // Mỗi 30 phút đọc trạng thái từng quảng cáo (đang duyệt / bị từ chối / có lỗi) để KMC và CEO biết ngay.
     const ap = (await c.query("select value from kmc.org_settings where key = 'meta_messages_ads'")).rows[0]?.value as { at?: string; problems?: string[] } | undefined;
-    if (st.campaign_id && (!ap?.at || now.getTime() - new Date(ap.at).getTime() > 30 * 60_000)) {
-      const ads = await metaCampaignAds(m, st.campaign_id).catch((e) => ({ error: (e as Error).message.slice(0, 300) }));
+    // CEO 17/12/2026: theo dõi thêm các chiến dịch tin nhắn khác (watch_campaign_ids), vd. "Tương tự 2% — 4 tỉnh" 23861346474040797.
+    const watch = [st.campaign_id, ...(st.watch_campaign_ids ?? [])].filter((x, i, a): x is string => !!x && /^\d{5,}$/.test(x) && a.indexOf(x) === i);
+    if (watch.length && (!ap?.at || now.getTime() - new Date(ap.at).getTime() > 30 * 60_000)) {
+      const ads = await watchedCampaignAds(m, watch);
       const problems = Array.isArray(ads) ? adProblems(ads) : [];
       await c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'meta_messages_ads',$2,'approved','system:ads')
                      on conflict (org_id, key) do update set value = excluded.value, updated_at = now()`, [orgId, JSON.stringify({ at: now.toISOString(), ads, problems })]);
@@ -268,4 +270,14 @@ export async function messagesPipeline(c: PoolClient, orgId: string, now = new D
     return { stage: st.stage };
   }
   return { stage: st.stage };
+}
+
+/** Trạng thái quảng cáo của nhiều chiến dịch tin nhắn; lỗi một chiến dịch không làm mất số của chiến dịch khác. */
+export async function watchedCampaignAds(m: Parameters<typeof metaCampaignAds>[0], ids: string[], f?: Parameters<typeof metaCampaignAds>[2]) {
+  const all: Awaited<ReturnType<typeof metaCampaignAds>> = [];
+  const errors: string[] = [];
+  for (const id of ids) {
+    try { all.push(...await metaCampaignAds(m, id, f)); } catch (e) { errors.push(`${id}: ${(e as Error).message.slice(0, 300)}`); }
+  }
+  return errors.length && !all.length ? { error: errors.join(" | ") } : all;
 }
