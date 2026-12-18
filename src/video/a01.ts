@@ -33,20 +33,30 @@ async function shotSummary(c: PoolClient) {
   return by;
 }
 
+/** Video đã đăng Fanpage gần đây + số liệu xem mới nhất (Graph API, đồng bộ bởi content-perf) để A01 rút kinh nghiệm hook/độ dài. */
+export async function recentVideoStats(c: PoolClient) {
+  const r = await c.query(
+    `select u.title, u.published_at::date d, m.metrics from kmc.content_units u
+       left join lateral (select jsonb_object_agg(metric, value) metrics from kmc.content_metrics x
+                           where x.unit_id = u.id and x.date = (select max(date) from kmc.content_metrics y where y.unit_id = u.id)) m on true
+      where u.channel = 'facebook' and (u.features->>'has_video')::boolean order by u.published_at desc limit 8`);
+  return r.rows.map((x) => ({ tieu_de: x.title, ngay: x.d, so_lieu: x.metrics ?? "chưa có" }));
+}
+
 /** W30:video — Auto Mode. */
 export const a01Video: Handler = async (h) => {
   const p = VideoParams.safeParse(h.task.input_json);
   if (!p.success) return out({ status: "blocked", summary: "Thiếu thông tin video", missing_inputs: p.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) });
   const prm = p.data;
   const t = TEMPLATES[prm.template_id];
-  const prep = await h.db(async (c) => ({ ...(await loadFacts(c, prm.product_code)), shots: await shotSummary(c) }));
+  const prep = await h.db(async (c) => ({ ...(await loadFacts(c, prm.product_code)), shots: await shotSummary(c), past: await recentVideoStats(c).catch(() => []) }));
   // Kịch bản sai cấu trúc/số liệu → viết lại MỘT lần kèm danh sách lỗi (như W24), rồi mới chặn (video tự động 17/12/2026 bị chặn vì không có vòng sửa).
   let problems: string[] = [];
   let gen: Awaited<ReturnType<typeof h.llm<VideoScript>>> | null = null;
   for (let round = 0; round < 2; round++) {
     gen = await h.llm<VideoScript>({
       instructions: scriptInstructions(t, { template_id: t.id, topic: prm.topic, audience: prm.audience, goal: prm.goal, product_code: prm.product_code }, prep.facts, !!prep.specs),
-      data: { approved_facts: prep.facts.map((f) => ({ code: f.code, statement: f.statement })), mes_specs: prep.specs?.rows ?? null, cta_contact: prep.contact, available_shots_by_tag: prep.shots,
+      data: { approved_facts: prep.facts.map((f) => ({ code: f.code, statement: f.statement })), mes_specs: prep.specs?.rows ?? null, cta_contact: prep.contact, available_shots_by_tag: prep.shots, video_da_dang: prep.past,
         ...(problems.length ? { loi_lan_truoc_phai_sua: problems, chi_dung_role: t.slots.map((x) => x.role) } : {}) },
       schema: VideoScriptSchema, toolName: "video_script",
       quality: (s) => s.beats.length < 3 ? ["kịch bản quá ngắn"] : [],

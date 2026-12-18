@@ -4,8 +4,10 @@ import { z } from "zod";
 import { withOrg } from "@/lib/db";
 import { AppError } from "@/lib/util";
 import { SHOT_TAGS } from "./templates";
+import { StoryboardSchema, storyboardAssetIds } from "./storyboard";
 import { tagWithVision } from "./vision";
-import { completeRender, enqueueAnalyze, extOf, failJob, registerAsset, saveAnalysis, ANALYZER_VERSION } from "./store";
+import { reviewCreative, type CreativeResult } from "./review";
+import { AUDIO_KINDS, completeRender, enqueueAnalyze, videoSettings, extOf, failJob, registerAsset, saveAnalysis, ANALYZER_VERSION } from "./store";
 
 const ACTOR = "system:video-worker";
 const ctx = (orgId: string) => ({ orgId, actor: ACTOR, role: "kmc_worker" as const });
@@ -32,7 +34,9 @@ const Analysis = z.object({
   thumbs: z.array(z.object({ idx: z.number().int().min(0), jpeg_b64: z.string().max(82_000) })).max(8).default([]),
 });
 const Complete = z.object({
-  job_id: z.string().uuid(), output_path: z.string().regex(/^renders\/[\w.-]+\.mp4$/), output_sha256: Sha, output_bytes: z.number().int().positive(), thumb_path: z.string().max(200).nullish(),
+  job_id: z.string().uuid(),
+  /** Khung hình bản đã render (≤ 6, JPEG ≤ 60 KB) cho bước duyệt sáng tạo (A14) */
+  frames: z.array(z.object({ at: z.number().min(0).max(600), jpeg_b64: z.string().max(82_000) })).max(6).default([]), output_path: z.string().regex(/^renders\/[\w.-]+\.mp4$/), output_sha256: Sha, output_bytes: z.number().int().positive(), thumb_path: z.string().max(200).nullish(),
   cost_vnd: z.number().min(0).max(100000).default(0),
   metrics: z.object({
     probe: z.object({ width: z.number(), height: z.number(), fps: z.number(), duration: z.number(), vcodec: z.string(), acodec: z.string().nullable(), bytes: z.number() }),
@@ -56,9 +60,9 @@ export async function workerAction(orgId: string, action: string, body: unknown)
           await c.query("update kmc.media_assets set status = 'analyzing' where id = $1", [a.id]);
           return { job: { id: job.id, kind: "analyze", attempts: job.attempts, progress: job.progress }, asset: a, analyzer_version: ANALYZER_VERSION, allowed_tags: SHOT_TAGS };
         }
-        const ids = [...new Set(((job.storyboard?.beats ?? []) as { media?: { asset_id?: string } }[]).map((b) => b.media?.asset_id).filter(Boolean))];
-        const media = ids.length ? (await c.query("select id, sha256, mime_type, storage_path from kmc.media_assets where id = any($1::uuid[])", [ids])).rows
-          .map((m) => ({ asset_id: m.id, storage_path: m.storage_path, project_path: `assets/media/${m.sha256.slice(0, 32)}${extOf(m.storage_path, m.mime_type)}` })) : [];
+        const ids = storyboardAssetIds(StoryboardSchema.parse(job.storyboard));
+        const media = ids.length ? (await c.query("select id, kind, sha256, mime_type, storage_path from kmc.media_assets where id = any($1::uuid[])", [ids])).rows
+          .map((m) => ({ asset_id: m.id, storage_path: m.storage_path, project_path: `${AUDIO_KINDS.has(m.kind) ? "assets/audio" : "assets/media"}/${m.sha256.slice(0, 32)}${extOf(m.storage_path, m.mime_type)}` })) : [];
         return { job: { id: job.id, kind: "render", attempts: job.attempts, progress: job.progress, quality: job.quality, spec_hash: job.spec_hash, storyboard: job.storyboard }, media };
       });
     }
@@ -86,7 +90,17 @@ export async function workerAction(orgId: string, action: string, body: unknown)
       const vision = p.thumbs.length ? await tagWithVision(orgId, assetId, p.thumbs).catch((e) => ({ ok: false, reason: String(e).slice(0, 200) })) : { ok: false, reason: "không có ảnh" };
       return { ok: true, vision };
     }
-    case "complete": { const p = Complete.parse(body); return withOrg(ctx(orgId), (c) => completeRender(c, p.job_id, p)); }
+    case "complete": {
+      const p = Complete.parse(body);
+      // Duyệt sáng tạo (AI, ngoài giao dịch DB) trước khi chấm + gửi duyệt; lỗi AI không chặn.
+      const pre = await withOrg(ctx(orgId), async (c) => ({
+        job: (await c.query("select storyboard, created_by from kmc.video_jobs where id = $1 and kind = 'render' and status = 'running'", [p.job_id])).rows[0],
+        on: (await videoSettings(c)).creative_review,
+      }));
+      const creative = pre.job ? await reviewCreative(orgId, StoryboardSchema.parse(pre.job.storyboard), p.frames, { enabled: pre.on })
+        .catch((e): CreativeResult => ({ status: "skipped", reason: String(e).slice(0, 200) })) : undefined;
+      return withOrg(ctx(orgId), (c) => completeRender(c, p.job_id, { ...p, creative }));
+    }
     default: throw new AppError("NOT_FOUND", "Hành động không tồn tại", 404);
   }
 }

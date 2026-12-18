@@ -7,7 +7,7 @@ import { decideApproval, executeAction } from "@/core/approvals";
 import { dispatchOutbox } from "@/core/outbox";
 import { setKillSwitch } from "@/core/control";
 import { pickArticle, type Article } from "@/agents/facebook";
-import { KAVIX_PAGE_ID } from "@/core/adapters/facebook";
+import { KAVIX_PAGE_ID, fbConfigFromEnv, pagePostsWithStats } from "@/core/adapters/facebook";
 
 let org: string, ceo: string, mkt: string;
 const ctx = (role: "kmc_web" | "kmc_worker" = "kmc_web") => ({ orgId: org, actor: "test", role });
@@ -212,5 +212,27 @@ describe("V3 — bài Facebook: CEO duyệt rồi mới đăng", () => {
     expect(photoPosts).toHaveLength(1);
     expect((await q("select status from kmc.publications where content_item_id = $1", [d.itemId]))[0].status).not.toBe("published");
     await set("social_photo", { enabled: false });
+  });
+});
+
+describe("Video v2 — số liệu xem video từ Facebook cho A01", () => {
+  it("bài video: đọc video_insights theo video id; chỉ số Meta không trả thì bỏ qua (không ghi 0)", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (u: URL | string) => {
+      const url = String(u); asked.push(url);
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.includes("published_posts")) return json({ data: [
+        { id: `${KAVIX_PAGE_ID}_v1`, message: "Video nhà máy", created_time: "2026-12-17T03:59:00+0000", attachments: { data: [{ media_type: "video", target: { id: "2981625905547713" } }] } },
+        { id: `${KAVIX_PAGE_ID}_s1`, message: "Bài chữ", created_time: "2026-12-16T03:00:00+0000" }] });
+      if (url.includes("/video_insights")) return json({ data: [{ name: "total_video_views", values: [{ value: 80 }] }, { name: "total_video_avg_time_watched", values: [{ value: 4200 }] }] });
+      if (url.includes("/insights")) return json({ data: [{ name: "post_media_view", values: [{ value: 100 }] }] });
+      return json({ id: KAVIX_PAGE_ID, name: "Kavix Việt Nam", access_token: "ma-trang" });
+    }));
+    const posts = await pagePostsWithStats(fbConfigFromEnv()!, 7);
+    expect(posts[0].metrics).toMatchObject({ fb_post_media_view: 100, fb_total_video_views: 80, fb_total_video_avg_time_watched: 4200 });
+    expect(posts[0].metrics.fb_total_video_10s_views).toBeUndefined();
+    expect(posts[1].metrics.fb_total_video_views).toBeUndefined();
+    expect(asked.filter((x) => x.includes("video_insights"))).toHaveLength(1);
+    expect(asked.find((x) => x.includes("video_insights"))).toContain("2981625905547713/video_insights");
   });
 });

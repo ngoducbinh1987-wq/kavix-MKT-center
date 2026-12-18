@@ -44,7 +44,7 @@ function prepareSources(dir: string) {
 const brand: VideoScript = {
   title: "KAVIX – cáp chống cháy làm tại nhà máy BMT", angle: "năng lực sản xuất trong nước",
   beats: [
-    { role: "intro", vars: { kicker: "Nhà máy BMT · Hưng Yên", title: "Cáp chống cháy làm tại Việt Nam", sub: "KAVIX sản xuất trên dây chuyền của nhà máy BMT" }, voice: "", claim_codes: [] },
+    { role: "hook", vars: { line: "Cáp chống cháy làm tại Việt Nam?", highlight: "NHÀ MÁY BMT" }, voice: "", claim_codes: [] },
     { role: "capability", vars: { kicker: "Dây chuyền", title: "Bọc cách điện silicone", sub: "Kiểm soát từng lớp vật liệu trên dây chuyền" }, voice: "", claim_codes: [] },
     { role: "capability", vars: { kicker: "Công đoạn", title: "Xoắn lõi, bọc vỏ LSZH", sub: "Vỏ ít khói, không halogen" }, voice: "", claim_codes: [] },
     { role: "capability", vars: { kicker: "Thành phẩm", title: "Cuộn cáp thành phẩm tại kho", sub: "Chủ động hàng cho công trình" }, voice: "", claim_codes: [] },
@@ -55,7 +55,7 @@ const brand: VideoScript = {
 const product: VideoScript = {
   title: "KAVIX F120 2×1,5 mm² có chống nhiễu", angle: "cấu tạo theo MES",
   beats: [
-    { role: "hook", vars: { kicker: "KAVIX F120", title: "Cáp tín hiệu chống cháy", sub: "Có chống nhiễu, vỏ LSZH ít khói" }, voice: "", claim_codes: [] },
+    { role: "hook", vars: { line: "Cáp tín hiệu chống cháy KAVIX F120", highlight: "CHỐNG NHIỄU" }, voice: "", claim_codes: [] },
     { role: "structure", vars: { kicker: "Cấu tạo", title: "Ruột đồng, cách điện silicone", sub: "Chống nhiễu băng AL/PET và dây thoát nhiễu" }, voice: "", claim_codes: [CLAIM_CAU_TAO.code] },
     { role: "specs", vars: { heading: "F120 2 lõi × 1,5 mm²" }, voice: "", claim_codes: [CLAIM_CAU_TAO.code] },
     { role: "application", vars: { kicker: "Ứng dụng", title: "Mạch báo cháy, tín hiệu", sub: "Đi dây cho chung cư, nhà xưởng, văn phòng" }, voice: "", claim_codes: [] },

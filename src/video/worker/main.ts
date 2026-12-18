@@ -119,6 +119,21 @@ async function voiceOver(sb: Storyboard, dir: string): Promise<{ sb: Storyboard;
   return { sb: { ...sb, voice: { path: "assets/audio/voice.mp3", volume: 1 }, captions: words }, chars };
 }
 
+/** 6 khung hình (360 px) cho bước duyệt sáng tạo: 2 khung trong 3 giây đầu (hook) + 4 khung rải đều phần còn lại. */
+export async function reviewFrames(file: string, dur: number, dir: string): Promise<{ at: number; jpeg_b64: string }[]> {
+  if (!(dur > 1)) return [];
+  const rest = Math.max(0.5, dur - 3);
+  const ats = [0.6, Math.min(2.2, dur * 0.3), ...[1, 2, 3, 4].map((k) => Math.min(dur - 0.3, 3 + (rest * k) / 5))].map((x) => Math.round(x * 10) / 10);
+  const out: { at: number; jpeg_b64: string }[] = [];
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [i, at] of ats.entries()) {
+    const f = path.join(dir, `review-${i}.jpg`);
+    const r = await run("ffmpeg", ["-hide_banner", "-y", "-ss", String(at), "-i", file, "-frames:v", "1", "-vf", "scale=360:-2", "-q:v", "6", f], { timeoutMs: 60_000 });
+    if (r.code === 0 && fs.existsSync(f) && fs.statSync(f).size < 60_000) out.push({ at, jpeg_b64: fs.readFileSync(f).toString("base64") });
+  }
+  return out;
+}
+
 export async function render(j: RenderJob, heartbeat: (p: Record<string, unknown>) => Promise<boolean>) {
   const t0 = Date.now();
   let sb = StoryboardSchema.parse(j.job.storyboard);
@@ -159,6 +174,7 @@ export async function render(j: RenderJob, heartbeat: (p: Record<string, unknown
     fs.renameSync(outFile + ".tmp.mp4", outFile);
     await thumbnail(outFile, Math.min(2, totalDuration(sb) / 2), outFile.replace(/\.mp4$/, ".jpg"), false);
   } else if (fs.existsSync(checkFile)) check = JSON.parse(fs.readFileSync(checkFile, "utf8"));
+  const frames = await reviewFrames(outFile, totalDuration(sb), dir).catch(() => []);
   await heartbeat({ step: "measure" });
   const pr = await probe(outFile);
   const metrics: RenderMetrics = {
@@ -166,7 +182,7 @@ export async function render(j: RenderJob, heartbeat: (p: Record<string, unknown
     loudness: pr.hasAudio ? await loudness(outFile) : null, ...(await blackAndFreeze(outFile)), check, render_ms: Date.now() - t0,
   };
   fs.rmSync(dir, { recursive: true, force: true });
-  return api("complete", { job_id: j.job.id, output_path: outRel, output_sha256: await sha256File(outFile), output_bytes: pr.bytes, thumb_path: outRel.replace(/\.mp4$/, ".jpg"),
+  return api("complete", { frames, job_id: j.job.id, output_path: outRel, output_sha256: await sha256File(outFile), output_bytes: pr.bytes, thumb_path: outRel.replace(/\.mp4$/, ".jpg"),
     cost_vnd: Math.round((chars / 1000) * TTS_VND_PER_KCHAR), metrics });
 }
 

@@ -5,7 +5,8 @@ import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, asDefiner } from "./helpers";
 import { decideApproval } from "@/core/approvals";
 import { TEMPLATES } from "@/video/templates";
-import { brandBoard, checkScript, assembleStoryboard, specRows, checkStoryboard, type VideoScript } from "@/video/planner";
+import { brandBoard, checkScript, assembleStoryboard, specRows, checkStoryboard, scriptInstructions, type VideoScript } from "@/video/planner";
+import { frameRole } from "@/video/review";
 import { pickShots, type ShotCandidate } from "@/video/matcher";
 import { compileProject, loadKit } from "@/video/compose";
 import { groupWords } from "@/video/captions";
@@ -27,13 +28,13 @@ const FACTS = [{ code: "CLM-TEST-IEC", statement: "Mẫu cáp đạt IEC 60331-2
 const brandScript = (over: Partial<VideoScript> = {}): VideoScript => ({
   title: "KAVIX – nhà máy BMT", angle: "năng lực",
   beats: [
-    { role: "intro", vars: { kicker: "Nhà máy BMT", title: "Cáp chống cháy sản xuất trong nước", sub: "Dây chuyền bọc cáp tại nhà máy" }, voice: "Cáp chống cháy KAVIX sản xuất tại nhà máy BMT.", claim_codes: [] },
+    { role: "hook", vars: { line: "Cáp chống cháy phải chờ nhập?", highlight: "LÀM TẠI VN" }, voice: "Cáp chống cháy KAVIX sản xuất tại nhà máy BMT.", claim_codes: [] },
     { role: "capability", vars: { kicker: "Dây chuyền", title: "Bọc cách điện silicone", sub: "Kiểm soát từng công đoạn" }, voice: "Từng lớp được kiểm soát trên dây chuyền.", claim_codes: [] },
     { role: "capability", vars: { kicker: "Công đoạn", title: "Bọc vỏ LSZH", sub: "Ít khói, không halogen" }, voice: "Vỏ ít khói không halogen.", claim_codes: [] },
     { role: "people", vars: { kicker: "Đội ngũ", title: "Kỹ thuật viên BMT", sub: "Theo dõi thông số máy" }, voice: "Kỹ thuật viên theo dõi thông số.", claim_codes: [] },
     { role: "cta", vars: { headline: "Cáp chống cháy KAVIX", cta: "Nhắn tin để nhận báo giá", contact: "kavix.vn" }, voice: "", claim_codes: [] },
   ],
-  alt_hooks: [{ role: "intro", vars: { kicker: "Made in Việt Nam", title: "Cáp tín hiệu chống cháy KAVIX", sub: "Sản xuất tại nhà máy BMT" }, voice: "", claim_codes: [] }],
+  alt_hooks: [{ role: "hook", vars: { line: "Cáp tín hiệu chống cháy KAVIX", highlight: "MADE IN VN" }, voice: "", claim_codes: [] }],
   alt_ctas: [], ...over,
 });
 const shot = (id: string, tags: string[], q = 80, kind: "video" | "image" = "image"): ShotCandidate => ({
@@ -61,7 +62,7 @@ describe("Kịch bản & số liệu", () => {
   it("cảnh needs_claims không gắn claim, thiếu cảnh, chữ quá dài, từ tuyệt đối → báo lỗi", () => {
     const t = TEMPLATES.testing;
     const s: VideoScript = { title: "Thử lửa", angle: "", alt_hooks: [], alt_ctas: [], beats: [
-      { role: "intro", vars: { kicker: "Thử nghiệm", title: "Cáp KAVIX trong lửa", sub: "Phép thử chống cháy tốt nhất" }, voice: "", claim_codes: [] },
+      { role: "hook", vars: { line: "Cáp KAVIX trong lửa", highlight: "tốt nhất" }, voice: "", claim_codes: [] },
       { role: "result", vars: { standard: "IEC 60331-21", condition: "750 °C · 120 phút", verdict: "Đạt", lab: "Quatest 1" }, voice: "", claim_codes: [] },
       { role: "cta", vars: { headline: "x".repeat(70), cta: "Nhắn tin", contact: "kavix.vn" }, voice: "", claim_codes: [] },
     ] };
@@ -101,7 +102,7 @@ describe("Ghép cảnh quay & dựng", () => {
     const a = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "9:16", shots: pool });
     const b = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "9:16", variant: "B", shots: pool });
     expect(a.shortage).toEqual([]);
-    expect(b.storyboard.beats[0].vars.title).toBe("Cáp tín hiệu chống cháy KAVIX");
+    expect(b.storyboard.beats[0].vars.line).toBe("Cáp tín hiệu chống cháy KAVIX");
     expect(b.storyboard.beats.slice(1).map((x) => x.vars)).toEqual(a.storyboard.beats.slice(1).map((x) => x.vars));
     expect(specHashOf(a.storyboard)).not.toBe(specHashOf(b.storyboard));
     const sb = { ...a.storyboard, captions: wordTimes("Cáp chống cháy KAVIX sản xuất tại nhà máy BMT.", 0.25, 3) };
@@ -109,13 +110,35 @@ describe("Ghép cảnh quay & dựng", () => {
     expect(cp.width).toBe(1080); expect(cp.height).toBe(1920);
     expect(cp.files["index.html"]).toContain('id="logo-bug"');
     expect(Object.keys(cp.files)).toEqual(expect.arrayContaining(["index.html", "compositions/card.html", "compositions/cta.html", "compositions/captions.html"]));
-    expect(cp.needs.sfx).toEqual(expect.arrayContaining(["riser", "chime"]));
+    expect(cp.needs.sfx).toEqual(expect.arrayContaining(["impact-bass-1", "chime"]));
+    expect(cp.files["index.html"]).toContain("compositions/hook.html");
     expect(cp.files["index.html"]).not.toMatch(/https?:\/\//);
     expect(checkStoryboard(a.storyboard, FACTS, { contact: "kavix.vn" }).problems).toEqual([]);
   });
+  it("v2: cảnh dài cắt 2 cảnh quay khác nhau, hook mở bằng cảnh 'đẩy vào'; khung hình duyệt sáng tạo map đúng cảnh", () => {
+    const steps = ["Kéo dây đồng", "Bọc cách điện", "Xoắn lõi", "Bọc vỏ ngoài"];
+    const fs: VideoScript = { title: "Nhà máy BMT", angle: "", alt_hooks: [], alt_ctas: [], beats: [
+      { role: "hook", vars: { line: "Cáp báo cháy làm ra thế nào?", highlight: "XEM NGAY" }, voice: "Cáp báo cháy của anh được làm ra thế nào?", claim_codes: [] },
+      ...steps.map((t, i) => ({ role: "step", vars: { num: `0${i + 1}`, title: t, note: "Giúp tín hiệu ổn định khi có sự cố" }, voice: `Công đoạn ${t.toLowerCase()} giúp tín hiệu báo cháy luôn ổn định`, claim_codes: [] as string[] })),
+      { role: "cta", vars: { headline: "Cần cáp cho dự án?", cta: "Nhắn tin để nhận báo giá", contact: "kavix.vn" }, voice: "Nhắn tin để nhận báo giá.", claim_codes: [] }] };
+    const pool8 = Array.from({ length: 10 }, (_, i) => shot(`c${i}`, ["cong-doan", "may-keo"]));
+    const { storyboard: sb } = assembleStoryboard(TEMPLATES.factory, fs, { aspect: "9:16", shots: pool8 });
+    const stepBeats = sb.beats.filter((b) => b.role === "step");
+    expect(stepBeats.every((b) => b.duration >= 3.2 && b.media2 && b.cut_at && b.media2.shot_id !== b.media!.shot_id)).toBe(true);
+    expect(sb.beats[0].scene).toBe("hook"); expect(sb.beats[0].media2).toBeUndefined();
+    const ids = sb.beats.flatMap((b) => [b.media?.shot_id, b.media2?.shot_id]).filter(Boolean);
+    expect(new Set(ids).size).toBe(ids.length);
+    const cp = compileProject(brandBoard(sb, "0965 639 719"), loadKit());
+    expect(cp.files["index.html"]).toContain('id="m2-step-1"');
+    expect(cp.files["index.html"]).toContain("scale: 1.25");
+    expect(cp.needs.media.length).toBe(ids.length);
+    expect(frameRole(sb, 0.6)).toBe("hook");
+    expect(frameRole(sb, sb.beats[0].duration + 0.1)).toBe("step");
+    expect(scriptInstructions(TEMPLATES.factory, { template_id: "factory", topic: "x" }, [], false)).toMatch(/3 giây đầu/);
+  });
   it("thiếu cảnh quay thật → báo thiếu (không thay bằng hình giả)", () => {
     const r = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "16:9", shots: [] });
-    expect(r.shortage).toEqual(expect.arrayContaining(["intro", "capability", "people"]));
+    expect(r.shortage).toEqual(expect.arrayContaining(["hook", "capability", "people"]));
     expect(r.storyboard.beats.every((b) => !b.media)).toBe(true);
   });
   it("phụ đề: nhóm ≤ 6 từ, không chồng thời gian", () => {
@@ -279,6 +302,32 @@ describe("Luồng đầy đủ trên DB", () => {
     const v = (await withOrg(ctxW(), (c) => c.query("select meta->'video'->>'caption' cap from kmc.content_versions where content_item_id = $1", [r.item_id]))).rows[0];
     expect(v.cap).toContain("📞 Hotline/Zalo: 0965 639 719");
     await asDefiner((c) => c.query("update kmc.org_settings set value = value || '{\"publish_facebook\": false, \"daily_max_videos\": 3}' where key = 'video_studio'"));
+  });
+
+  it("v2: nhạc nền có quyền từ Thư viện; A14 chấm hấp dẫn < 5 → bản đó không trình duyệt", async () => {
+    await asDefiner((c) => c.query("update kmc.org_settings set value = value || '{\"daily_max_videos\": 10}' where key = 'video_studio'"));
+    // Nhạc chưa duyệt/không quyền → không dùng; nhạc owned + duyệt + thẻ nhac-nen → dùng
+    await workerAction(org, "asset", { kind: "audio", title: "nhac-chua-duyet.mp3", sha256: hex(901), mime_type: "audio/mpeg", size_bytes: 1000, storage_path: `media/${hex(901)}.mp3`, source: "upload", tags: ["nhac-nen"] });
+    const m = await workerAction(org, "asset", { kind: "audio", title: "nhac-nen.mp3", sha256: hex(902), mime_type: "audio/mpeg", size_bytes: 1000, storage_path: `media/${hex(902)}.mp3`, source: "upload", rights: "licensed", approved: true, tags: ["nhac-nen"] }) as { id: string; analyze_job: string | null };
+    expect(m.analyze_job).toBeNull();
+    const sc = brandScript({ title: "Bản có nhạc" });
+    const words = ["Âm thanh mới", "Băng chuyền sáng", "Cuộn đồng đỏ", "Dàn máy đùn", "Ê kíp ca đêm", "Gọi ngay hôm nay", "Hồ sơ đầy đủ", "Kho hàng sẵn"];
+    let w = 0;
+    sc.beats = sc.beats.map((b) => ({ ...b, voice: b.voice ? `${words[(w + 3) % words.length]} vận hành êm.` : "", vars: Object.fromEntries(Object.entries(b.vars).map(([k, v]) => [k, k === "contact" || k === "cta" ? v : `${words[w++ % words.length]}`.slice(0, 24)])) }));
+    const r = await withOrg(ctxW(), (c) => createVideo(c, org, "agent:A01", { template_id: "brand", mode: "auto", aspects: ["9:16"], script: sc }));
+    expect(r.problems).toEqual([]);
+    expect(r.status).toBe("queued");
+    const job = await workerAction(org, "claim", { worker: "test", kinds: ["render"] }) as { job: { id: string; storyboard: Storyboard }; media: { asset_id: string; project_path: string }[] };
+    expect(job.job.storyboard.music).toMatchObject({ asset_id: m.id, volume: 0.12 });
+    expect(job.media.find((x) => x.asset_id === m.id)?.project_path).toBe(job.job.storyboard.music!.path);
+    const { completeRender } = await import("@/video/store");
+    const qa = await withOrg(ctxW(), (c) => completeRender(c, job.job.id, { output_path: "renders/nhac.mp4", output_sha256: hex(903), output_bytes: 6_000_000,
+      metrics: METRICS({ probe: { ...METRICS().probe, duration: 21 } }), creative: { status: "scored", hook: 2, visual_match: 4, pacing: 3, polish: 5, overall: 3, summary: "Mở đầu nhạt", fixes: ["Hook dùng cảnh đốt thử"] } }));
+    expect(qa.pass).toBe(false);
+    expect(qa.blockers.join(" ")).toMatch(/hấp dẫn 3\/10/);
+    const ap = (await withOrg(ctxW(), (c) => c.query("select id from kmc.approvals where target_id = $1", [r.item_id]))).rows;
+    expect(ap).toEqual([]);
+    await asDefiner((c) => c.query("update kmc.media_assets set approved = false where id = $1", [m.id]));
   });
 
   it("chưa cài hotline → không dựng video; lịch tự động giao A01 đúng 1 video/ngày", async () => {
