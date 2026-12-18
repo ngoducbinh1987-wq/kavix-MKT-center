@@ -239,8 +239,11 @@ export const SOP_MAY: Record<string, SopMay> = {
       { viec: "Soạn nội dung, giao việc nội dung có sẵn", muc: "tu_lam", kiem_soat: "wi:state_machine" },
       { viec: "Đăng bài chưa qua QA đúng phiên bản", muc: "cam", kiem_soat: "noi_dung:qa_truoc_dang" },
       { viec: "Đưa thông số/chứng nhận chưa duyệt", muc: "cam", kiem_soat: "noi_dung:khong_claim_chua_duyet" },
+      { viec: "Sửa tiêu đề/mô tả/từ khóa SEO, sửa 1 đoạn nội dung trang (CEO duyệt 18/12)", muc: "tu_lam", kiem_soat: "web:so_thay_doi" },
+      { viec: "Chuyển hướng 301 (gộp trang trùng, đổi URL)", muc: "xin_duyet", kiem_soat: "approvals:ceo" },
+      { viec: "Cài plugin, sửa giao diện/cài đặt/người dùng website, xóa trang", muc: "cam", kiem_soat: "web:so_thay_doi" },
     ],
-    cong_cu: ["xem_website", "giao_viec", "tao_nhiem_vu", "giao_nguoi", "n8n:N05"],
+    cong_cu: ["xem_website", "xem_website_chi_tiet", "ban_do_tu_khoa", "sua_seo_trang", "sua_noi_dung_trang", "de_xuat_chuyen_huong", "hoan_tac_web", "giao_viec", "tao_nhiem_vu", "n8n:N05"],
     kpi: [
       { ten: "Lượt bấm Google Search 28 ngày", don_vi: "lượt", muc_tieu: "tăng theo tháng", sql: `select sum(value) gia_tri from kmc.metrics_daily where channel = 'gsc' and metric_name = 'clicks' and date > ${ICT} - 28` },
       { ten: "Bài đăng kavix.vn 30 ngày", don_vi: "bài", muc_tieu: "≥ 4", sql: `select count(*) gia_tri from kmc.publications where channel = 'wordpress' and environment = 'production' and status = 'published' and published_at > ${D30}` },

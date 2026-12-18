@@ -34,6 +34,9 @@
 - Thiết kế, định nghĩa KPI, E2E, rubric, rollback: `docs/exec-dashboard/README.md`. Code `src/v3/executive.ts`, `src/components/exec/*`. Không migration. D41-21.
 - Chi phí AI (18/12, D41-22): Claude trong credits gói Max = không phát sinh tiền; GPT API/Gemini = ngoài gói, trần tháng `ai:extra:month` (`extraMonthScopes` trong `src/core/ai/budget.ts`).
 
+## SEO kavix.vn — A01 quản trị web (branch claude/project-thread-16mw4m)
+- Thiết kế, quyền (Editor + SEO, CEO chọn 18/12), cài plugin 0.6.0, GTM, rollback, bản đồ từ khóa: `docs/seo/README.md`. Migration 0120. Code `src/web/*`, công cụ A01 trong `src/v32/tools.ts`. Cờ org_settings `web_admin`. D41-23.
+
 ## Quy tắc bắt buộc
 - Trao đổi tiếng Việt, ngắn. Không bịa số liệu, thông số, chứng nhận; thiếu dữ liệu ghi "chưa xác định"/N/A, không thay bằng 0.
 - Không merge vào `dev`/production, không deploy, không phát sinh chi phí, không đổi kiến trúc đã chốt khi CEO chưa duyệt.

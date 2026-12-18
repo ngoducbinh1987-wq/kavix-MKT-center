@@ -378,6 +378,8 @@ async function buildFinal(c: PoolClient, a: Row, g: Awaited<ReturnType<typeof ga
   const blocked = open.filter((t) => t.status === "blocked");
   const finished = g.tasks.length > 0 && open.length === 0 && g.approvals.every((x) => x.action_type !== "run_plan");
   const nothing = g.tasks.length === 0 && g.approvals.every((x) => x.action_type !== "run_plan");
+  // Có phiếu đề xuất từng tạo cho việc này mà không thành việc chạy (hết hạn/từ chối) → mới được nói "chưa duyệt/hết hạn".
+  const lapsed = nothing ? Number((await c.query("select count(*) n from kmc.approvals where target_id = $1 and action_type = 'run_plan' and status <> 'approved'", [a.task_id])).rows[0].n) : 0;
   const giveUp = a.report_count >= MAX_REPORTS;
   const header = [`Việc anh giao lúc ${fmtDateTime(a.created_at)}: "${q(a.request, 300)}"`];
   const perRun = g.roots.map((r, i) => {
@@ -398,7 +400,9 @@ async function buildFinal(c: PoolClient, a: Row, g: Awaited<ReturnType<typeof ga
   const cancelled = g.tasks.filter((t) => t.status === "cancelled").length;
   const lack = unsupportedDeliverable(a.request);
   const state = lack && !nothing ? `CHƯA CÓ ${lack.toUpperCase()} — các bước hỗ trợ đã chạy, nhưng đội AI chưa tự làm ra được ${lack}`
-    : nothing ? "Đóng việc — không có việc nào được chạy (đề xuất chưa được duyệt hoặc đã hết hạn)"
+    // 18/12/2026: câu cũ "đề xuất chưa được duyệt hoặc đã hết hạn" sai khi KHÔNG có phiếu nào (A01 chỉ giao người/không có công cụ) → CEO tưởng mình chặn việc.
+    : nothing ? (lapsed ? "Đóng việc — không có việc AI nào chạy: phiếu đề xuất chưa được duyệt hoặc đã hết hạn"
+      : "Đóng việc — đội AI chưa chạy việc nào: A01 không giao quy trình AI nào và không có phiếu nào chờ anh duyệt (không phải do anh chưa duyệt)")
     : giveUp && !finished ? `Chưa xong hẳn sau ${a.report_count} lần báo — A01 tổng hợp những gì đã làm, phần còn dở nêu ở mục "Cần anh"`
     : okN === 0 && cancelled ? "Đã hủy — các bước bị hủy trước khi làm"
     : failed || cancelled ? "Hoàn thành một phần" : review ? "Hoàn thành, chờ anh xem kết quả" : "Hoàn thành";

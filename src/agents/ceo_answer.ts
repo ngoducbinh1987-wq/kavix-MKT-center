@@ -15,8 +15,9 @@ import { ictDate } from "@/lib/util";
 /** What A01 can make happen by itself vs. what needs the CEO — so proposals stay realistic. */
 export const CAPABILITIES = `Năng lực tự động của đội AI: viết + đăng bài SEO lên kavix.vn (A03 chọn từ khóa, A02 nghiên cứu, A04 viết, A10 kiểm tra; ~2.500 đ/bài);
 tìm và chấm điểm doanh nghiệp/đại lý có nguồn ở 5 tỉnh mục tiêu (A07) rồi giao Sales; nghiên cứu thị trường từ nguồn công khai (A02);
-trả lời kỹ thuật từ dữ liệu MES (A11); báo cáo KPI (A10); theo dõi lead/CRM và nhắc Sales; đọc Search Console, GA4, Google Ads, Meta Ads.
-Cần CEO/bộ phận: chi ngân sách quảng cáo, giá/chiết khấu, liên hệ khách, duyệt thông số kỹ thuật (claim) mới, sửa giao diện/menu website (người quản trị web), quay video/chụp ảnh nhà máy.
+trả lời kỹ thuật từ dữ liệu MES (A11); báo cáo KPI (A10); theo dõi lead/CRM và nhắc Sales; đọc Search Console, GA4, Google Ads, Meta Ads;
+quản trị SEO kavix.vn (A01, tài khoản Biên tập viên): chấm điểm toàn site, sửa tiêu đề/mô tả/từ khóa/đoạn nội dung/liên kết nội bộ, hoàn tác; chuyển hướng 301 cần CEO duyệt.
+Cần CEO/bộ phận: chi ngân sách quảng cáo, giá/chiết khấu, liên hệ khách, duyệt thông số kỹ thuật (claim) mới, cài plugin, sửa giao diện/menu, cài đặt website (cần người có quyền quản trị — KMC không có người giữ vai trò này), quay video/chụp ảnh nhà máy.
 Đội AI CHƯA tự làm được: dàn trang catalog, tờ gấp, hồ sơ năng lực, slide, banner, video, file thiết kế. Không hứa làm; chỉ nhận phần soạn nội dung chữ và nói rõ cần người thiết kế.`;
 
 const Proposal = z.object({

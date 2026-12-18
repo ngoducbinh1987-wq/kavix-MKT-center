@@ -74,6 +74,14 @@ export async function syncGoogle(orgId: string, opts: { force?: boolean; now?: D
                on conflict (org_id, key) do update set value = excluded.value, status = 'approved', updated_by = 'system:sync', updated_at = now()`,
               [orgId, JSON.stringify({ site, from, to, synced_at: new Date().toISOString(), rows: queries })],
             );
+            // 18/12/2026: giữ lịch sử thứ hạng từng truy vấn (bản trên bị ghi đè mỗi ngày) → A01/CEO so tuần này với tuần trước. 0 đ AI.
+            for (const q of queries.slice(0, 200)) for (const [m, v] of [["position", q.position], ["impressions", q.impressions], ["clicks", q.clicks]] as const) {
+              if (!Number.isFinite(Number(v))) continue;
+              await c.query(
+                `insert into kmc.metrics_daily (org_id, date, channel, metric_name, dimension, value, source_ref, synced_at) values ($1,$2,'gsc_query',$3,$4,$5,'gsc:28d',now())
+                 on conflict (org_id, date, channel, coalesce(campaign_id, '00000000-0000-0000-0000-000000000000'::uuid), metric_name, dimension) do update set value = excluded.value, synced_at = now()`,
+                [orgId, to, m, String(q.query).slice(0, 200), Number(v)]);
+            }
           }
         }
         if (d.provider === "ga4") {

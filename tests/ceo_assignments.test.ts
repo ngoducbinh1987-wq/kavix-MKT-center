@@ -142,6 +142,7 @@ describe("A01 báo cáo việc CEO giao", () => {
     expect(r.map((x) => x.title.split(":")[0])).toEqual(["A01 nhận việc", "Kết quả việc anh giao"]);
     expect(r[0].body).toContain("EM HIỂU YÊU CẦU"); // A01's expert receipt
     expect(r[1].body).toContain("TRẢ LỜI ANH");
+    expect(r[1].body).not.toMatch(/phiếu đề xuất chưa được duyệt/); // 18/12: không có phiếu nào → không được nói CEO chưa duyệt
     expect((await assignment(run.rootId)).status).toBe("done");
   });
 

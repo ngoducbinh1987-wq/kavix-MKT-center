@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: KAVIX → AI Marketing Center (webhook form)
- * Description: Gửi bản sao các form CF7 "Nhận báo giá KAVIX" (483), "Đăng ký làm đại lý" (640), "Đăng ký dự án" (641), "Liên hệ" (86) sang KAVIX AI Marketing Center qua webhook có ký HMAC. Không thay đổi form, không gửi gì cho khách.
- * Version: 0.5.0
+ * Description: Gửi bản sao các form CF7 "Nhận báo giá KAVIX" (483), "Đăng ký làm đại lý" (640), "Đăng ký dự án" (641), "Liên hệ" (86) sang KAVIX AI Marketing Center qua webhook có ký HMAC. Từ 0.6.0: API quản trị SEO cho A01 (đọc toàn site, sửa tiêu đề/mô tả Rank Math, chuyển hướng 301 có hoàn tác) và sự kiện đo chuyển đổi cho GTM.
+ * Version: 0.6.0
  * Author: KAVIX
  *
  * Cấu hình: Cài đặt → KAVIX Webhook (URL + khóa bí mật, khóa lưu ở wp_options, autoload=no, không hiển thị lại).
@@ -178,3 +178,125 @@ function kavix_kmc_settings_page() {
     if (is_array($last)) { echo ' Lần gửi gần nhất: ' . esc_html($last['at'] . ' · form ' . $last['form'] . ' · HTTP ' . $last['code']); }
     echo '</p></div>';
 }
+
+// ================================================================ 0.6.0 — API quản trị SEO cho A01 (CEO duyệt 18/12/2026: Biên tập viên + SEO)
+// Quyền theo vai trò WordPress của người gọi (tài khoản kmc-ai = Editor), không thêm quyền mới. Không cài plugin, không sửa giao diện,
+// không đụng người dùng/cài đặt. Mọi ghi đều trả lại giá trị cũ để KMC lưu nhật ký và hoàn tác.
+
+const KAVIX_KMC_SEO_KEYS = ['title' => 'rank_math_title', 'description' => 'rank_math_description', 'focus_keyword' => 'rank_math_focus_keyword'];
+
+/** Đường dẫn chuẩn hóa để so khớp chuyển hướng: chữ thường, bỏ domain và query, luôn có / đầu và / cuối. */
+function kavix_kmc_norm_path(string $u): string {
+    $p = (string) wp_parse_url($u, PHP_URL_PATH);
+    $p = '/' . trim(strtolower(rawurldecode($p)), '/');
+    return $p === '/' ? '/' : $p . '/';
+}
+
+function kavix_kmc_redirects(): array {
+    $r = get_option('kavix_kmc_redirects', []);
+    return is_array($r) ? $r : [];
+}
+
+/** Số liệu on-page của 1 trang/bài (chỉ đọc nội dung đã lưu, không gọi trang ngoài). */
+function kavix_kmc_item(WP_Post $p): array {
+    $html = (string) $p->post_content;
+    $text = trim(preg_replace('/\s+/u', ' ', wp_strip_all_tags(strip_shortcodes($html))));
+    preg_match_all('/<img\b[^>]*>/i', $html, $imgs);
+    $noalt = 0;
+    foreach ($imgs[0] as $img) { if (!preg_match('/\balt\s*=\s*"[^"]+"/i', $img)) { $noalt++; } }
+    preg_match_all('/href\s*=\s*"([^"]+)"/i', $html, $links);
+    $home = wp_parse_url(home_url(), PHP_URL_HOST);
+    $internal = [];
+    foreach ($links[1] as $h) {
+        $host = wp_parse_url($h, PHP_URL_HOST);
+        if (($host === null && strpos($h, '/') === 0) || $host === $home) { $internal[kavix_kmc_norm_path($h)] = true; }
+    }
+    $seo = [];
+    foreach (KAVIX_KMC_SEO_KEYS as $k => $meta) { $seo[$k] = (string) get_post_meta($p->ID, $meta, true); }
+    $robots = get_post_meta($p->ID, 'rank_math_robots', true);
+    $seo['robots'] = is_array($robots) ? array_values($robots) : [];
+    $seo['canonical'] = (string) get_post_meta($p->ID, 'rank_math_canonical_url', true);
+    return [
+        'id' => $p->ID, 'type' => $p->post_type, 'slug' => $p->post_name, 'link' => get_permalink($p),
+        'title' => get_the_title($p), 'modified' => $p->post_modified_gmt, 'seo' => $seo,
+        'words' => $text === '' ? 0 : count(preg_split('/\s+/u', $text)),
+        'h1_in_content' => preg_match_all('/<h1\b/i', $html), 'images' => count($imgs[0]), 'images_no_alt' => $noalt,
+        'internal_links' => array_keys($internal), 'is_front' => (int) get_option('page_on_front') === $p->ID,
+    ];
+}
+
+add_action('rest_api_init', function () {
+    $can_read = function () { return current_user_can('edit_pages'); };
+    // Toàn bộ trang + bài đã đăng, kèm SEO Rank Math và chuyển hướng KMC.
+    register_rest_route('kmc/v1', '/site', ['methods' => 'GET', 'permission_callback' => $can_read, 'callback' => function () {
+        $posts = get_posts(['post_type' => ['page', 'post'], 'post_status' => 'publish', 'numberposts' => 500, 'orderby' => 'ID', 'order' => 'ASC']);
+        return ['site' => home_url(), 'generated_at' => gmdate('c'), 'plugin' => '0.6.0', 'items' => array_map('kavix_kmc_item', $posts), 'redirects' => array_values(kavix_kmc_redirects())];
+    }]);
+    // Sửa tiêu đề SEO / mô tả / từ khóa chính của 1 trang. Trả về giá trị cũ để hoàn tác.
+    register_rest_route('kmc/v1', '/seo/(?P<id>\d+)', ['methods' => 'POST',
+        'permission_callback' => function ($r) { return current_user_can('edit_post', (int) $r['id']); },
+        'callback' => function (WP_REST_Request $r) {
+            $id = (int) $r['id'];
+            $p = get_post($id);
+            if (!$p || !in_array($p->post_type, ['page', 'post'], true)) { return new WP_Error('kmc_not_found', 'Không có trang/bài này', ['status' => 404]); }
+            $before = []; $after = [];
+            foreach (KAVIX_KMC_SEO_KEYS as $k => $meta) {
+                if (!$r->has_param($k)) { continue; }
+                $v = sanitize_text_field((string) $r->get_param($k));
+                if (mb_strlen($v) > 320) { return new WP_Error('kmc_too_long', "$k quá dài", ['status' => 422]); }
+                $before[$k] = (string) get_post_meta($id, $meta, true);
+                if ($v === '') { delete_post_meta($id, $meta); } else { update_post_meta($id, $meta, $v); }
+                $after[$k] = $v;
+            }
+            if (function_exists('litespeed_purge_single_post')) { litespeed_purge_single_post($id); } else { do_action('litespeed_purge_post', $id); }
+            clean_post_cache($id);
+            return ['id' => $id, 'before' => $before, 'after' => $after];
+        }]);
+    // Chuyển hướng 301 do KMC quản lý (lưu trong option, xem được ở đây; không trộn với Rank Math).
+    $can_redirect = function () { return current_user_can('edit_others_pages'); };
+    register_rest_route('kmc/v1', '/redirects', ['methods' => 'POST', 'permission_callback' => $can_redirect, 'callback' => function (WP_REST_Request $r) {
+        $from = kavix_kmc_norm_path((string) $r->get_param('from'));
+        $to_raw = esc_url_raw((string) $r->get_param('to'));
+        $host = wp_parse_url($to_raw, PHP_URL_HOST);
+        if ($host !== null && $host !== wp_parse_url(home_url(), PHP_URL_HOST)) { return new WP_Error('kmc_offsite', 'Chỉ chuyển hướng trong kavix.vn', ['status' => 422]); }
+        $to = home_url(kavix_kmc_norm_path($to_raw));
+        if ($from === '/' || $from === kavix_kmc_norm_path($to)) { return new WP_Error('kmc_bad_redirect', 'Không chuyển hướng trang chủ hoặc về chính nó', ['status' => 422]); }
+        $all = kavix_kmc_redirects();
+        foreach ($all as $x) {
+            if ($x['from'] === kavix_kmc_norm_path($to)) { return new WP_Error('kmc_chain', 'Đích đang là nguồn của chuyển hướng khác (tạo vòng/chuỗi)', ['status' => 422]); }
+        }
+        $id = substr(md5($from), 0, 12);
+        $prev = $all[$id] ?? null;
+        $all[$id] = ['id' => $id, 'from' => $from, 'to' => $to, 'code' => 301, 'created' => gmdate('c'), 'by' => wp_get_current_user()->user_login];
+        update_option('kavix_kmc_redirects', $all, true);
+        do_action('litespeed_purge_all');
+        return ['redirect' => $all[$id], 'before' => $prev];
+    }]);
+    register_rest_route('kmc/v1', '/redirects/(?P<id>[a-f0-9]{12})', ['methods' => 'DELETE', 'permission_callback' => $can_redirect, 'callback' => function (WP_REST_Request $r) {
+        $all = kavix_kmc_redirects();
+        $id = (string) $r['id'];
+        if (!isset($all[$id])) { return new WP_Error('kmc_not_found', 'Không có chuyển hướng này', ['status' => 404]); }
+        $gone = $all[$id];
+        unset($all[$id]);
+        update_option('kavix_kmc_redirects', $all, true);
+        do_action('litespeed_purge_all');
+        return ['deleted' => $gone];
+    }]);
+});
+
+add_action('template_redirect', function () {
+    $all = kavix_kmc_redirects();
+    if (!$all || is_admin()) { return; }
+    $path = kavix_kmc_norm_path((string) ($_SERVER['REQUEST_URI'] ?? '/'));
+    $hit = $all[substr(md5($path), 0, 12)] ?? null;
+    if ($hit && $hit['from'] === $path) { wp_safe_redirect($hit['to'], 301, 'KAVIX KMC'); exit; }
+}, 1);
+
+// Sự kiện cho GTM (đo chuyển đổi GA4/Google Ads): gửi form thành công, bấm gọi, bấm Zalo. GTM cần trigger Custom Event "kavix_lead" / "kavix_contact".
+add_action('wp_footer', function () {
+    $forms = wp_json_encode(array_map('strval', array_keys(KAVIX_KMC_FORMS)));
+    echo "<script>(function(){var d=window.dataLayer=window.dataLayer||[];"
+        . "document.addEventListener('wpcf7mailsent',function(ev){try{var id=String(ev.detail&&ev.detail.contactFormId);if(" . $forms . ".indexOf(id)>-1){d.push({event:'kavix_lead',kavix_form_id:id,kavix_page:location.pathname});}}catch(e){}},false);"
+        . "document.addEventListener('click',function(ev){try{var a=ev.target.closest&&ev.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';"
+        . "var k=h.indexOf('tel:')===0?'phone':(/zalo\\.me|chat\\.zalo/i.test(h)?'zalo':'');if(k){d.push({event:'kavix_contact',kavix_channel:k,kavix_page:location.pathname});}}catch(e){}},true);})();</script>\n";
+}, 98);
