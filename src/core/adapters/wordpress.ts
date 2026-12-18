@@ -4,6 +4,8 @@
  *  Idempotency: deterministic slug per content item; before any create (and before every retry) we look the slug up first,
  *  so a timeout after WordPress accepted the post never creates a duplicate (U07). */
 
+import type { LibImage } from "@/web/images";
+
 export interface WpConfig {
   baseUrl: string;      // e.g. https://staging.kavix.vn
   user: string;
@@ -147,6 +149,43 @@ export async function ensureFeaturedImage(cfg: WpConfig, postId: number, img: { 
     mediaId = j.id;
     await call(cfg, `/wp/v2/media/${mediaId}`, { method: "POST", body: JSON.stringify({ alt_text: img.alt.slice(0, 200) }) });
   }
+  const up = await call(cfg, `/wp/v2/posts/${postId}`, { method: "POST", body: JSON.stringify({ featured_media: mediaId }) });
+  if (up.status !== 200) throw new Error(`WP không đặt được ảnh đại diện (HTTP ${up.status})`);
+  return { media_id: mediaId, set: true };
+}
+
+/** Thư viện ảnh của site (≤ 300 ảnh mới nhất) + id các bài viết, để chọn ảnh thật cho bài (src/web/images.ts). Đọc công khai qua REST. */
+export async function libraryImages(cfg: WpConfig): Promise<{ images: LibImage[]; postIds: Set<number> }> {
+  const images: LibImage[] = [];
+  for (let page = 1; page <= 3; page++) {
+    const r = await call(cfg, `/wp/v2/media?media_type=image&per_page=100&page=${page}&_fields=id,date,alt_text,source_url,media_details,post`, { timeoutMs: 10_000 });
+    if (r.status !== 200 || !Array.isArray(r.json)) break;
+    const rows = r.json as { id: number; date: string; alt_text?: string; source_url: string; post?: number | null; media_details?: { width?: number; height?: number; sizes?: Record<string, { source_url: string; width: number; height: number }> } }[];
+    for (const m of rows) {
+      const big = m.media_details?.sizes?.large;
+      images.push({ id: m.id, date: m.date, alt: m.alt_text ?? "", parent: m.post ?? 0, url: big?.source_url ?? m.source_url,
+        width: big?.width ?? m.media_details?.width ?? 0, height: big?.height ?? m.media_details?.height ?? 0 });
+    }
+    if (rows.length < 100) break;
+  }
+  const p = await call(cfg, "/wp/v2/posts?per_page=100&_fields=id", { timeoutMs: 10_000 });
+  const postIds = new Set(Array.isArray(p.json) ? (p.json as { id: number }[]).map((x) => x.id) : []);
+  return { images, postIds };
+}
+
+/** Cập nhật nội dung bài đã lưu (chèn ảnh minh họa). */
+export async function updatePostContent(cfg: WpConfig, postId: number, html: string): Promise<void> {
+  const up = await call(cfg, `/wp/v2/posts/${postId}`, { method: "POST", body: JSON.stringify({ content: html }) });
+  if (up.status !== 200) throw new Error(`WP không cập nhật được nội dung bài ${postId} (HTTP ${up.status})`);
+}
+
+/** Đặt ảnh có sẵn trong thư viện làm ảnh đại diện — chỉ khi bài CHƯA có (không ghi đè ảnh người chọn); chỉ-nháp chỉ đụng bài nháp. */
+export async function setFeaturedMediaIfEmpty(cfg: WpConfig, postId: number, mediaId: number): Promise<{ media_id: number; set: boolean; reason?: string }> {
+  const post = await call(cfg, `/wp/v2/posts/${postId}?context=edit&_fields=id,status,featured_media`);
+  if (post.status !== 200) throw new Error(`WP không đọc được bài ${postId} (HTTP ${post.status})`);
+  const pj = post.json as { status: string; featured_media?: number };
+  if ((pj.featured_media ?? 0) > 0) return { media_id: pj.featured_media!, set: false, reason: "bài đã có ảnh đại diện" };
+  if (cfg.draftOnly && !["draft", "pending"].includes(pj.status)) return { media_id: 0, set: false, reason: `bài đang ${pj.status} (chế độ chỉ-nháp)` };
   const up = await call(cfg, `/wp/v2/posts/${postId}`, { method: "POST", body: JSON.stringify({ featured_media: mediaId }) });
   if (up.status !== 200) throw new Error(`WP không đặt được ảnh đại diện (HTTP ${up.status})`);
   return { media_id: mediaId, set: true };
