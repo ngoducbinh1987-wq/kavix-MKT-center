@@ -118,6 +118,19 @@ describe("Chỉ ngân sách/giá mới lên CEO", () => {
   });
 });
 
+describe("A01 xin CEO quyết (xin_ceo_quyet) không bị A01 tự đóng", () => {
+  it("phiếu có van_de vẫn chờ CEO dù việc của A01 đang chạy hoặc đã xong (lỗi thật 18/12: cảnh báo trần Facebook bị đóng sau 2 giây)", async () => {
+    for (const st of ["running", "succeeded"]) {
+      const t = await stuckTask(`ask-${st}`, st);
+      const ap = await withOrg(ctxOf(org), (c) => requestApproval(c, { orgId: org, actionType: "escalation", targetType: "task", targetId: t.id, hash: `h-ask-${st}`,
+        scope: { van_de: "Trần chi Facebook tháng 12 bị nâng", phuong_an: ["Giữ", "Hạ"], khuyen_nghi: "Hạ về trần đã duyệt" },
+        summary: "A01 xin quyết: trần Facebook", requestedByAgent: "A01", ttlHours: 48 }));
+      await a01SweepEscalations(org);
+      expect((await q<{ status: string }>(org, "select status from kmc.approvals where id = $1", [ap.id]))[0].status).toBe("pending");
+    }
+  });
+});
+
 describe("Email: CEO chỉ nhận việc quan trọng", () => {
   it("CEO không nhận email việc bị chặn/thất bại/giao việc; vẫn nhận báo cáo và việc chỉ CEO quyết", async () => {
     expect(CEO_KINDS).toEqual(["ceo_report", "ceo_task_report", "plan_proposals", "ceo_decision", "budget_alert"]); // D41-24: cảnh báo CRM không email CEO
