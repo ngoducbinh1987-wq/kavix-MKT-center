@@ -94,3 +94,9 @@ Số liệu đọc trực tiếp từ DB WordPress ngày 18/12. Mỗi mục: sao
 - 301: /ve-chung-toi/→/gioi-thieu-kavix/, /trang-chu/→/, /he-thong-cap-dong/→/he-thong-cap-dong-2/, /san-pham/ (trang shop, 0 sản phẩm)→F120, /cap-chong-chay-la-gi/ (605)→bài 2000 (bài 2000 đầy đủ nhất nên giữ làm bài chính; 742 giữ cho "tiêu chuẩn").
 - 4 link nội bộ tới 605 đổi sang 2000. SEO meta + schema Product F120. Từ khóa chính 841, 742, 2000, 6 bài KMC. Tất cả ghi trong `kmc.web_changes` (actor `claude:thread-seo-kavix`).
 - Còn: ẩn 5 URL đã 301 khỏi sitemap Rank Math.
+
+### Chạy lại SOP-09 18/12 chiều (KAV-228, sau PR 73 + plugin 0.6.2)
+- A01: lỗi 57→51, tự sửa 4 trang; hết 15 lần sửa/ngày. Lịch SOP-09 đã bật (9:00 thứ Ba).
+- Điểm cũ = 100 − tổng lỗi toàn site → về 0 khi có ~10 lỗi cao, sửa bao nhiêu vẫn 0. Đổi: điểm = trung bình từng URL (100 − 10 × trọng số lỗi URL đó, sàn 0).
+- /tin-tuc/ là trang danh sách bài → không chấm "trang trống".
+- Trang 826 /he-thong-cap-dong-2/ bị đếm 0 chữ vì thẻ HTML hỏng `<p class="kavix-cert-` (không đóng ngoặc kép) nuốt hết chữ khi bỏ thẻ. Đã sửa trên site (web_changes 2d8bcfbf), chữ không đổi.
