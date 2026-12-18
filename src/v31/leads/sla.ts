@@ -1,7 +1,9 @@
 /* V3.1 Lead-to-Deal — nhắc Sales khi lead quá hạn liên hệ lần đầu (0 đồng AI). Chạy mỗi nhịp tick.
-   Lần 1: nhắc người phụ trách. Lần 2: nhắc lại + báo CEO. Lần 3: báo CEO lần cuối, dừng nhắc (CEO quyết).
+   Lần 1: nhắc người phụ trách. Lần 2: nhắc lại + báo trưởng phòng KD. Lần 3: báo trưởng phòng lần cuối, dừng nhắc.
+   D41-24 (CEO 18/12/2026): CEO không nhận email cảnh báo CRM; CEO xem tổng hợp trong báo cáo 06:30.
    Nhắc tiếp theo cách lần trước đúng bằng hạn SLA của mức ưu tiên. Không bao giờ liên hệ khách. */
 import type { PoolClient } from "pg";
+import { crmEscalationRecipients } from "@/core/leads";
 import { slaMinutes, PRIORITY_LABEL, SEGMENT_LABEL, type Priority, type Segment } from "./classify";
 
 export async function remindOverdueLeads(c: PoolClient, orgId: string, now = new Date()): Promise<number> {
@@ -26,11 +28,11 @@ export async function remindOverdueLeads(c: PoolClient, orgId: string, now = new
         [orgId, r.sales_owner, title, body, `/crm/leads/${r.id}`, `lead:${r.id}:sla:${k}`]);
     }
     if (k >= 2 || !r.sales_owner) {
+      // D41-24: cấp trên = trưởng phòng KD (không phải CEO); CEO xem trong báo cáo 06:30.
       await c.query(
         `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
-         select $1, u.id, 'lead_unassigned', $2, $3, $4, $5 || ':' || u.id from kmc.users u
-          where u.status = 'active' and u.role in ('ceo','admin') and (u.id is distinct from $6 or $7 > 2) on conflict do nothing`,
-        [orgId, `CEO: ${title}`, body, `/crm/leads/${r.id}`, `lead:${r.id}:sla:${k}:ceo`, r.sales_owner, k]);
+         select $1, u, 'lead_unassigned', $2, $3, $4, $5 || ':' || u from unnest($6::uuid[]) u on conflict do nothing`,
+        [orgId, `Cần nhắc Sales: ${title}`, body, `/crm/leads/${r.id}`, `lead:${r.id}:sla:${k}:ceo`, await crmEscalationRecipients(c, r.sales_owner)]);
     }
     await c.query("update kmc.leads set sla_reminders = $2 where id = $1", [r.id, k]);
     await c.query("insert into kmc.lead_events (org_id, lead_id, event_type, actor, note) values ($1,$2,'note','system:sla',$3)", [orgId, r.id, `Nhắc lần ${k}: quá hạn ${late} phút`]);

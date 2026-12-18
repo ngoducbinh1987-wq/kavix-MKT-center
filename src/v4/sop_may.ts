@@ -303,7 +303,7 @@ export const SOP_MAY: Record<string, SopMay> = {
     ],
   },
   "SOP-12": {
-    kich_hoat: ["pc:R-SOP12-NGAY", "n8n:N06", "pc:R-SOP07-TUAN"],
+    kich_hoat: ["pc:R-SOP12-NGAY", "pc:R-SALES-TOM-TAT", "n8n:N06", "pc:R-SOP07-TUAN"],
     raci: { lam: "Code (số) + A01 (nhận định)", kiem: "A12 với báo cáo điều hành dùng để quyết ngân sách", duyet: "CEO đọc, quyết việc cần quyết", thong_bao: ["CEO"] },
     quyen: [
       { viec: "Viết nhận định, đề xuất, ghi bài học", muc: "tu_lam", kiem_soat: "bao_cao:so_do_code" },
