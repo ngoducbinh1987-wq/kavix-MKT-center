@@ -61,13 +61,14 @@ export async function loadFacts(c: PoolClient, productCode?: string | null) {
 export async function loadShotPool(c: PoolClient): Promise<ShotCandidate[]> {
   const r = await c.query(
     `select s.id shot_id, a.id asset_id, a.kind, a.sha256, a.mime_type, a.storage_path, s.t_start::float t_start, s.t_end::float t_end,
-            (select array(select distinct unnest(s.tags || a.tags))) tags, a.product_codes, s.quality, s.used_count, a.rights, a.approved, s.metrics
+            (select array(select distinct unnest(s.tags || a.tags))) tags, a.product_codes, s.quality, s.used_count, a.rights, a.approved, s.metrics, a.width, a.height
        from kmc.media_shots s join kmc.media_assets a on a.id = s.asset_id
       where a.status = 'ready' and s.usable and s.analysis_version = a.analysis_version and a.kind in ('video','image')`);
   return r.rows.map((x) => ({
     shot_id: x.shot_id, asset_id: x.asset_id, kind: x.kind, path: `assets/media/${x.sha256.slice(0, 32)}${extOf(x.storage_path, x.mime_type)}`,
     t_start: Number(x.t_start), t_end: Number(x.t_end), tags: x.tags ?? [], product_codes: x.product_codes ?? [], quality: x.quality, used_count: x.used_count,
     rights: x.rights, approved: x.approved, grade: x.metrics?.grade, focus_x: x.metrics?.focus_x, focus_y: x.metrics?.focus_y,
+    src_w: x.width ?? undefined, src_h: x.height ?? undefined, burned_text: x.metrics?.burned_text === true,
   }));
 }
 

@@ -167,6 +167,33 @@ describe("QA video", () => {
   });
 });
 
+describe("Khung hình (CEO 18/12: clip ngang trong video dọc bị cắt mất hình)", () => {
+  const wide = (id: string, tags: string[], extra: Partial<ShotCandidate> = {}): ShotCandidate => ({ ...shot(id, tags), src_w: 1080, src_h: 608, ...extra });
+  it("ưu tiên cảnh cùng hướng khung, bỏ cảnh có chữ in sẵn", () => {
+    const pool = [wide("w1", ["nha-may"], { quality: 95 }), { ...shot("v1", ["nha-may"], 80), src_w: 1080, src_h: 1920 }, { ...shot("t1", ["nha-may"], 100), burned_text: true }];
+    expect(pickShots([["nha-may"]], pool, { productCodes: [], frame: { width: 1080, height: 1920 } })[0]?.shot_id).toBe("s-v1");
+    expect(pickShots([["nha-may"]], pool, { productCodes: [], frame: { width: 1920, height: 1080 } })[0]?.shot_id).toBe("s-w1");
+    expect(pickShots([["nha-may"]], [pool[2]], { productCodes: [] })[0]).toBeNull();
+  });
+  it("clip ngang trong khung 9:16 → nền mờ + hình nguyên vẹn; QA chặn nếu cắt cover", () => {
+    const pool = [wide("w1", ["nha-may"]), wide("w2", ["day-chuyen"]), wide("w3", ["cong-doan"]), wide("w4", ["day-chuyen"]), wide("p1", ["ky-thuat-vien"])];
+    const s9 = brandBoard(assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "9:16", shots: pool }).storyboard, "0965 639 719");
+    const ms = s9.beats.flatMap((b) => [b.media, b.media2]).filter(Boolean);
+    expect(ms.length).toBeGreaterThan(0);
+    expect(ms.every((m) => m!.fit === "blur" && m!.src_w === 1080)).toBe(true);
+    const html = compileProject(s9, loadKit()).files["index.html"];
+    expect(html).toContain(`id="m-${s9.beats[0].id}-bg"`);
+    expect(html).toContain("object-fit:contain");
+    const ctx = { template: TEMPLATES.brand, unverifiedNumbers: [], contentFails: [], rightsProblems: [], missingClaims: [], realShots: 5 };
+    expect(scoreVideo(s9, METRICS(), ctx).items.find((i) => i.key === "framing")?.got).toBe(2);
+    const forced = { ...s9, beats: s9.beats.map((b) => (b.media ? { ...b, media: { ...b.media, fit: "cover" as const } } : b)) };
+    const r = scoreVideo(forced, METRICS(), ctx);
+    expect(r.pass).toBe(false); expect(r.blockers.join(" ")).toMatch(/cắt mất 68% hình/);
+    const s16 = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "16:9", shots: pool }).storyboard;
+    expect(s16.beats.filter((b) => b.media).every((b) => b.media!.fit === "cover")).toBe(true);
+  });
+});
+
 describe("URL ký cho worker", () => {
   const tok = "t".repeat(40);
   it("đúng chữ ký, hết hạn, sửa đường dẫn/quyền", () => {

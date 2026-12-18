@@ -1,5 +1,7 @@
 /* Chọn cảnh quay thật cho từng cảnh kịch bản. Không dùng AI: điểm = trùng thẻ + chất lượng + đúng sản phẩm − đã dùng nhiều.
    Chỉ nhận tư liệu có quyền (owned/licensed) và đã duyệt; mỗi shot dùng tối đa 1 lần trong một video nếu còn shot khác. */
+import { coverKeep } from "./storyboard";
+
 export interface ShotCandidate {
   asset_id: string;
   shot_id: string;
@@ -17,6 +19,10 @@ export interface ShotCandidate {
   grade?: { exposure: number; contrast: number };
   focus_x?: number;
   focus_y?: number;
+  src_w?: number;
+  src_h?: number;
+  /** AI nhìn ảnh báo có chữ/logo in sẵn lớn → không dùng */
+  burned_text?: boolean;
 }
 
 export const USABLE_RIGHTS = new Set(["owned", "licensed"]);
@@ -29,14 +35,16 @@ export function shotScore(want: string[], s: ShotCandidate, productCodes: string
 }
 
 /** Trả về shot cho từng cảnh (null = không có/không cần). rotate>0 xoay lựa chọn cho biến thể A/B. */
-export function pickShots(wants: string[][], pool: ShotCandidate[], o: { productCodes: string[]; rotate?: number }): (ShotCandidate | null)[] {
-  const ok = pool.filter((s) => s.approved && USABLE_RIGHTS.has(s.rights) && s.quality >= 40);
+export function pickShots(wants: string[][], pool: ShotCandidate[], o: { productCodes: string[]; rotate?: number; frame?: { width: number; height: number } }): (ShotCandidate | null)[] {
+  const ok = pool.filter((s) => s.approved && USABLE_RIGHTS.has(s.rights) && s.quality >= 40 && !s.burned_text);
+  // Ưu tiên cảnh quay cùng hướng khung (dọc cho 9:16): lệch tỷ lệ trừ tới 25 điểm.
+  const fitPenalty = (s: ShotCandidate) => (o.frame ? (1 - coverKeep(s.src_w, s.src_h, o.frame.width, o.frame.height)) * 25 : 0);
   const usedShot = new Set<string>();
   const usedAsset = new Map<string, number>();
   return wants.map((want) => {
     if (!want.length) return null;
     const ranked = ok
-      .map((s) => ({ s, v: shotScore(want, s, o.productCodes) - (usedShot.has(s.shot_id) ? 1000 : 0) - (usedAsset.get(s.asset_id) ?? 0) * 8 }))
+      .map((s) => ({ s, v: shotScore(want, s, o.productCodes) - (usedShot.has(s.shot_id) ? 1000 : 0) - (usedAsset.get(s.asset_id) ?? 0) * 8 - fitPenalty(s) }))
       .filter((x) => x.v > -500 && shotScore(want, x.s, o.productCodes) >= 0)
       .sort((a, b) => b.v - a.v || a.s.shot_id.localeCompare(b.s.shot_id));
     if (!ranked.length) return null;

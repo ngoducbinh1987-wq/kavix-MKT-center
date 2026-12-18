@@ -1,6 +1,6 @@
 /* Bộ tiêu chí nghiệm thu video (100 điểm). Đo bằng số liệu thật từ FFmpeg/ffprobe và `hyperframes check` trên worker,
    cộng kiểm tra nội dung (số liệu chỉ từ claim đã duyệt) và quyền tư liệu. Một lỗi "chặn" → trượt, dù tổng điểm cao. */
-import { ASPECTS, totalDuration, type Storyboard } from "./storyboard";
+import { ASPECTS, MIN_COVER_KEEP, coverKeep, totalDuration, type Storyboard } from "./storyboard";
 import type { VideoTemplate } from "./templates";
 
 export interface RenderMetrics {
@@ -71,7 +71,16 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
   }
 
   // 4. Bố cục & nhận diện (20)
-  add("hf_check", "HyperFrames check: 0 lỗi", 8, m.check.errors ? 0 : 8, `${m.check.errors} lỗi, ${m.check.warnings} cảnh báo`, m.check.errors > 0);
+  // CEO 18/12: hình không được cắt mất phần lớn (clip ngang trong khung dọc) và không dùng cảnh có chữ in sẵn. Vi phạm = chặn.
+  const frame = ASPECTS[sb.aspect];
+  const bad: string[] = [];
+  for (const b of sb.beats) for (const mr of [b.media, b.media2]) {
+    if (!mr) continue;
+    if (mr.burned_text) bad.push(`${b.id}: cảnh có chữ in sẵn`);
+    else if (mr.fit !== "blur" && coverKeep(mr.src_w, mr.src_h, frame.width, frame.height) < MIN_COVER_KEEP) bad.push(`${b.id}: cắt mất ${Math.round((1 - coverKeep(mr.src_w, mr.src_h, frame.width, frame.height)) * 100)}% hình`);
+  }
+  add("framing", "Khung hình đúng tỷ lệ, không cắt mất hình, không chữ in sẵn", 2, bad.length ? 0 : 2, bad.join("; ") || undefined, bad.length > 0);
+  add("hf_check", "HyperFrames check: 0 lỗi", 6, m.check.errors ? 0 : 6, `${m.check.errors} lỗi, ${m.check.warnings} cảnh báo`, m.check.errors > 0);
   add("safe_zone", "Chữ trong vùng an toàn nền tảng", 4, Math.max(0, 4 - m.check.safeZone));
   add("text_floor", "Cỡ chữ đọc được trên điện thoại", 3, Math.max(0, 3 - m.check.textFloor - m.check.contrast));
   // CEO 15/12/2026: logo góc trên phải + hotline suốt video + cảnh kết có số điện thoại. Thiếu = chặn.

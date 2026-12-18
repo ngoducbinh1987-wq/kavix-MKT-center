@@ -45,12 +45,23 @@ function sceneFile(kit: Kit, scene: SceneKind, w: number, h: number): string {
   return src.replace("/*@KIT_BASE*/", kit.base).replace('data-width="1920" data-height="1080"', `data-width="${w}" data-height="${h}"`);
 }
 
-function mediaTag(b: Beat, m: MediaRef, start: number, w: number, h: number, z: number, id = `m-${b.id}`, dur = b.duration): string {
-  const grade = m.grade ? ` data-color-grading='${attrJson({ preset: m.grade.preset, intensity: m.grade.intensity, adjust: { exposure: m.grade.exposure, contrast: m.grade.contrast } })}'` : "";
-  const style = `position:absolute;left:0;top:0;width:${w}px;height:${h}px;object-fit:cover;object-position:${m.focus_x}% ${m.focus_y}%;z-index:${z}`;
-  const timing = `class="clip" data-start="${r3(start)}" data-duration="${r3(dur)}" data-track-index="0"`;
+function mediaEl(m: MediaRef, id: string, timing: string, style: string, grade: string): string {
   if (m.kind === "video") return `      <video id="${id}" ${timing} src="${m.path}" data-media-start="${r3(m.start)}" muted playsinline style="${style}"${grade}></video>`;
   return `      <img id="${id}" ${timing} src="${m.path}" alt="" style="${style}"${grade} />`;
+}
+
+/** fit=cover: lấp đầy khung (cắt). fit=blur: tỷ lệ gốc lệch xa khung (vd clip ngang trong video dọc) → nền là chính hình đó phóng to + làm mờ,
+    hình gốc nguyên vẹn ở giữa. Không bao giờ cắt mất phần lớn hình. */
+function mediaTag(b: Beat, m: MediaRef, start: number, w: number, h: number, z: number, id = `m-${b.id}`, dur = b.duration): string {
+  const grade = m.grade ? ` data-color-grading='${attrJson({ preset: m.grade.preset, intensity: m.grade.intensity, adjust: { exposure: m.grade.exposure, contrast: m.grade.contrast } })}'` : "";
+  const timing = `class="clip" data-start="${r3(start)}" data-duration="${r3(dur)}" data-track-index="0"`;
+  const box = `position:absolute;left:0;top:0;width:${w}px;height:${h}px`;
+  if (m.fit === "blur") {
+    const bg = `${box};object-fit:cover;filter:blur(36px) brightness(0.55);transform:scale(1.15);z-index:${z}`;
+    const fg = `${box};object-fit:contain;object-position:50% 50%;z-index:${z}`;
+    return `${mediaEl(m, `${id}-bg`, timing.replace('data-track-index="0"', 'data-track-index="9"'), bg, "")}\n${mediaEl(m, id, timing, fg, grade)}`;
+  }
+  return mediaEl(m, id, timing, `${box};object-fit:cover;object-position:${m.focus_x}% ${m.focus_y}%;z-index:${z}`, grade);
 }
 
 /** Chuyển động máy quay ảo (v2 mạnh hơn: zoom 12%, lia 5%). Cảnh hook: "đẩy vào" nhanh 0,6 s rồi trôi chậm — giữ mắt người xem. */

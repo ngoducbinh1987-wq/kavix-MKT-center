@@ -40,6 +40,13 @@ export const MediaRefSchema = z.object({
   /** Vị trí khung khi cắt cover (0 = trái/trên, 50 = giữa, 100 = phải/dưới) — dùng khi đổi tỷ lệ 16:9 → 9:16 */
   focus_x: z.number().min(0).max(100).default(50),
   focus_y: z.number().min(0).max(100).default(50),
+  /** Kích thước gốc (px) — để biết cắt cover mất bao nhiêu hình khi đổi tỷ lệ */
+  src_w: z.number().int().positive().optional(),
+  src_h: z.number().int().positive().optional(),
+  /** cover = lấp đầy (cắt); blur = hình gốc giữ nguyên tỷ lệ trên nền mờ của chính nó (khi tỷ lệ gốc lệch xa khung) */
+  fit: z.enum(["cover", "blur"]).default("cover"),
+  /** AI nhìn ảnh báo có chữ/logo in sẵn lớn */
+  burned_text: z.boolean().optional(),
 });
 export type MediaRef = z.infer<typeof MediaRefSchema>;
 
@@ -93,3 +100,12 @@ export const beatMedia = (b: Pick<Beat, "media" | "media2">): MediaRef[] => [b.m
 /** asset_id tư liệu của storyboard (cảnh quay + nhạc nền). */
 export const storyboardAssetIds = (sb: Pick<Storyboard, "beats" | "music">): string[] =>
   [...new Set([...sb.beats.flatMap((b) => beatMedia(b).map((m) => m.asset_id)), sb.music?.asset_id].filter((x): x is string => !!x))];
+
+/** Phần diện tích hình gốc còn lại khi cắt cover vào khung (1 = không mất gì). Không rõ kích thước gốc → 1. */
+export function coverKeep(srcW: number | undefined, srcH: number | undefined, w: number, h: number): number {
+  if (!srcW || !srcH) return 1;
+  const a = srcW / srcH, f = w / h;
+  return Math.min(a / f, f / a);
+}
+/** Dưới mức này cắt cover làm mất quá nhiều hình (16:9 → 9:16 chỉ còn 32%) → dựng kiểu nền mờ. */
+export const MIN_COVER_KEEP = 0.6;

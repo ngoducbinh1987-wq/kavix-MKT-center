@@ -5,7 +5,7 @@
    - Ghép cảnh quay thật bằng matcher; A/B = đổi hook/CTA + xoay cảnh quay, giữ nguyên dữ kiện. */
 import { z } from "zod";
 import { numbersNotInFacts, conductorOnHold, type MesProduct } from "@/agents/technical";
-import { ASPECTS, StoryboardSchema, totalDuration, type Aspect, type Beat, type Storyboard } from "./storyboard";
+import { ASPECTS, MIN_COVER_KEEP, coverKeep, StoryboardSchema, totalDuration, type Aspect, type Beat, type Storyboard } from "./storyboard";
 import { TEMPLATES, type Slot, type TemplateId, type VideoTemplate } from "./templates";
 import { pickShots, type ShotCandidate } from "./matcher";
 
@@ -187,7 +187,7 @@ export function assembleStoryboard(t: VideoTemplate, s: VideoScript, o: Assemble
   // v2: cảnh ≥ 3,2 s (trừ hook, CTA, bảng thông số) cắt thành 2 cảnh quay → nhịp 1,5–2,5 s, đỡ đơn điệu. Cảnh chính chọn trước.
   const second = beats.map((b, k) => durs[k] >= 3.2 && !["hook", "cta", "specs"].includes(slotsFor[k].scene) && slotsFor[k].shot_tags.length > 0);
   const wants = [...slotsFor.map((sl) => sl.shot_tags), ...slotsFor.map((sl, k) => (second[k] ? sl.shot_tags : []))];
-  const allPicks = pickShots(wants, o.shots, { productCodes: o.productCodes ?? [], rotate: vi });
+  const allPicks = pickShots(wants, o.shots, { productCodes: o.productCodes ?? [], rotate: vi, frame: ASPECTS[o.aspect] });
   const picks = allPicks.slice(0, beats.length), picks2 = allPicks.slice(beats.length);
   const shortage: string[] = [];
   const counter: Record<string, number> = {};
@@ -197,6 +197,8 @@ export function assembleStoryboard(t: VideoTemplate, s: VideoScript, o: Assemble
     motion: motions[(k + vi) % motions.length],
     grade: { preset: "clean-studio" as const, intensity: 0.5, exposure: shot.grade?.exposure ?? 0, contrast: shot.grade?.contrast ?? 0 },
     focus_x: shot.focus_x ?? 50, focus_y: shot.focus_y ?? 50,
+    ...(shot.src_w && shot.src_h ? { src_w: shot.src_w, src_h: shot.src_h } : {}),
+    fit: coverKeep(shot.src_w, shot.src_h, ASPECTS[o.aspect].width, ASPECTS[o.aspect].height) < MIN_COVER_KEEP ? ("blur" as const) : ("cover" as const),
   });
   const out: Beat[] = beats.map((b, k) => {
     const slot = slotsFor[k];
