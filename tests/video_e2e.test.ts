@@ -114,6 +114,10 @@ describe.runIf(RUN)("E2E video thật", () => {
       "select a.title, a.status, a.width, a.height, a.duration_s, count(s.*)::int shots, round(avg(s.quality))::int q from kmc.media_assets a left join kmc.media_shots s on s.asset_id = a.id group by a.id order by a.title"))).rows;
     report.push({ step: "analyze", ms: Date.now() - t0, assets });
     expect(assets.every((a) => a.status === "ready")).toBe(true);
+    // Thay bước AI nhìn ảnh (tắt trong E2E, không gọi AI trả phí): đánh dấu chữ in sẵn đúng như mắt người kiểm.
+    // Clip "Kho cuộn cáp" cắt từ video QC còn dải chữ "CHỜ HÀNG LÂU?" → có chữ in sẵn; còn lại sạch.
+    await asDefiner((c) => c.query(`update kmc.media_shots s set metrics = s.metrics || jsonb_build_object('burned_text', a.title like 'Kho cuộn cáp%')
+      from kmc.media_assets a where a.id = s.asset_id`));
   }, 600_000);
 
   const cases: [string, "brand" | "product" | "sales_ad", VideoScript, "16:9" | "9:16" | "1:1", string | null][] = [

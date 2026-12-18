@@ -68,7 +68,8 @@ export async function loadShotPool(c: PoolClient): Promise<ShotCandidate[]> {
     shot_id: x.shot_id, asset_id: x.asset_id, kind: x.kind, path: `assets/media/${x.sha256.slice(0, 32)}${extOf(x.storage_path, x.mime_type)}`,
     t_start: Number(x.t_start), t_end: Number(x.t_end), tags: x.tags ?? [], product_codes: x.product_codes ?? [], quality: x.quality, used_count: x.used_count,
     rights: x.rights, approved: x.approved, grade: x.metrics?.grade, focus_x: x.metrics?.focus_x, focus_y: x.metrics?.focus_y,
-    src_w: x.width ?? undefined, src_h: x.height ?? undefined, burned_text: x.metrics?.burned_text === true,
+    src_w: x.width ?? undefined, src_h: x.height ?? undefined, // Chưa được AI kiểm chữ in sẵn (null) = coi như có chữ, không dùng (CEO 18/12: fail closed).
+    burned_text: x.metrics?.burned_text !== false,
   }));
 }
 
@@ -189,7 +190,7 @@ export async function createVideo(c: PoolClient, orgId: string, actor: string, i
     if (bad.length) problems.push(`${bad.length} tư liệu chưa có quyền/chưa duyệt`);
     if (rows.length !== ids.length || sb.beats.some((b) => beatMedia(b).some((m) => !m.asset_id))) problems.push("Có cảnh dùng tư liệu ngoài Thư viện");
     const real = sb.beats.filter((b) => b.media).length;
-    if (real < t.min_real_shots) problems.push(`Bản ${sb.aspect}/${sb.variant}: ${real} cảnh quay thật < tối thiểu ${t.min_real_shots}`);
+    if (real < t.min_real_shots) problems.push(`Bản ${sb.aspect}/${sb.variant}: ${real} cảnh quay thật < tối thiểu ${t.min_real_shots} (cảnh quay phải được AI kiểm chữ in sẵn mới được dùng)`);
   }
   if (problems.length || !boards.length) return { status: "blocked", problems: [...new Set(problems)] };
 

@@ -236,7 +236,7 @@ const hex = (n: number) => n.toString(16).padStart(64, "0");
 async function addAsset(n: number, tags: string[], rights = "owned", approved = true) {
   const a = await workerAction(org, "asset", { kind: "image", title: `anh-${n}.jpg`, sha256: hex(n), mime_type: "image/jpeg", size_bytes: 1000, storage_path: `media/${hex(n)}.jpg`, source: "upload", rights, approved, tags }) as { id: string; analyze_job: string };
   const claim = await workerAction(org, "claim", { worker: "test", kinds: ["analyze"] }) as { job: { id: string } };
-  await workerAction(org, "analysis", { job_id: claim.job.id, analyzer_version: 1, probe: { width: 1600, height: 1200, duration: 0 }, shots: [{ idx: 0, t_start: 0, t_end: 0, quality: 90, usable: true, metrics: {} }] });
+  await workerAction(org, "analysis", { job_id: claim.job.id, analyzer_version: 1, probe: { width: 1600, height: 1200, duration: 0 }, shots: [{ idx: 0, t_start: 0, t_end: 0, quality: 90, usable: true, metrics: { burned_text: false } }] });
   return a.id;
 }
 
@@ -376,6 +376,17 @@ describe("Luồng đầy đủ trên DB", () => {
     const ap = (await withOrg(ctxW(), (c) => c.query("select id from kmc.approvals where target_id = $1", [r.item_id]))).rows;
     expect(ap).toEqual([]);
     await asDefiner((c) => c.query("update kmc.media_assets set approved = false where id = $1", [m.id]));
+  });
+
+  it("cảnh quay chưa được AI kiểm chữ in sẵn → không dùng (fail closed)", async () => {
+    const id = await workerAction(org, "asset", { kind: "image", title: "chua-kiem.jpg", sha256: hex(950), mime_type: "image/jpeg", size_bytes: 1000, storage_path: `media/${hex(950)}.jpg`, source: "upload", rights: "owned", approved: true, tags: ["nha-may"] }) as { id: string };
+    const claim = await workerAction(org, "claim", { worker: "test", kinds: ["analyze"] }) as { job: { id: string } };
+    await workerAction(org, "analysis", { job_id: claim.job.id, analyzer_version: 1, probe: { width: 1600, height: 1200, duration: 0 }, shots: [{ idx: 0, t_start: 0, t_end: 0, quality: 99, usable: true, metrics: {} }] });
+    const pool = await withOrg(ctxW(), async (c) => (await import("@/video/store")).loadShotPool(c));
+    const mine = pool.find((p) => p.asset_id === id.id)!;
+    expect(mine.burned_text).toBe(true);
+    expect(pickShots([["nha-may"]], [mine], { productCodes: [] })[0]).toBeNull();
+    await asDefiner((c) => c.query("update kmc.media_assets set approved = false where id = $1", [id.id]));
   });
 
   it("chưa cài hotline → không dựng video; lịch tự động giao A01 đúng 1 video/ngày", async () => {
