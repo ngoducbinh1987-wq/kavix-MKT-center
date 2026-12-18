@@ -31,7 +31,7 @@ async function dbCount(sql: string) { const c = new Client({ connectionString: p
   const loadMs = Date.now() - t0;
   ok("6 KPI ưu tiên trên một hàng (1366)", (await p.locator(".ex-kpi").count()) === 6 && new Set(await p.locator(".ex-kpi").evaluateAll((e) => e.map((x) => Math.round(x.getBoundingClientRect().top)))).size === 1);
   const labels = await p.locator(".ex-kpi .lb").allInnerTexts();
-  ok("Thứ tự KPI: lead → đủ ĐK → doanh thu → CRM quá hạn → CEO duyệt → chi phí AI", /Lead thật/.test(labels[0]) && /đủ điều kiện/.test(labels[1]) && /Doanh thu/.test(labels[2]) && /quá hạn/.test(labels[3]) && /CEO/.test(labels[4]) && /Chi phí AI/.test(labels[5]), labels.join(" | "));
+  ok("Thứ tự KPI: lead → đủ ĐK → doanh thu → CRM quá hạn → CEO duyệt → chi phí AI", /Lead thật/.test(labels[0]) && /đủ điều kiện/.test(labels[1]) && /Doanh thu/.test(labels[2]) && /quá hạn/.test(labels[3]) && /CEO/.test(labels[4]) && /phát sinh tiền/.test(labels[5]), labels.join(" | "));
   ok("Doanh thu chưa có đơn → 'Chưa xác định' (không phải 0)", (await p.locator(".ex-kpi").nth(2).locator("b").innerText()).includes("Chưa xác định"));
   const vh = 768;
   const tops = await p.evaluate(`(() => ["ex-kpis", "ex-decide", "ex-goals"].map((c) => document.querySelector("." + c).getBoundingClientRect().top))()`) as number[];
@@ -61,9 +61,17 @@ async function dbCount(sql: string) { const c = new Client({ connectionString: p
   ok("Focus vào ngăn khi mở", await p.evaluate(`document.activeElement?.getAttribute("role") === "dialog"`));
   await p.keyboard.press("Escape");
   ok("Escape đóng ngăn, focus trả về dòng tín hiệu", (await dlg.count()) === 0 && (await p.evaluate(`document.activeElement?.classList.contains("ex-sig")`)));
-  // Đội AI đủ 7 vị trí
+  // Chi phí AI (18/12): tách phần có thể phát sinh tiền / trong gói Claude; ngăn chi tiết có đủ 7 vị trí
+  const aiTxt = await p.locator(".ex-ai").innerText();
+  ok("Khối AI tách 'Có thể phát sinh tiền' và 'Trong gói Claude Max'", /Có thể phát sinh tiền/i.test(aiTxt) && /Trong gói Claude Max/i.test(aiTxt), aiTxt.slice(0, 200));
+  const k6 = await p.locator(".ex-kpis > *").nth(5).innerText();
+  ok("KPI chi phí = 19.825 đ ngoài gói, 10% trần 200.000 đ (không phải tổng 1,18 tr đ gồm Claude)", k6.includes("19.825 đ") && k6.includes("10% / trần 200.000 đ"), k6);
+  await p.locator(".ex-tabs button", { hasText: "AI" }).click();
+  const q = await p.locator(".ex-decide").innerText();
+  await p.locator(".ex-tabs button", { hasText: "Ưu tiên" }).click();
+  ok("Tab AI & ngân sách: cảnh báo A12 85% trần ngày; có trần tháng → không nhắc thiếu trần; không còn cảnh báo 'vượt hạn mức theo dõi'", /85% trần ngày/.test(q) && !/Chưa có trần tháng/.test(q) && !/hạn mức theo dõi/.test(q), q.slice(0, 400));
   await p.locator(".ex-ai .ex-pfoot button").click();
-  ok("'Xem đủ 7 vị trí' mở bảng đủ 7 vị trí", (await p.locator("[role=dialog] tbody tr").count()) === 7);
+  ok("'Chi tiết chi phí' mở ngăn có bảng ngoài gói + đủ 7 vị trí", (await p.locator("[role=dialog] table").nth(1).locator("tbody tr").count()) === 7);
   await p.locator("[role=dialog] .ex-close").click();
   // Giao việc CMO AI: mở form không chạy gì
   await p.locator(".ex-bottom button", { hasText: "Giao việc CMO AI" }).click();

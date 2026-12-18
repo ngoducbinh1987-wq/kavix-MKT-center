@@ -5,7 +5,7 @@ import { withOrg } from "@/lib/db";
 import { redactSecretsInText } from "@/lib/audit";
 import { AppError, ictDate, sha256 } from "@/lib/util";
 import { estimateTokens } from "./context";
-import { checkBudgetAlerts } from "./budget";
+import { checkBudgetAlerts, extraMonthScopes } from "./budget";
 import { v3Config } from "@/v3/config";
 import { v42Flags } from "@/v42/settings";
 import { CORE_RULES } from "@/v42/core_rules";
@@ -595,7 +595,7 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
           // Kiểm hạn mức trước khi xếp lô (giữ chỗ thử rồi hoàn ngay): thiếu hạn mức thì báo đúng lỗi ngân sách như lượt gọi thường
           // (hết hạn mức ngày → tự chạy lại sau 0 giờ), thay vì để lô bị từ chối lúc nộp.
           await c.query("savepoint kmc_batch_budget");
-          await c.query("select kmc.reserve_budget_v2($1, '{}', $2, null)", [["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], estimate(cap)]);
+          await c.query("select kmc.reserve_budget_v2($1, $2, $3, null)", [["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], extraMonthScopes(route.provider), estimate(cap)]);
           await c.query("rollback to savepoint kmc_batch_budget");
           await c.query(
             `insert into kmc.llm_batch_items (org_id, request_hash, task_id, campaign_id, agent_id, purpose, provider, model, tier, params, est_cost_vnd, cache_ttl_hours)
@@ -655,7 +655,7 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
         if (est > input.maxCostVnd - spent) return null;
         const repairTimeout = syncTimeoutMs(maxOut);
         if (maxOut > syncOutputLimit(repairTimeout)) return null; // quá dài để viết xong trong thời gian chờ → không sửa (tránh "chưa rõ chi phí")
-        const rid: string = await withOrg(ctx, async (c) => (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], [], est])).rows[0].id);
+        const rid: string = await withOrg(ctx, async (c) => (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], extraMonthScopes(rt.provider), est])).rows[0].id);
         const t0 = Date.now();
         let resp;
         try {
@@ -689,7 +689,7 @@ export async function generateStructured<T>(input: GenerateInput<T>): Promise<Ge
         });
         const reservationId: string = await withOrg(ctx, async (c) =>
           (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) as id", [
-            ["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], [...(input.campaignId ? [`ai:campaign:${input.campaignId}:month`] : []), ...(rm?.extraScopes ?? [])], estimate(maxOut),
+            ["ai:day", "ai:month", `ai:agent:${input.config.agent_id}:day`], [...(input.campaignId ? [`ai:campaign:${input.campaignId}:month`] : []), ...(rm?.extraScopes ?? []), ...extraMonthScopes(route.provider)], estimate(maxOut),
           ])).rows[0].id,
         ).catch(async (e) => {
           await withOrg(ctx, (c) => ledger(c, input as GenerateInput<unknown>, { provider: route.provider, model: route.model, tier: route.tier, mode: "blocked", escalated, request_hash: rh, error_code: String((e as Error).message).split(":")[0] }));

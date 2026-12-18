@@ -5,7 +5,7 @@ import { withOrg, closePool } from "@/lib/db";
 import { resetDb, makeUser, asOwner } from "./helpers";
 import { loadRows, summarize } from "@/crm/screen";
 import { ceoView } from "@/v3/ceo";
-import { buildActions, crmCareCounts, goalView, unreadNoticeGroups, fmtVndShort, OPEN_STAGES, type ActionInput } from "@/v3/executive";
+import { aiCostView, buildActions, crmCareCounts, goalView, unreadNoticeGroups, fmtVndShort, OPEN_STAGES, type ActionInput, type AiCost } from "@/v3/executive";
 import { vnDayMonth, vnTimeDayMonth } from "@/v3/exec-format";
 import type { KpiRow } from "@/v3/ceo";
 
@@ -24,10 +24,16 @@ describe("Mục tiêu tuần (thuần)", () => {
   });
 });
 
+const aiBase = (o: Partial<AiCost> = {}): AiCost => ({
+  claude: { month: 1_175_000, credit_usd: 100, usd_vnd: 26_500, credit_vnd: 2_650_000, locked: true },
+  positions: [{ position_id: "P1", name: "CMO AI", used: 495_861, cap: 300_000 }, { position_id: "P4", name: "Content & SEO", used: 100_000, cap: 600_000 }],
+  extra: { month: 19_825, today: 0, month_cap: 450_000, lines: [{ key: "A12", label: "Kiểm soát độc lập GPT (A02)", month: 19_825, today: 0, calls_today: 0, day_cap: 10_000, img_today: null, img_max: null }] }, ...o,
+});
 const base = (o: Partial<ActionInput> = {}): ActionInput => ({
   decisions: [], crm: { total: 61, open: 61, late: 46, waiting: 17 }, leadsMonth: 61, qualifiedMonth: 0,
   money: { month: 1_182_513, month_cap: 2_000_000, day: 10_000, day_cap: 100_000 },
-  team: [{ position_id: "P1", name: "CMO AI", cost_month: 495_861, month_cap_vnd: 300_000, stuck_30d: 1 }, { position_id: "P4", name: "Content & SEO", cost_month: 100_000, month_cap_vnd: 600_000, stuck_30d: 0 }],
+  team: [{ position_id: "P1", name: "CMO AI", stuck_30d: 1 }, { position_id: "P4", name: "Content & SEO", stuck_30d: 0 }],
+  ai: aiBase(),
   wastePct: 12, notices: { total: 3, groups: [{ kind: "lead_assigned", n: 3, title: "Khách mới", link: "/crm/leads", at: new Date() }] }, now: new Date("2026-12-17T08:00:00Z"), ...o,
 });
 
@@ -37,13 +43,14 @@ describe("Hàng đợi việc cần điều hành (quy tắc cố định, khôn
       { id: "x1", summary: "Duyệt A", action_type: "tech_proposal", expires_at: "2026-12-20T08:00:00Z", owner: "Technical Expert", typeLabel: "Phương án kỹ thuật" },
       { id: "x2", summary: "Duyệt B", action_type: "tech_proposal", expires_at: "2026-12-18T02:00:00Z", owner: null, typeLabel: "Phương án kỹ thuật" },
     ] }));
-    expect(a.map((x) => x.id)).toEqual(["ap-x2", "crm-late", "ap-x1", "crm-waiting", "qualified-zero", "ai-positions", "ai-stuck", "nt-lead_assigned"]);
+    expect(a.map((x) => x.id)).toEqual(["ap-x2", "crm-late", "ai-positions", "ap-x1", "crm-waiting", "qualified-zero", "ai-stuck", "nt-lead_assigned"]);
     expect(a.find((x) => x.id === "ap-x2")).toMatchObject({ level: "critical", group: "ceo", href: "/approvals/x2" });
     expect(a.find((x) => x.id === "crm-late")).toMatchObject({ title: "46 khách CRM quá hạn chăm sóc", href: "/crm/leads?quick=late", level: "critical" });
     expect(a.find((x) => x.id === "crm-late")!.detail).toContain("75% trong 61 hồ sơ");
-    // Vượt hạn mức vị trí: ghi rõ là hạn mức THEO DÕI, % thật (165%), không cắt ở 100%
+    // Trần vị trí (credits Claude): % thật (165%), không cắt ở 100%, nói rõ không phát sinh tiền
+    expect(a.find((x) => x.id === "ai-positions")).toMatchObject({ level: "critical" });
     expect(a.find((x) => x.id === "ai-positions")!.detail).toContain("CMO AI 165%");
-    expect(a.find((x) => x.id === "ai-positions")!.detail).toContain("theo dõi");
+    expect(a.find((x) => x.id === "ai-positions")!.detail).toContain("không phát sinh tiền");
     // Mọi link là route nội bộ thật, không link giả
     for (const x of a) expect(x.href).toMatch(/^\/(approvals|crm\/leads|pipeline|analytics\/cost|team|quality|tasks)/);
   });
@@ -54,8 +61,28 @@ describe("Hàng đợi việc cần điều hành (quy tắc cố định, khôn
     expect(a.some((x) => x.id === "ai-day")).toBe(false);
   });
   it("Không có ngân sách duyệt / hạn mức vị trí = 0 → không tự kết luận vượt chi; tỉ lệ lãng phí N/A → không cảnh báo", () => {
-    const a = buildActions(base({ money: { month: 5_000_000, month_cap: null, day: 0, day_cap: null }, team: [{ position_id: "P1", name: "CMO AI", cost_month: 9e6, month_cap_vnd: 0, stuck_30d: 0 }], wastePct: null }));
+    const a = buildActions(base({ money: { month: 5_000_000, month_cap: null, day: 0, day_cap: null }, team: [{ position_id: "P1", name: "CMO AI", stuck_30d: 0 }], wastePct: null,
+      ai: aiBase({ positions: [{ position_id: "P1", name: "CMO AI", used: 9e6, cap: 0 }], extra: { month: 0, today: 0, month_cap: 450_000, lines: [] } }) }));
     expect(a.some((x) => x.group === "ai")).toBe(false);
+  });
+  it("Chi phí AI: chỉ cảnh báo TIỀN cho phần ngoài gói; Claude trong gói báo theo credits/trần vị trí, ghi rõ không phát sinh tiền", () => {
+    const line = { key: "A12", label: "Kiểm soát độc lập GPT (A02)", month: 60_000, today: 9_000, calls_today: 4, day_cap: 10_000, img_today: null, img_max: null };
+    const img = { key: "A13", label: "Tạo ảnh AI (Gemini/GPT)", month: 4_200, today: 4_200, calls_today: 3, day_cap: null, img_today: 3, img_max: 3 };
+    const a = buildActions(base({ team: [], ai: aiBase({ claude: { month: 2_200_000, credit_usd: 100, usd_vnd: 26_500, credit_vnd: 2_650_000, locked: true }, positions: [],
+      extra: { month: 400_000, today: 13_200, month_cap: 450_000, lines: [line, img] } }) }));
+    expect(a.find((x) => x.id === "ai-extra-month")).toMatchObject({ level: "warning", badge: "Gần trần" });
+    expect(a.find((x) => x.id === "ai-extra-month")!.title).toContain("89%");
+    expect(a.find((x) => x.id === "ai-extra-A12")).toMatchObject({ level: "warning" });
+    expect(a.find((x) => x.id === "ai-extra-A12")!.detail).toContain("có thể phát sinh tiền");
+    expect(a.find((x) => x.id === "ai-extra-A13-img")).toMatchObject({ level: "info", href: "/creative" });
+    expect(a.find((x) => x.id === "ai-credits")!.detail).toContain("không phát sinh tiền");
+    expect(a.some((x) => x.id === "ai-extra-nocap" || x.id === "ai-credits-unlocked")).toBe(false);
+    // Chưa có trần tháng ngoài gói → nhắc CEO (thông tin), không bịa trần
+    const b = buildActions(base({ ai: aiBase({ extra: { month: 19_825, today: 0, month_cap: null, lines: [] } }) }));
+    expect(b.find((x) => x.id === "ai-extra-nocap")).toMatchObject({ level: "info", owner: "CEO" });
+    // Chưa xác nhận tắt tự nạp → cảnh báo vì Claude khi đó có thể phát sinh tiền
+    const c = buildActions(base({ ai: aiBase({ claude: { month: 0, credit_usd: 100, usd_vnd: 26_500, credit_vnd: 2_650_000, locked: false } }) }));
+    expect(c.find((x) => x.id === "ai-credits-unlocked")).toMatchObject({ level: "warning" });
   });
   it("Số tiền gọn + ngày giờ giờ VN", () => {
     expect(fmtVndShort(1_182_513)).toBe("1,18 tr đ");
@@ -135,5 +162,25 @@ describe("Số CRM trên Tổng quan = số trên CRM V2 (Postgres thật, cùng
     expect(d.decisions_total).toBe(10);
     expect(d.decisions[0].requested_by_agent).toBe("A11");
     expect(await calls()).toBe(before);
+  });
+  it("aiCostView: tách Claude trong gói / phần có thể phát sinh tiền; số vị trí = số cổng chặn (không tính việc tự đánh giá); không bịa trần", async () => {
+    await asOwner(orgId, async (c) => {
+      const ins = "insert into kmc.llm_calls (org_id, agent_id, purpose, provider, model, tier, mode, request_hash, cost_vnd) values ($1,$2,$3,$4,'m','cheap','real','h',$5)";
+      await c.query(ins, [orgId, "A01", "plan", "anthropic", 100_000]);
+      await c.query(ins, [orgId, "A01", "grade", "anthropic", 50_000]);     // tự đánh giá: tính vào credits, KHÔNG tính vào trần vị trí
+      await c.query(ins, [orgId, "A12", "audit", "openai", 5_000]);
+      await c.query("insert into kmc.budgets (org_id, scope, limit_amount, period_start, approved_by) values ($1,'ai:agent:A12:day',10000,kmc.budget_period('ai:agent:A12:day') - 3,'ceo:test')", [orgId]);
+      await c.query("insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, source_ref, verified_by) values ($1,'anthropic','m',1,5,26500,'t','t')", [orgId]);
+      await c.query(`insert into kmc.org_settings (org_id, key, value, updated_by) values ($1,'resource_manager','{"credits":{"anthropic_api":{"linked_max_credits":true,"monthly_credit_usd":100,"credits_only_verified":true}}}','test')`, [orgId]);
+    });
+    const a = await as(`user:${ceoId}`, (c) => aiCostView(c), "kmc_web");
+    expect(a.claude).toEqual({ month: 150_000, credit_usd: 100, usd_vnd: 26_500, credit_vnd: 2_650_000, locked: true });
+    expect(a.positions.find((p) => p.position_id === "P1")!.used).toBe(100_000);
+    expect(a.extra.month).toBe(5_000);
+    expect(a.extra.month_cap).toBeNull();                                  // chưa có trần tháng → null, không thay bằng 0
+    const l = a.extra.lines.find((x) => x.key === "A12")!;
+    expect(l).toMatchObject({ month: 5_000, today: 5_000, day_cap: 10_000 }); // trần ngày CEO duyệt gần nhất vẫn hiệu lực
+    expect(a.extra.lines.find((x) => x.key === "A14")).toMatchObject({ month: 0, day_cap: null });
+    expect(a.extra.lines.some((x) => x.key === "A01")).toBe(false);
   });
 });

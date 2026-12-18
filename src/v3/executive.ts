@@ -7,6 +7,11 @@ import type { PoolClient } from "pg";
 import { crmScope, leadVisibleSql, type Viewer } from "@/crm/access";
 import { STAGE_GROUPS } from "@/crm/screen";
 import type { KpiRow } from "./ceo";
+import { positionCapUsage } from "./value";
+import { POSITIONS } from "./positions";
+import { creativeSettings, providerDailyMax } from "@/creative/settings";
+import { imageUsageToday } from "@/creative/providers";
+import { EXTRA_MONTH_SCOPE } from "@/core/ai/budget";
 
 /** Các giai đoạn "cơ hội đang mở" — lấy từ CRM V2 (Mới/Tư vấn/Báo giá/Đàm phán), không tự định nghĩa lại. */
 export const OPEN_STAGES = STAGE_GROUPS.filter((g) => ["moi", "tu_van", "bao_gia", "dam_phan"].includes(g.key)).flatMap((g) => g.stages);
@@ -54,6 +59,55 @@ export function goalView(rows: KpiRow[]): GoalView[] {
   return out.map((g, i) => ({ g, i })).sort((a, b) => rank[a.g.state] - rank[b.g.state] || (a.g.state === "behind" ? (a.g.pct ?? 0) - (b.g.pct ?? 0) : 0) || a.i - b.i).map((x) => x.g);
 }
 
+/* ---------------- Chi phí AI: trong gói cố định vs có thể phát sinh tiền (CEO 18/12/2026) ----------------
+   - Claude (Anthropic API) chỉ dùng trong credits cố định của gói Max, auto-reload đã tắt → không phát sinh tiền; hết credits thì dừng.
+     Trần vị trí vẫn CHẶN thật (cổng giá trị V3) nhưng là chia credits, không phải tiền. Số vị trí = đúng số cổng chặn dùng (không tính việc tự đánh giá).
+   - Mọi nhà cung cấp khác (OpenAI API, Gemini/API ảnh) mới có thể phát sinh tiền → cảnh báo theo trần ngày từng tác tử + trần tháng ai:extra:month. */
+export interface ExtraLine { key: string; label: string; month: number; today: number; calls_today: number; day_cap: number | null; img_today: number | null; img_max: number | null }
+export interface AiCost {
+  claude: { month: number; credit_usd: number | null; usd_vnd: number | null; credit_vnd: number | null; locked: boolean };
+  positions: { position_id: string; name: string; used: number; cap: number }[];
+  extra: { month: number; today: number; month_cap: number | null; lines: ExtraLine[] };
+}
+const EXTRA_LABEL: Record<string, string> = { A12: "Kiểm soát độc lập GPT (A02)", A14: "Art Director GPT (A14)", A13: "Tạo ảnh AI (Gemini/GPT)" };
+export async function aiCostView(c: PoolClient): Promise<AiCost> {
+  const MONTH = "date_trunc('month', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh'";
+  const TODAY = "date_trunc('day', now() at time zone 'Asia/Ho_Chi_Minh') at time zone 'Asia/Ho_Chi_Minh'";
+  const claudeMonth = Number((await c.query(`select coalesce(sum(cost_vnd),0)::float v from kmc.llm_calls where provider = 'anthropic' and created_at >= ${MONTH}`)).rows[0].v);
+  const cr = (await c.query("select value->'credits'->'anthropic_api' v from kmc.org_settings where key = 'resource_manager'")).rows[0]?.v ?? null;
+  const fx = (await c.query("select usd_vnd::float v from kmc.model_prices where provider = 'anthropic' and usd_vnd > 0 order by updated_at desc limit 1")).rows[0]?.v ?? null;
+  const creditUsd = cr?.linked_max_credits && Number(cr?.monthly_credit_usd) > 0 ? Number(cr.monthly_credit_usd) : null;
+  const rows = (await c.query(
+    `select agent_id, coalesce(sum(cost_vnd),0)::float as month, coalesce(sum(cost_vnd) filter (where created_at >= ${TODAY}),0)::float as today,
+            (count(*) filter (where created_at >= ${TODAY} and mode <> 'blocked'))::int calls_today
+       from kmc.llm_calls where provider <> 'anthropic' and created_at >= ${MONTH} group by agent_id`)).rows as { agent_id: string; month: number; today: number; calls_today: number }[];
+  // trần ngày còn hiệu lực = dòng CEO duyệt gần nhất (reserve_budget_v2 tự chép sang ngày mới)
+  const caps = Object.fromEntries((await c.query(
+    `select distinct on (scope) scope, limit_amount::float lim from kmc.budgets where scope = any($1) and approved_by is not null order by scope, period_start desc`,
+    [["A12", "A13", "A14", ...rows.map((r) => r.agent_id)].map((a) => `ai:agent:${a}:day`)])).rows.map((r) => [r.scope, Number(r.lim)]));
+  const monthCap = (await c.query(`select limit_amount::float lim from kmc.budgets where scope = $1 and approved_by is not null order by period_start desc limit 1`, [EXTRA_MONTH_SCOPE])).rows[0]?.lim ?? null;
+  const cs = await creativeSettings(c);
+  const imgOn = cs.enabled && cs.ai_generation ? cs.image_providers.filter((p) => p.enabled && p.model && p.price_vnd_per_image) : [];
+  const imgUsed = imgOn.length ? await imageUsageToday(c) : {};
+  const imgMaxes = imgOn.map((p) => providerDailyMax(p));
+  const keys = [...new Set(["A12", "A14", ...(imgOn.length ? ["A13"] : []), ...rows.map((r) => r.agent_id)])];
+  const lines: ExtraLine[] = keys.map((k) => {
+    const r = rows.find((x) => x.agent_id === k);
+    const isImg = k === "A13";
+    return { key: k, label: EXTRA_LABEL[k] ?? `${k} (ngoài gói)`, month: r?.month ?? 0, today: r?.today ?? 0, calls_today: r?.calls_today ?? 0,
+      // A13 dùng chung trần ngày với Claude Designer → với ảnh, giới hạn thật là số lượt/ngày
+      day_cap: isImg ? null : caps[`ai:agent:${k}:day`] ?? null,
+      img_today: isImg ? imgOn.reduce((n, p) => n + (imgUsed[p.id] ?? 0), 0) : null,
+      img_max: isImg && imgMaxes.length && imgMaxes.every((m) => m !== null) ? imgMaxes.reduce<number>((a, m) => a + (m ?? 0), 0) : null };
+  });
+  const posUsed = await positionCapUsage(c);
+  return {
+    claude: { month: claudeMonth, credit_usd: creditUsd, usd_vnd: fx, credit_vnd: creditUsd && fx ? creditUsd * fx : null, locked: !!cr?.credits_only_verified },
+    positions: POSITIONS.map((p) => { const u = posUsed.find((x) => x.position_id === p.id); return { position_id: p.id, name: p.name, used: u?.used ?? 0, cap: u?.cap ?? 0 }; }),
+    extra: { month: lines.reduce((s, l) => s + l.month, 0), today: lines.reduce((s, l) => s + l.today, 0), month_cap: monthCap === null ? null : Number(monthCap), lines },
+  };
+}
+
 /* ---------------- Hàng đợi việc cần điều hành ---------------- */
 export type ActionGroup = "ceo" | "sales" | "ai" | "notice";
 export type ActionLevel = "critical" | "warning" | "info";
@@ -64,7 +118,8 @@ export interface ActionInput {
   crm: CrmCare | null;
   leadsMonth: number | null; qualifiedMonth: number | null;
   money: { month: number; month_cap: number | null; day: number; day_cap: number | null };
-  team: { position_id: string; name: string; cost_month: number; month_cap_vnd: number; stuck_30d: number }[];
+  team: { position_id: string; name: string; stuck_30d: number }[];
+  ai: AiCost | null;
   wastePct: number | null;
   notices: { total: number; groups: NoticeGroup[] } | null;
   now?: Date;
@@ -98,11 +153,33 @@ export function buildActions(x: ActionInput): ActionItem[] {
   const dp = pctOf(x.money.day, x.money.day_cap);
   if (dp !== null && dp >= 80) out.push({ id: "ai-day", group: "ai", level: dp >= 100 ? "critical" : "warning", title: `Chi phí AI hôm nay đã dùng ${dp}% trần ngày`,
     detail: `${vi(Math.round(x.money.day))} đ / ${vi(Math.round(x.money.day_cap!))} đ`, owner: "CMO AI", due: null, href: "/analytics/cost", badge: dp >= 100 ? "Chạm trần" : "Gần trần" });
-  const over = x.team.filter((t) => t.month_cap_vnd > 0 && t.cost_month >= t.month_cap_vnd);
-  if (over.length) out.push({ id: "ai-positions", group: "ai", level: "warning",
-    title: `${over.map((t) => t.name).join(", ")} vượt hạn mức theo dõi tháng`,
-    detail: over.map((t) => `${t.name} ${pctOf(t.cost_month, t.month_cap_vnd)}%`).join(" · ") + " · hạn mức vị trí dùng để theo dõi, trần chi thật là ngân sách AI tháng",
-    owner: "CEO · CMO AI", due: null, href: "/team", badge: "Hạn mức" });
+  if (x.ai) {
+    const { claude, positions, extra } = x.ai;
+    // Phần có thể phát sinh tiền: trần tháng chung + trần ngày từng tác tử + lượt ảnh/ngày.
+    const ep = pctOf(extra.month, extra.month_cap);
+    if (extra.month_cap === null) out.push({ id: "ai-extra-nocap", group: "ai", level: "info", title: "Chưa có trần tháng cho chi phí AI ngoài gói",
+      detail: `GPT API, Gemini ảnh: đã dùng ${vi(Math.round(extra.month))} đ tháng này · hiện chỉ có trần ngày từng tác tử`, owner: "CEO", due: null, href: "/analytics/cost", badge: "Cần CEO" });
+    else if (ep !== null && ep >= 80) out.push({ id: "ai-extra-month", group: "ai", level: ep >= 100 ? "critical" : "warning", title: `Chi phí AI ngoài gói đã dùng ${ep}% trần tháng`,
+      detail: `${vi(Math.round(extra.month))} đ / ${vi(Math.round(extra.month_cap))} đ · hết trần thì GPT API và tạo ảnh tự dừng tới tháng sau`, owner: "CEO · CMO AI", due: null, href: "/analytics/cost", badge: ep >= 100 ? "Đã dừng" : "Gần trần" });
+    for (const l of extra.lines) {
+      const p = pctOf(l.today, l.day_cap);
+      if (p !== null && p >= 80) out.push({ id: `ai-extra-${l.key}`, group: "ai", level: p >= 100 ? "critical" : "warning", title: `${l.label}: đã dùng ${p}% trần ngày`,
+        detail: `${vi(Math.round(l.today))} đ / ${vi(Math.round(l.day_cap!))} đ hôm nay · có thể phát sinh tiền`, owner: "CMO AI", due: null, href: "/analytics/cost", badge: p >= 100 ? "Dừng hôm nay" : "Gần trần" });
+      if (l.img_max !== null && l.img_today !== null && l.img_max > 0 && l.img_today >= l.img_max) out.push({ id: `ai-extra-${l.key}-img`, group: "ai", level: "info", title: `${l.label}: hết ${vi(l.img_max)} lượt hôm nay`,
+        detail: "Ảnh mới dùng nền thật/nền phẳng tới 0 giờ", owner: "CMO AI", due: null, href: "/creative", badge: "Hết lượt" });
+    }
+    // Trong gói Claude: không phát sinh tiền, nhưng hết credits hoặc chạm trần vị trí thì việc bị dừng.
+    const cp = pctOf(claude.month, claude.credit_vnd);
+    if (cp !== null && cp >= 80) out.push({ id: "ai-credits", group: "ai", level: cp >= 100 ? "critical" : "warning", title: `Credits Claude trong gói đã dùng ~${cp}%`,
+      detail: `${vi(Math.round(claude.month))} đ ≈ ${claude.usd_vnd ? Math.round(claude.month / claude.usd_vnd) : "?"} / ${claude.credit_usd} USD · hết credits thì AI Claude dừng, không phát sinh tiền`, owner: "CMO AI", due: null, href: "/ai-resources", badge: "Trong gói" });
+    if (claude.credit_vnd !== null && !claude.locked) out.push({ id: "ai-credits-unlocked", group: "ai", level: "warning", title: "Chưa xác nhận tắt tự nạp tiền Anthropic API",
+      detail: "Khi tự nạp còn bật, dùng quá credits gói Max có thể phát sinh tiền", owner: "CEO", due: null, href: "/ai-resources", badge: "Cần CEO" });
+    const near = positions.map((t) => ({ ...t, p: pctOf(t.used, t.cap) })).filter((t) => t.p !== null && t.p >= 80);
+    if (near.length) out.push({ id: "ai-positions", group: "ai", level: near.some((t) => t.p! >= 100) ? "critical" : "warning",
+      title: `${near.map((t) => t.name).join(", ")} ${near.some((t) => t.p! >= 100) ? "chạm" : "gần"} trần vị trí tháng`,
+      detail: near.map((t) => `${t.name} ${t.p}%`).join(" · ") + " · chạm trần thì việc của vị trí bị chặn (credits Claude trong gói, không phát sinh tiền)",
+      owner: "CEO · CMO AI", due: null, href: "/team", badge: "Trần vị trí" });
+  }
   if (x.wastePct !== null && x.wastePct > 20) out.push({ id: "ai-waste", group: "ai", level: "warning", title: `${x.wastePct}% chi phí AI 30 ngày không ra kết quả`,
     detail: "Lượt lỗi + lượt tự kiểm tra trên tổng chi AI 30 ngày", owner: "Performance & QA", due: null, href: "/quality", badge: "Lãng phí" });
   const stuck = x.team.reduce((s, t) => s + t.stuck_30d, 0);

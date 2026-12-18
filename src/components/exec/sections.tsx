@@ -2,7 +2,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { CeoView } from "@/v3/ceo";
-import { fmtVndShort, type CrmCare, type GoalView } from "@/v3/executive";
+import { fmtVndShort, type AiCost, type CrmCare, type GoalView } from "@/v3/executive";
 import { fmtVnd, fmtDateTime } from "@/lib/util";
 import { SIGNAL_KIND } from "@/components/v3";
 import { positionOf } from "@/v3/positions";
@@ -32,10 +32,10 @@ function Kpi({ href, label, value, unit, tone = "", sub, bar, title }: { href?: 
 }
 
 /** Dải 6 KPI ưu tiên: kết quả kinh doanh trước, rồi việc điều hành và chi phí. */
-export function ExecutiveKpiStrip({ d, crm, isCeo }: { d: CeoView; crm: CrmCare | null; isCeo: boolean }) {
-  const s = d.stats, m = d.money;
+export function ExecutiveKpiStrip({ d, crm, ai, isCeo }: { d: CeoView; crm: CrmCare | null; ai: AiCost; isCeo: boolean }) {
+  const s = d.stats;
   const crmPct = crm ? pctOf(crm.late, crm.total) : null;
-  const costPct = pctOf(m.month, m.month_cap);
+  const extraPct = pctOf(ai.extra.month, ai.extra.month_cap), creditPct = pctOf(ai.claude.month, ai.claude.credit_vnd);
   const soonest = d.decisions.reduce<Date | null>((a, x) => (!a || new Date(x.expires_at) < a ? new Date(x.expires_at) : a), null);
   const hLeft = soonest ? Math.max(0, Math.round((soonest.getTime() - Date.now()) / 3600_000)) : null;
   return (
@@ -53,9 +53,10 @@ export function ExecutiveKpiStrip({ d, crm, isCeo }: { d: CeoView; crm: CrmCare 
         : <Kpi label="CRM · quá hạn chăm sóc" value="Không có quyền xem" tone="na" sub="Vai trò này không xem CRM" />}
       <Kpi href="/approvals" label={isCeo ? "Chờ CEO quyết định" : "Đề xuất chờ duyệt"} value={num(d.decisions_total)} tone={d.decisions_total > 0 ? "warn" : "ok"}
         sub={hLeft === null ? "Không có đề xuất chờ" : `Gần hạn nhất còn ${hLeft >= 48 ? `${Math.floor(hLeft / 24)} ngày` : `${hLeft} giờ`}`} />
-      {!m.tracked.month ? <Kpi href="/analytics/cost" label="Chi phí AI · tháng" value="Chưa xác định" tone="na" sub="Chưa có sổ ngân sách tháng này" /> : <Kpi href="/analytics/cost" label="Chi phí AI · tháng" value={fmtVndShort(m.month)} tone={costPct !== null && costPct >= 100 ? "bad" : ""}
-        bar={m.month_cap ? <Bar pct={costPct} tone="spend" label={`${costPct}% ngân sách AI tháng`} /> : undefined}
-        sub={m.month_cap ? `${costPct}% / ngân sách ${fmtVndShort(m.month_cap)}` : "Chưa có ngân sách được duyệt"} title={`${fmtVnd(m.month)} đã dùng (gồm phần đang giữ chỗ)`} />}
+      <Kpi href="/analytics/cost" label="AI phát sinh tiền · tháng" value={fmtVndShort(ai.extra.month)} tone={extraPct !== null && extraPct >= 100 ? "bad" : extraPct !== null && extraPct >= 80 ? "warn" : ""}
+        bar={ai.extra.month_cap ? <Bar pct={extraPct} tone="spend" label={`${extraPct}% trần tháng AI ngoài gói`} /> : undefined}
+        sub={ai.extra.month_cap ? `${extraPct}% / trần ${fmtVndShort(ai.extra.month_cap)}` : "Chưa có trần tháng"}
+        title={`GPT API + Gemini/API ảnh (có thể phát sinh tiền): ${fmtVnd(ai.extra.month)}. Claude dùng credits cố định của gói Max (${fmtVnd(ai.claude.month)}${creditPct === null ? "" : `, ~${creditPct}% credits`} tháng này), không phát sinh tiền.`} />
     </section>
   );
 }
@@ -136,15 +137,23 @@ export function MarketSignals({ items }: { items: CeoView["opportunities"] }) {
 }
 
 /** Hiệu quả & ngân sách AI: chỉ số chính + vị trí cần chú ý; bảng đủ 7 vị trí và chi phí đơn vị trong ngăn chi tiết. */
-export function AIResourceSummary({ d, wastePct }: { d: CeoView; wastePct: number | null }) {
+export function AIResourceSummary({ d, ai, wastePct }: { d: CeoView; ai: AiCost; wastePct: number | null }) {
   const un = d.money.units;
-  const rows = d.team.map((t) => ({ ...t, pct: pctOf(t.cost_month, t.month_cap_vnd) })).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
-  const over = rows.filter((t) => t.pct !== null && t.pct >= 100).length;
+  const pos = ai.positions.map((t) => ({ ...t, pct: pctOf(t.used, t.cap) })).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+  const top = pos[0];
   const stuck = d.team.reduce((s, t) => s + t.stuck_30d, 0);
+  const creditPct = pctOf(ai.claude.month, ai.claude.credit_vnd);
+  const usd = (v: number) => (ai.claude.usd_vnd ? `≈ ${Math.round(v / ai.claude.usd_vnd)} USD` : "");
   const pctLabel = (p: number | null) => (p === null ? "Không đặt" : `${p}%`);
+  const dayCell = (l: AiCost["extra"]["lines"][number]) => {
+    if (l.img_max !== null) { const p = pctOf(l.img_today ?? 0, l.img_max); return <span className="ex-cap"><Bar pct={p} tone="spend" label={`${l.img_today}/${l.img_max} lượt ảnh hôm nay`} /><span className={`pc ${p !== null && p >= 100 ? "bad" : ""}`}>{l.img_today}/{l.img_max} lượt</span></span>; }
+    const p = pctOf(l.today, l.day_cap);
+    return l.day_cap === null ? <span className="muted">Không đặt trần ngày</span>
+      : <span className="ex-cap" title={`${fmtVnd(l.today)} / ${fmtVnd(l.day_cap)} hôm nay`}><Bar pct={p} tone="spend" label={`${pctLabel(p)} trần ngày`} /><span className={`pc ${p !== null && p >= 100 ? "bad" : ""}`}>{pctLabel(p)}</span></span>;
+  };
   return (
     <section className="ex-panel ex-ai" aria-labelledby="ex-ai-h">
-      <div className="ex-phead"><h2 id="ex-ai-h">Hiệu quả & ngân sách AI</h2><span className="ex-hint">chi tháng · tỷ lệ 30 ngày</span><Link href="/team" className="ex-more">Đội AI ›</Link></div>
+      <div className="ex-phead"><h2 id="ex-ai-h">Hiệu quả & chi phí AI</h2><span className="ex-hint">tháng này · tỷ lệ 30 ngày</span><Link href="/ai-resources" className="ex-more">Nguồn lực AI ›</Link></div>
       <div className="ex-ai-stats">
         <div><span>Việc xong hôm nay</span><b>{num(d.today_count)}</b></div>
         <div title="30 ngày: chi phí lượt lỗi + lượt tự kiểm tra / tổng chi AI"><span>Không ra kết quả</span><b className={wastePct !== null && wastePct > 20 ? "warn" : ""}>{wastePct === null ? "N/A" : `${wastePct}%`}</b></div>
@@ -152,37 +161,51 @@ export function AIResourceSummary({ d, wastePct }: { d: CeoView; wastePct: numbe
         <div title="30 ngày: việc AI thất bại hoặc bị chặn"><span>Việc đang vướng</span><b className={stuck > 0 ? "warn" : ""}>{num(stuck)}</b></div>
       </div>
       <table className="ex-ai-rows">
-        <caption className="sr-only">Chi phí AI tháng theo vị trí, sắp theo % hạn mức</caption>
-        <thead><tr><th>Vị trí</th><th className="num">Chi tháng</th><th>Hạn mức theo dõi</th></tr></thead>
-        <tbody>{rows.slice(0, 5).map((t) => (
-          <tr key={t.position_id}>
-            <td><Link href={`/team#${t.position_id}`}>{t.name}</Link></td>
-            <td className="num">{fmtVnd(t.cost_month)}</td>
-            <td><span className="ex-cap"><Bar pct={t.pct} tone="spend" label={`${pctLabel(t.pct)} hạn mức`} /><span className={`pc ${t.pct !== null && t.pct >= 100 ? "bad" : ""}`}>{pctLabel(t.pct)}</span></span></td>
-          </tr>
+        <caption className="sr-only">Chi phí AI tháng: phần có thể phát sinh tiền và phần trong gói Claude Max</caption>
+        <thead><tr><th>Có thể phát sinh tiền</th><th className="num">Tháng</th><th>Hôm nay / trần ngày</th></tr></thead>
+        <tbody>{ai.extra.lines.map((l) => (
+          <tr key={l.key}><td>{l.label}</td><td className="num">{fmtVnd(l.month)}</td><td>{dayCell(l)}</td></tr>
         ))}</tbody>
+        <tbody className="ex-ai-in">
+          <tr><th scope="rowgroup" colSpan={3}>Trong gói Claude Max · không phát sinh tiền</th></tr>
+          <tr><td title={ai.claude.locked ? "Auto-reload đã tắt: hết credits thì AI Claude dừng, không tính thêm tiền" : "Chưa xác nhận tắt auto-reload"}>Credits API {ai.claude.credit_usd ?? "?"} USD</td><td className="num">{fmtVnd(ai.claude.month)}</td>
+            <td><span className="ex-cap"><Bar pct={creditPct} tone="spend" label={`${pctLabel(creditPct)} credits`} /><span className={`pc ${creditPct !== null && creditPct >= 100 ? "bad" : ""}`}>{creditPct === null ? "N/A" : `~${creditPct}%`}</span></span></td></tr>
+          {top && <tr><td><Link href={`/team#${top.position_id}`}>{top.name}</Link> <span className="muted">(cao nhất)</span></td><td className="num">{fmtVnd(top.used)}</td>
+            <td><span className="ex-cap"><Bar pct={top.pct} tone="spend" label={`${pctLabel(top.pct)} trần vị trí`} /><span className={`pc ${top.pct !== null && top.pct >= 100 ? "bad" : ""}`}>{pctLabel(top.pct)}</span></span></td></tr>}
+        </tbody>
       </table>
       <div className="ex-pfoot">
-        <span>{over ? `${over} vị trí vượt hạn mức theo dõi (không chặn chi; trần thật là ngân sách tháng)` : "Các vị trí trong hạn mức theo dõi"}</span>
-        <ExecDrawer trigger={<>Xem đủ {d.team.length} vị trí ›</>} title="Nhân sự AI và chi phí" kicker="Nguồn lực AI">
+        <span>{ai.extra.month_cap ? `Ngoài gói: ${fmtVnd(ai.extra.month)} / trần ${fmtVnd(ai.extra.month_cap)}` : "Ngoài gói: chưa có trần tháng, chỉ trần ngày"}</span>
+        <ExecDrawer trigger={<>Chi tiết chi phí ›</>} title="Chi phí AI: ngoài gói và trong gói" kicker="Nguồn lực AI">
+          <h3 className="ex-h3">Có thể phát sinh tiền (GPT API, Gemini/API ảnh)</h3>
           <div className="table-wrap"><table>
-            <thead><tr><th>Vị trí</th><th className="num">Việc xong (30 ngày)</th><th className="num">Đang vướng</th><th className="num">Chi tháng</th><th className="num">Hạn mức</th></tr></thead>
-            <tbody>{rows.map((t) => (
-              <tr key={t.position_id}><td><Link href={`/team#${t.position_id}`}><b>{t.name}</b></Link></td><td className="num">{t.done_30d}</td><td className="num">{t.stuck_30d}</td><td className="num">{fmtVnd(t.cost_month)}</td>
-                <td className="num">{t.month_cap_vnd > 0 ? `${pctLabel(t.pct)} / ${fmtVnd(t.month_cap_vnd)}` : "Không đặt"}</td></tr>
+            <thead><tr><th>Tác tử</th><th className="num">Tháng</th><th className="num">Hôm nay</th><th className="num">Trần ngày</th></tr></thead>
+            <tbody>{ai.extra.lines.map((l) => (
+              <tr key={l.key}><td><b>{l.label}</b></td><td className="num">{fmtVnd(l.month)}</td><td className="num">{fmtVnd(l.today)}{l.img_today !== null ? ` · ${l.img_today} lượt ảnh` : ""}</td>
+                <td className="num">{l.img_max !== null ? `${l.img_max} lượt ảnh` : l.day_cap === null ? "Không đặt" : fmtVnd(l.day_cap)}</td></tr>
             ))}</tbody>
           </table></div>
-          <h3 className="ex-h3">Chi phí trên mỗi kết quả (30 ngày)</h3>
+          <p className="ex-note">Trần tháng ngoài gói: {ai.extra.month_cap ? fmtVnd(ai.extra.month_cap) : "chưa đặt (hết trần sẽ tự dừng GPT API và tạo ảnh khi CEO duyệt mức)"}.</p>
+          <h3 className="ex-h3">Trong gói Claude Max (credits {ai.claude.credit_usd ?? "?"} USD, {ai.claude.locked ? "đã tắt tự nạp" : "chưa xác nhận tắt tự nạp"})</h3>
+          <dl className="ex-dl">
+            <dt>Đã dùng tháng này</dt><dd>{fmtVnd(ai.claude.month)} {usd(ai.claude.month)}{creditPct !== null ? ` · ~${creditPct}% credits` : ""}</dd>
+          </dl>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Vị trí</th><th className="num">Việc xong (30 ngày)</th><th className="num">Đang vướng</th><th className="num">Chi tháng tính trần</th><th className="num">Trần vị trí</th></tr></thead>
+            <tbody>{pos.map((t) => { const tm = d.team.find((x) => x.position_id === t.position_id); return (
+              <tr key={t.position_id}><td><Link href={`/team#${t.position_id}`}><b>{t.name}</b></Link></td><td className="num">{tm?.done_30d ?? "N/A"}</td><td className="num">{tm?.stuck_30d ?? "N/A"}</td><td className="num">{fmtVnd(t.used)}</td>
+                <td className="num">{t.cap > 0 ? `${pctLabel(t.pct)} / ${fmtVnd(t.cap)}` : "Không đặt"}</td></tr>); })}</tbody>
+          </table></div>
+          <p className="ex-note">Chi tháng tính trần = đúng số cổng chặn dùng, không tính việc tự đánh giá (đề thi, chấm, benchmark có trần riêng). Chạm trần thì việc của vị trí bị chặn; đây là chia credits Claude, không phải tiền phát sinh.</p>
+          <h3 className="ex-h3">Chi phí trên mỗi kết quả (30 ngày, mọi nguồn)</h3>
           <dl className="ex-dl">
             <dt>Tổng chi AI 30 ngày</dt><dd>{fmtVnd(un.total)}</dd>
             <dt>Mỗi lead đủ điều kiện</dt><dd>{un.per_qualified_lead === null ? "N/A (chưa có lead đủ điều kiện)" : fmtVnd(un.per_qualified_lead)}</dd>
             <dt>Mỗi bài đã đăng</dt><dd>{un.per_article === null ? "N/A" : fmtVnd(un.per_article)}</dd>
             <dt>Mỗi việc hoàn thành</dt><dd>{un.per_task === null ? "N/A" : fmtVnd(un.per_task)}</dd>
             <dt>Không ra kết quả</dt><dd>{wastePct === null ? "N/A" : `${wastePct}% (lỗi ${fmtVnd(un.waste)} + tự kiểm tra ${fmtVnd(un.evals)})`}</dd>
-            <dt>Hôm nay</dt><dd>{d.money.tracked.day ? `${fmtVnd(d.money.day)}${d.money.day_cap ? ` / trần ngày ${fmtVnd(d.money.day_cap)}` : ""}` : "Chưa xác định (chưa có sổ ngân sách ngày)"}</dd>
           </dl>
-          <p className="ex-note">Hạn mức vị trí là mức theo dõi do CEO đặt ở Nhân sự AI; trần chi thật là ngân sách AI ngày/tháng. Kết quả kinh doanh xem ở dải KPI phía trên.</p>
-          <div className="ex-drawer-acts"><Link className="btn small" href="/team">Mở Nhân sự AI</Link><Link className="btn small" href="/analytics/cost">Ngân sách & chi phí</Link></div>
+          <div className="ex-drawer-acts"><Link className="btn small" href="/ai-resources">Nguồn lực AI</Link><Link className="btn small" href="/team">Nhân sự AI</Link><Link className="btn small" href="/analytics/cost">Ngân sách & chi phí</Link></div>
         </ExecDrawer>
       </div>
     </section>

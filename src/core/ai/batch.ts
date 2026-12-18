@@ -1,7 +1,7 @@
 import { withOrg, withSystem } from "@/lib/db";
 import { redactSecretsInText } from "@/lib/audit";
 import { costVnd, parseProviderResponse, usageOf, providerHeaders, providerUrl, keyEnvFor } from "./gateway";
-import { checkBudgetAlerts } from "./budget";
+import { checkBudgetAlerts, extraMonthScopes } from "./budget";
 
 /** Batch API processor (Anthropic Message Batches / OpenAI Batch). Non-urgent requests are collected, submitted together,
  *  polled, then written into the result cache so the waiting task finishes with a cache hit on its next run. */
@@ -45,7 +45,7 @@ async function submitPending(orgId: string): Promise<number> {
       let reservationId: string;
       try {
         await c.query("savepoint reserve");
-        reservationId = (await c.query("select kmc.reserve_budget_v2($1, '{}', $2, null) id", [["ai:day", "ai:month", ...agents], Math.ceil(est)])).rows[0].id;
+        reservationId = (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) id", [["ai:day", "ai:month", ...agents], extraMonthScopes(g.provider), Math.ceil(est)])).rows[0].id;
         await c.query("release savepoint reserve");
       } catch (e) {
         await c.query("rollback to savepoint reserve");
