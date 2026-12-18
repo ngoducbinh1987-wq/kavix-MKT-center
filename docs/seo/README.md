@@ -31,7 +31,8 @@ Tài khoản WordPress `kmc-ai` (ID 8) đã nâng từ Author lên **Editor** ng
 2. Cài plugin 0.6.0: `https://kavix-mkt-center.vercel.app/downloads/kavix-kmc-webhook-0.6.0.zip` (đè 0.5.0, giữ cài đặt cũ).
 3. Áp migration `db/migrations/0120_web_admin.sql` (bảng `web_changes`, cờ `web_admin` mode on, 15 lần/ngày).
 4. Kiểm tra: `GET https://kavix.vn/wp-json/kmc/v1/site` bằng tài khoản kmc-ai phải trả JSON. A01 chạy `xem_website_chi_tiet` phải ra điểm.
-5. GTM `GTM-M5BVGFMQ`:
+5. Đo chuyển đổi (0.6.1, 18/12): plugin gọi thẳng `gtag('event','generate_lead')` (gửi form 483/640/641/86 thành công) và `gtag('event','contact',{method:phone|zalo})`. Google tag trong GTM xử lý được lệnh gtag (đã thử trên trang thật). GA4 → Quản trị → Sự kiện quan trọng: `generate_lead`, `contact`. Không cần sửa GTM. Tài khoản Google trên Chrome của CEO chưa có quyền vào GTM-M5BVGFMQ.
+6. (Chỉ khi có quyền GTM) GTM `GTM-M5BVGFMQ`, KHÔNG thêm thẻ GA4 cho cùng sự kiện (sẽ đếm trùng):
    - Trigger Custom Event `kavix_lead` → thẻ sự kiện GA4 `generate_lead`, đánh dấu Key event.
    - Trigger `kavix_contact` → thẻ `contact` (tham số `kavix_channel` = phone/zalo).
    - Nhập chuyển đổi GA4 vào Google Ads.
@@ -43,6 +44,7 @@ Tài khoản WordPress `kmc-ai` (ID 8) đã nâng từ Author lên **Editor** ng
   - `wp user set-role kmc-ai author`.
 - Hoàn tác từng thay đổi: `hoan_tac_web` hoặc đọc cột `before` trong `kmc.web_changes`.
 - Gỡ 301: `DELETE /wp-json/kmc/v1/redirects/{id}`, hoặc tắt plugin (mọi 301 của plugin ngừng ngay).
+- Gỡ schema Product F120: `wp post meta delete 1571 rank_math_schema_Product`.
 - DB: `db/rollback/0120_down.sql` (xóa sổ, nên xuất bảng trước). Plugin: cài lại 0.5.0.
 
 ## 6. Bản đồ từ khóa (Google Keyword Planner, tài khoản KAVIX, VN, tiếng Việt, 12/2025–11/2026, lượt/tháng TB)
@@ -87,3 +89,8 @@ Số liệu đọc trực tiếp từ DB WordPress ngày 18/12. Mỗi mục: sao
 **Cần CEO quyết:**
 12. /bao-gia-cap-tin-hieu-chong-chay/ (1950) đang để noindex. Nếu là trang chỉ dành cho quảng cáo thì giữ noindex (tránh trùng F120). Nếu muốn lên Google thì bỏ noindex và đổi nội dung cho khác F120.
 13. Trang lạc chủ đề (/he-thong-cap-quang/, /tu-thiet-bi-ha-tang/): giữ nguyên.
+
+### Đã làm 18/12 (CEO duyệt 08:31; mục 5 đổi theo CEO chọn 09:37)
+- 301: /ve-chung-toi/→/gioi-thieu-kavix/, /trang-chu/→/, /he-thong-cap-dong/→/he-thong-cap-dong-2/, /san-pham/ (trang shop, 0 sản phẩm)→F120, /cap-chong-chay-la-gi/ (605)→bài 2000 (bài 2000 đầy đủ nhất nên giữ làm bài chính; 742 giữ cho "tiêu chuẩn").
+- 4 link nội bộ tới 605 đổi sang 2000. SEO meta + schema Product F120. Từ khóa chính 841, 742, 2000, 6 bài KMC. Tất cả ghi trong `kmc.web_changes` (actor `claude:thread-seo-kavix`).
+- Còn: ẩn 5 URL đã 301 khỏi sitemap Rank Math.
