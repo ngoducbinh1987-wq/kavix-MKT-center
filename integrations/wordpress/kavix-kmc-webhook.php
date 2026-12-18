@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: KAVIX → AI Marketing Center (webhook form)
- * Description: Gửi bản sao các form CF7 "Nhận báo giá KAVIX" (483), "Đăng ký làm đại lý" (640), "Đăng ký dự án" (641), "Liên hệ" (86) sang KAVIX AI Marketing Center qua webhook có ký HMAC. Từ 0.6.0: API quản trị SEO cho A01 (đọc toàn site, sửa tiêu đề/mô tả Rank Math, chuyển hướng 301 có hoàn tác) và sự kiện đo chuyển đổi cho GTM.
- * Version: 0.6.0
+ * Description: Gửi bản sao các form CF7 "Nhận báo giá KAVIX" (483), "Đăng ký làm đại lý" (640), "Đăng ký dự án" (641), "Liên hệ" (86) sang KAVIX AI Marketing Center qua webhook có ký HMAC. Từ 0.6.0: API quản trị SEO cho A01 (đọc toàn site, sửa tiêu đề/mô tả Rank Math, chuyển hướng 301 có hoàn tác) và sự kiện đo chuyển đổi (dataLayer cho GTM + GA4 trực tiếp qua gtag từ 0.6.1).
+ * Version: 0.6.1
  * Author: KAVIX
  *
  * Cấu hình: Cài đặt → KAVIX Webhook (URL + khóa bí mật, khóa lưu ở wp_options, autoload=no, không hiển thị lại).
@@ -292,11 +292,14 @@ add_action('template_redirect', function () {
     if ($hit && $hit['from'] === $path) { wp_safe_redirect($hit['to'], 301, 'KAVIX KMC'); exit; }
 }, 1);
 
-// Sự kiện cho GTM (đo chuyển đổi GA4/Google Ads): gửi form thành công, bấm gọi, bấm Zalo. GTM cần trigger Custom Event "kavix_lead" / "kavix_contact".
+// Đo chuyển đổi: gửi form thành công, bấm gọi, bấm Zalo.
+// - dataLayer: kavix_lead / kavix_contact (nếu sau này có quyền GTM thì dùng trigger Custom Event; KHÔNG thêm thẻ GA4 cho 2 sự kiện này trong GTM, sẽ đếm trùng).
+// - GA4 trực tiếp (0.6.1, 18/12/2026): gtag('event','generate_lead'|'contact') — Google tag trong GTM của kavix.vn xử lý lệnh gtag
+//   (đã thử trên trang thật: lệnh gtag tới G-51SKK4097V). generate_lead và contact được đánh dấu "sự kiện quan trọng" trong GA4.
 add_action('wp_footer', function () {
     $forms = wp_json_encode(array_map('strval', array_keys(KAVIX_KMC_FORMS)));
-    echo "<script>(function(){var d=window.dataLayer=window.dataLayer||[];"
-        . "document.addEventListener('wpcf7mailsent',function(ev){try{var id=String(ev.detail&&ev.detail.contactFormId);if(" . $forms . ".indexOf(id)>-1){d.push({event:'kavix_lead',kavix_form_id:id,kavix_page:location.pathname});}}catch(e){}},false);"
+    echo "<script>(function(){var d=window.dataLayer=window.dataLayer||[];function g(n,p){try{if(typeof window.gtag==='function'){window.gtag('event',n,p);}}catch(e){}}"
+        . "document.addEventListener('wpcf7mailsent',function(ev){try{var id=String(ev.detail&&ev.detail.contactFormId);if(" . $forms . ".indexOf(id)>-1){d.push({event:'kavix_lead',kavix_form_id:id,kavix_page:location.pathname});g('generate_lead',{form_id:id,page_path:location.pathname});}}catch(e){}},false);"
         . "document.addEventListener('click',function(ev){try{var a=ev.target.closest&&ev.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href')||'';"
-        . "var k=h.indexOf('tel:')===0?'phone':(/zalo\\.me|chat\\.zalo/i.test(h)?'zalo':'');if(k){d.push({event:'kavix_contact',kavix_channel:k,kavix_page:location.pathname});}}catch(e){}},true);})();</script>\n";
+        . "var k=h.indexOf('tel:')===0?'phone':(/zalo\\.me|chat\\.zalo/i.test(h)?'zalo':'');if(k){d.push({event:'kavix_contact',kavix_channel:k,kavix_page:location.pathname});g('contact',{method:k,page_path:location.pathname});}}catch(e){}},true);})();</script>\n";
 }, 98);

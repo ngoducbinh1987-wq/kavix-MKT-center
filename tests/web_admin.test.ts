@@ -121,6 +121,10 @@ describe("công cụ web của A01", () => {
     expect((await call(t.rootId, ev, "sua_seo_trang", { id: 1571, mo_ta: "Mô tả mới", ly_do: "thử dừng" })).tu_choi).toMatch(/dừng khẩn cấp/);
     expect(typeof (await call(t.rootId, ev, "xem_website_chi_tiet", {})).diem).toBe("number");
     await asDefiner((c) => c.query("update kmc.control_flags set active = false where scope = 'channel:wordpress'"));
+    // Sửa tay (người khác) không ăn vào hạn mức của A01
+    await asDefiner((c) => c.query(`update kmc.org_settings set value = '{"mode":"on","auto_per_day":3}' where key = 'web_admin'`));
+    await asDefiner((c) => c.query(`insert into kmc.web_changes (org_id, kind, reason, status, actor) select $1, 'seo_meta', 'sửa tay theo danh sách', 'applied', 'claude:thread' from generate_series(1,5)`, [org]));
+    expect((await call(t.rootId, ev, "sua_seo_trang", { id: 1571, mo_ta: "Mô tả mới", ly_do: "thử hạn mức riêng" })).da_sua).toBe(true);
     await asDefiner((c) => c.query(`update kmc.org_settings set value = '{"mode":"on","auto_per_day":0}' where key = 'web_admin'`));
     expect((await call(t.rootId, ev, "sua_seo_trang", { id: 1571, mo_ta: "Mô tả mới", ly_do: "thử giới hạn" })).tu_choi).toMatch(/\d+\/0 lần/);
     await asDefiner((c) => c.query(`update kmc.org_settings set value = '{"mode":"off","auto_per_day":15}' where key = 'web_admin'`));

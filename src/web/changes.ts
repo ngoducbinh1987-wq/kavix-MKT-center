@@ -30,8 +30,9 @@ export async function writeBlocked(c: PoolClient, ctx: WebCtx, auto: boolean): P
   if (!(ctx.cfg ?? wpAdminConfig())) return "Máy chủ chưa có tài khoản WordPress kmc-ai (WP_PRODUCTION_URL/USER/APP_PASSWORD)";
   if (auto) {
     const n = Number((await c.query(
+      // Chỉ đếm lần sửa tự động của chính tác nhân này (18/12: sửa tay theo danh sách CEO duyệt không được ăn vào hạn mức của A01).
       `select count(*) n from kmc.web_changes where status in ('applied','rolled_back') and approval_id is null and rollback_of is null
-         and (created_at at time zone 'Asia/Ho_Chi_Minh')::date = (now() at time zone 'Asia/Ho_Chi_Minh')::date`)).rows[0].n);
+         and actor = $1 and (created_at at time zone 'Asia/Ho_Chi_Minh')::date = (now() at time zone 'Asia/Ho_Chi_Minh')::date`, [ctx.actor])).rows[0].n);
     if (n >= s.auto_per_day) return `Đã sửa tự động ${n}/${s.auto_per_day} lần hôm nay — phần còn lại để mai hoặc xin CEO duyệt`;
   }
   return null;
