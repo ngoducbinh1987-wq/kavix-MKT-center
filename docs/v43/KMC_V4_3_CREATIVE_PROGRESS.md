@@ -45,3 +45,8 @@ Cập nhật: 16/12/2026. Branch `claude/project-thread-pwvp65`. KHÔNG deploy, 
 ## P13 (18/12) — A01 điều phối ảnh + ảnh không gắn mã
 - `src/creative/a01.ts`: anh_tao (startDesign → A14 → gắn bài nếu APPROVED), anh_thu_vien (searchLibrary), anh_xem (thiết kế + trần ngày A13/A14). Nối vào `toolsFor` (src/v4/a01_api.ts).
 - validateDesign: ảnh chung chỉ tiêu đề (D43-20).
+- 18/12 14:02: PR #78 gộp (dev c887a2e).
+
+## P14 (18/12) — kế hoạch sáng tạo tuần + Học Creative
+- `src/creative/plan.ts` (proposePlan/decidePlan/creativePlanTick/creativeLearningTick/needsWeeklyPlan), công cụ A01 `ke_hoach_sang_tao`, thẻ "Kế hoạch sáng tạo tuần" ở tab Tổng quan /creative, sự kiện `E-KE-HOACH-SANG-TAO`, 2 bước tick. D43-22, D43-23.
+- Nghẽn còn lại: 0 ảnh gốc sản phẩm (product_references) — chủ đề có mã SP sẽ dựng ảnh không có sản phẩm cho tới khi có ảnh gốc.

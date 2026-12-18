@@ -27,6 +27,7 @@ export const PAPERCLIP_EVENTS: Record<string, { sop: string[]; tieu_de: string; 
   "E-QC-BAT-THUONG": { sop: ["SOP-03", "SOP-04"], tieu_de: "Quảng cáo bất thường", dieu_kien: "chi ≥ 50.000 đ/7 ngày không lead/hội thoại, hoặc quảng cáo bị từ chối" },
   "E-TIN-HIEU-MOI": { sop: ["SOP-05", "SOP-10"], tieu_de: "Tín hiệu thị trường mới", dieu_kien: "market_signals mới, độ tin cậy ≥ trung bình" },
   "E-LOI-WORKFLOW": { sop: ["SOP-08"], tieu_de: "Workflow n8n lỗi", dieu_kien: "N00 nhận lỗi" },
+  "E-KE-HOACH-SANG-TAO": { sop: ["SOP-09"], tieu_de: "Lập kế hoạch sáng tạo tuần (ảnh + video)", dieu_kien: "thứ Hai ≥ 08:00, Creative Studio bật, chưa có kế hoạch tuần (src/creative/plan.ts)" },
 };
 
 export const TRIGGERS: Record<string, Trigger> = {

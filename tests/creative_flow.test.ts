@@ -282,3 +282,58 @@ describe("V4.3 P13 (CEO 18/12 'Làm cả hai'): công cụ A01 + ảnh không g�
     expect(Array.isArray(await t.anh_thu_vien.run({ cau: "ảnh F120 đã duyệt" }))).toBe(true);
   });
 });
+
+describe("V4.3 P14 (CEO 18/12 'Làm cả hai'): kế hoạch sáng tạo tuần + Học Creative", () => {
+  const MON = new Date("2026-12-21T01:30:00Z");   // thứ Hai 08:30 giờ VN
+  it("tuần ISO + nhắc A01 thứ Hai; đề xuất → duyệt → video vào lịch → ảnh dựng theo ngày", async () => {
+    const P = await import("@/creative/plan");
+    const { mockReviewFrom: mr } = await import("@/creative/review");
+    const { loadPlan } = await import("@/video/auto");
+    expect(P.isoWeek(MON)).toEqual({ week: "2026-W52", monday: "2026-12-21", sunday: "2026-12-27" });
+    expect(P.isoWeek(new Date("2026-12-27T16:30:00Z")).week).toBe("2026-W52");   // CN 23:30 VN
+    expect(P.isoWeek(new Date("2026-12-27T17:30:00Z")).week).toBe("2026-W53");   // thứ Hai 28/12 00:30 VN (2026 có 53 tuần)
+    expect(await withOrg(ctx(), (c) => P.needsWeeklyPlan(c, MON))).toBe("2026-W52");
+    expect(await withOrg(ctx(), (c) => P.needsWeeklyPlan(c, new Date("2026-12-21T00:30:00Z")))).toBeNull();   // 07:30 VN chưa đến giờ
+    const topics = [
+      { tru: "nha_may", chu_de: "Một ngày ở dây chuyền bọc cách điện", goc: "Hậu trường: mỗi công đoạn để làm gì cho hệ thống báo cháy", ngay: "2026-12-22", video_template: "factory" },
+      { tru: "an_toan", chu_de: "Vì sao cáp báo cháy phải chịu lửa", goc: "Câu chuyện thoát hiểm: tín hiệu còn chạy khi lửa bùng", ngay: "2026-12-24" },
+    ];
+    await expect(withOrg(ctx(), (c) => P.proposePlan(c, org, "agent:A01", [{ ...topics[0], ngay: "2026-12-30" }], MON))).rejects.toThrow(/trong tuần/);
+    await expect(withOrg(ctx(), (c) => P.proposePlan(c, org, "agent:A01", [{ ...topics[0], tru: "khac" }], MON))).rejects.toThrow(/trụ/);
+    const p = await withOrg(ctx(), (c) => P.proposePlan(c, org, "agent:A01", topics, MON));
+    expect(p.status).toBe("proposal");
+    expect(await withOrg(ctx(), (c) => P.needsWeeklyPlan(c, MON))).toBeNull();
+    await expect(withOrg(ctx(), (c) => P.decidePlan(c, org, "agent:A01", "2026-W52", true))).rejects.toThrow(/AI không được duyệt/);
+    const ok = await withOrg(ctx(), (c) => P.decidePlan(c, org, actor, "2026-W52", true, "ok"));
+    expect(ok.status).toBe("approved");
+    expect(ok.topics[0].video?.brief_id).toBeTruthy();
+    expect(ok.topics[1].video).toBeNull();
+    const vp = await withOrg(ctx(), loadPlan);
+    expect(vp.some((b) => b.id === ok.topics[0].video?.brief_id && b.date === "2026-12-22")).toBe(true);
+    await expect(withOrg(ctx(), (c) => P.proposePlan(c, org, "agent:A01", topics, MON))).rejects.toThrow(/đã được duyệt/);
+    // Thứ Hai: chỉ chủ đề ngày 22 (≤ ngày mai) được dựng ảnh; chủ đề 24 chờ.
+    expect(await P.creativePlanTick(org, MON, { mock: (ch) => mr(ch, [], HIGH) })).toBe(1);
+    expect(await P.creativePlanTick(org, MON, { mock: (ch) => mr(ch, [], HIGH) })).toBe(0);
+    const after = (await withOrg(ctx(), P.loadPlans)).find((x) => x.week === "2026-W52")!;
+    expect(after.topics[0].image.status).toBe("xong");
+    expect(after.topics[0].image.doc_id).toBeTruthy();
+    expect(after.topics[1].image.status).toBe("cho");
+  });
+  it("Học Creative: cờ tắt → không chạy; bật → 1 lần/tuần vào thứ Hai", async () => {
+    const P = await import("@/creative/plan");
+    expect(await withOrg(ctx(), (c) => P.creativeLearningTick(c, org, MON))).toBe(0);
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "learning", true));
+    expect(await withOrg(ctx(), (c) => P.creativeLearningTick(c, org, new Date("2026-12-22T03:00:00Z")))).toBe(0);   // thứ Ba
+    expect(await withOrg(ctx(), (c) => P.creativeLearningTick(c, org, MON))).toBe(1);
+    expect(await withOrg(ctx(), (c) => P.creativeLearningTick(c, org, MON))).toBe(0);
+    await withOrg(ctx(), (c) => setFlag(c, org, actor, "learning", false));
+  });
+  it("A01: ke_hoach_sang_tao đọc dữ liệu (trụ, kho ảnh, kế hoạch gần đây)", async () => {
+    const { creativeToolsForTest } = await import("@/creative/a01");
+    const t = Object.fromEntries(creativeToolsForTest(org).map((x) => [x.name, x]));
+    const r = await t.ke_hoach_sang_tao.run({}) as Record<string, unknown>;
+    expect(Object.keys(r.tru as object)).toEqual(["an_toan", "nha_may", "cong_trinh"]);
+    expect(Array.isArray(r.kho_anh_that)).toBe(true);
+    expect((r.ke_hoach_gan_day as unknown[]).length).toBeGreaterThan(0);
+  });
+});

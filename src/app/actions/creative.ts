@@ -14,6 +14,7 @@ import { inspectImage, normalizeOriginal, autoMask, dhash } from "@/creative/ima
 import { putBytes, getBytes } from "@/creative/storage";
 import { proposeBacklog, previewBatch, stageBatch, confirmStagedBatch, type BatchItem } from "@/creative/backlog";
 import { proposePlaybook, decidePlaybook, syncPerformance } from "@/creative/learning";
+import { decidePlan } from "@/creative/plan";
 
 const BACK = "/creative";
 const back = (tab: string, extra = "") => `${BACK}?tab=${tab}${extra}`;
@@ -409,5 +410,17 @@ export async function editAssetAction(f: FormData) {
     const asset = uuid(str(f, "asset", 40));
     const r = await docFromAsset({ orgId: u.orgId, actor: actorOf(u), role: "kmc_web" }, asset, { headline: str(f, "headline", 140) || null });
     return { msg: "Đã mở ảnh trong trình chỉnh sửa (ảnh gốc giữ nguyên)", to: back("edit", `&doc=${r.doc_id}`) };
+  }, u);
+}
+
+/** Kế hoạch sáng tạo tuần (V4.3 P14): người duyệt/loại bản A01 đề xuất. */
+export async function decideCreativePlanAction(f: FormData) {
+  const u = await requireAction("knowledge.approve");
+  return runAction(back("overview"), async () => {
+    const week = str(f, "week", 10);
+    if (!/^\d{4}-W\d{2}$/.test(week)) throw new AppError("BAD_WEEK", "Tuần không hợp lệ");
+    const approve = str(f, "decision", 10) === "approve";
+    const p = await db(u, (c) => decidePlan(c, u.orgId, actorOf(u), week, approve, str(f, "note", 400) || undefined));
+    return approve ? `Đã duyệt kế hoạch ${week}: ${p.topics.length} chủ đề — video vào lịch, ảnh dựng theo ngày` : `Đã loại kế hoạch ${week}`;
   }, u);
 }

@@ -3,6 +3,7 @@
    Chỉ phát sự kiện khi cần người/A01 làm gì đó; ngưỡng ở đây, không ở prompt. */
 import type { PoolClient } from "pg";
 import { PAPERCLIP_EVENTS } from "./sop_registry";
+import { needsWeeklyPlan } from "@/creative/plan";
 
 export interface NewEvent { event: keyof typeof PAPERCLIP_EVENTS; key: string; summary: string; payload: Record<string, unknown> }
 const fmt = (n: number) => Math.round(n).toLocaleString("vi-VN");
@@ -46,6 +47,9 @@ export async function detectSopEvents(c: PoolClient): Promise<NewEvent[]> {
   // Workflow n8n lỗi (N00 → automation_runs).
   for (const r of (await c.query("select workflow_key, execution_id, left(error, 300) error from kmc.automation_runs where status = 'error' and created_at > now() - interval '1 day' order by created_at desc limit 5")).rows)
     out.push({ event: "E-LOI-WORKFLOW", key: `E-LOI-WORKFLOW:${r.workflow_key}:${r.execution_id}`, summary: `Workflow ${r.workflow_key} lỗi: ${r.error ?? "không rõ"}`, payload: r });
+  // V4.3 P14 (CEO 18/12): thứ Hai, chưa có kế hoạch sáng tạo tuần → đánh thức A01 lập (công cụ ke_hoach_sang_tao), CEO duyệt.
+  const wk = await needsWeeklyPlan(c);
+  if (wk) out.push({ event: "E-KE-HOACH-SANG-TAO", key: `E-KE-HOACH-SANG-TAO:${wk}`, summary: `Lập kế hoạch sáng tạo tuần ${wk}: 2–3 chủ đề (bài + ảnh + video) theo 3 trụ, gọi ke_hoach_sang_tao để xem dữ liệu rồi đề xuất`, payload: { week: wk } });
   return out;
 }
 
