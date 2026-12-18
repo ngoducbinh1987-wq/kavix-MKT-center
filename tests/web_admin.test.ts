@@ -107,6 +107,11 @@ describe("công cụ web của A01", () => {
     const ap = (await q<{ id: string; artifact_hash: string }>(org, "select id, artifact_hash from kmc.approvals where id = $1", [p.phieu]))[0];
     await withOrg(ctxOf(org, `user:${ceo}`), (c) => decideApproval(c, { userId: ceo, role: "ceo", orgId: org }, ap.id, "approved", "", ap.artifact_hash));
     expect(Object.values(redirects)[0]?.from).toBe("/cap-chong-chay-la-gi-2/");
+    // 301 ngược (đích đang là nguồn 301) bị chặn ngay ở bước đề xuất, không ra phiếu CEO
+    const rev = await call(t.rootId, ev, "de_xuat_chuyen_huong", { tu: "https://kavix.vn/cap-chong-chay-la-gi/", den: "https://kavix.vn/cap-chong-chay-la-gi-2/", ly_do: "thử 301 ngược" });
+    expect(rev.tu_choi).toMatch(/đang được chuyển 301/);
+    // Trang đã 301 không còn bị chấm trùng
+    expect(JSON.stringify((await call(t.rootId, ev, "xem_website_chi_tiet", {})).loi)).not.toMatch(/cap-chong-chay-la-gi-2/);
     const row = (await q<{ status: string }>(org, "select status from kmc.web_changes where id = $1", [p.ma_thay_doi]))[0];
     expect(row.status).toBe("applied");
     expect((await call(t.rootId, ev, "hoan_tac_web", { ma_thay_doi: p.ma_thay_doi, ly_do: "thử gỡ 301" })).da_hoan_tac).toBe(true);

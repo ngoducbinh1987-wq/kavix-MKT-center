@@ -2,7 +2,7 @@
 /**
  * Plugin Name: KAVIX → AI Marketing Center (webhook form)
  * Description: Gửi bản sao các form CF7 "Nhận báo giá KAVIX" (483), "Đăng ký làm đại lý" (640), "Đăng ký dự án" (641), "Liên hệ" (86) sang KAVIX AI Marketing Center qua webhook có ký HMAC. Từ 0.6.0: API quản trị SEO cho A01 (đọc toàn site, sửa tiêu đề/mô tả Rank Math, chuyển hướng 301 có hoàn tác) và sự kiện đo chuyển đổi (dataLayer cho GTM + GA4 trực tiếp qua gtag từ 0.6.1).
- * Version: 0.6.1
+ * Version: 0.6.2
  * Author: KAVIX
  *
  * Cấu hình: Cài đặt → KAVIX Webhook (URL + khóa bí mật, khóa lưu ở wp_options, autoload=no, không hiển thị lại).
@@ -200,7 +200,8 @@ function kavix_kmc_redirects(): array {
 /** Số liệu on-page của 1 trang/bài (chỉ đọc nội dung đã lưu, không gọi trang ngoài). */
 function kavix_kmc_item(WP_Post $p): array {
     $html = (string) $p->post_content;
-    $text = trim(preg_replace('/\s+/u', ' ', wp_strip_all_tags(strip_shortcodes($html))));
+    // 0.6.2: trang Flatsome UX Builder viết chữ BÊN TRONG shortcode ([section][text_box]…) → chỉ bỏ thẻ shortcode, giữ chữ (strip_shortcodes xóa cả chữ → trang có nội dung bị đếm 0 chữ).
+    $text = trim(preg_replace('/\s+/u', ' ', wp_strip_all_tags(preg_replace('/\[\/?[a-zA-Z0-9_-]+[^\]]*\]/u', ' ', $html))));
     preg_match_all('/<img\b[^>]*>/i', $html, $imgs);
     $noalt = 0;
     foreach ($imgs[0] as $img) { if (!preg_match('/\balt\s*=\s*"[^"]+"/i', $img)) { $noalt++; } }
