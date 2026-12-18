@@ -24,9 +24,11 @@
     "v3:link": "tsx scripts/v3-link.ts"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "1.1.1",
     "cron-parser": "^4.9.0",
     "next": "^15.5.29",
     "nodemailer": "^7.0.13",
+    "pdf-lib": "1.17.1",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
