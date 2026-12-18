@@ -180,3 +180,27 @@ describe("Brent nhiều nguồn dự phòng (15/12/2026 16:42)", () => {
     expect(parseYahooChart(null)).toEqual([]);
   });
 });
+
+describe("Dây đơn KAVIX HOMESAFE (CEO 18/12/2026)", () => {
+  it("mô tả theo mẫu CEO, lấy từ MES", async () => {
+    const { describeGoods } = await import("@/pricing/describe");
+    const spec = { cores: 1, shield: false, sheath: "Không", insulation: "SIL", conductor_mat: "BC", m_per_pack: 100 };
+    expect(describeGoods("HOME-KV075X1SI", "Dây điện dân dụng KAVIX HOMESAFE 1 lõi x 0.75mm, Silicone", spec)).toEqual({
+      title: "Dây điện dân dụng, cách điện silicone Composite KAVIX HOMESAFE 1×0,75 mm²", structure: "CU / Silicone Resin Ceramic Composite", packing: "100 m/cuộn" });
+    expect(describeGoods("HOME-KV10X1SI", "Dây điện dân dụng KAVIX HOMESAFE 1 lõi x 1mm, Silicone", spec).title).toBe("Dây điện dân dụng, cách điện silicone Composite KAVIX HOMESAFE 1×1 mm²");
+  });
+
+  it("giá bán lẻ có số lẻ + OEM trong rules; Giám đốc duyệt ở mục Giá Kavix; Sales không duyệt được", async () => {
+    const { decideFromModel } = await import("@/pricing/modelStore");
+    const { kavixPriceAt } = await import("@/pricing/store");
+    const id = await asOwner(orgId, async (c) => {
+      await c.query("insert into kmc.mes_products (org_id, code, sales_name, spec, source_ref) values ($1,'HOME-KV075X1SI','Dây điện dân dụng KAVIX HOMESAFE 1 lõi x 0.75mm, Silicone','{}','test')", [orgId]);
+      return (await c.query(`insert into kmc.price_policies (org_id, code, version, kind, sku, rules, effective_from) values ($1,'KAVIX-LIST-HOME-KV075X1SI-truc_tiep',1,'list_price','HOME-KV075X1SI',
+        '{"price_vnd":5470.8,"oem_vnd":4950,"unit":"m","currency":"VND","vat":"excluded","channel":"truc_tiep"}','2026-12-18') returning id`, [orgId])).rows[0].id as string;
+    });
+    await web(binh, (c) => c.query("update kmc.price_policies set status = 'pending' where id = $1", [id]));
+    await expect(web(sales, (c) => decideFromModel(c, { userId: sales, orgId, role: "sales" }, [id], "approved", ""))).rejects.toThrow(/BoD|row-level|permission/);
+    expect(await web(binh, (c) => decideFromModel(c, { userId: binh, orgId, role: "ceo" }, [id], "approved", "ok"))).toBe(1);
+    expect((await web(sales, (c) => kavixPriceAt(c, "HOME-KV075X1SI", "2026-12-18")))?.price).toBe(5470.8);
+  });
+});

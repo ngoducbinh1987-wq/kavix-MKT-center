@@ -249,3 +249,16 @@ export async function modelDecidePrices(f: FormData) {
     return to === "approved" ? `Đã duyệt ban hành ${n} giá Kavix (đồng bộ mục Giá Kavix)` : `Đã từ chối ${n} giá`;
   }, u);
 }
+
+/** Giám đốc duyệt/từ chối giá chờ duyệt ngay tại mục Giá Kavix (dùng cho dây đơn HOMESAFE và mọi mã không thuộc Bảng so sánh F120). */
+export async function kavixDecidePrices(f: FormData) {
+  const to = str(f, "to", 10) as "approved" | "rejected";
+  if (to !== "approved" && to !== "rejected") throw new AppError("BAD", "Thao tác không hợp lệ", 400);
+  const ids = f.getAll("pid").map(String).filter((x) => /^[0-9a-f-]{36}$/.test(x));
+  const u = await requireAction("pricing.read");
+  return runAction("/pricing/kavix", async () => {
+    if (!ids.length) throw new AppError("EMPTY", "Chưa chọn giá nào", 422);
+    const n = await db(u, (c) => decideFromModel(c, who(u), ids, to, str(f, "note", 300)));
+    return to === "approved" ? `Đã duyệt ban hành ${n} giá Kavix` : `Đã từ chối ${n} giá`;
+  }, u);
+}
