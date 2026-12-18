@@ -21,7 +21,9 @@ const titleTopic = (t: string) => normKw(t.split(/[:?|–—]| - /)[0] ?? t);
 export function auditSite(site: Site, opts: { gsc?: GscQuery[] | null; targets?: KeywordTarget[] | null } = {}) {
   const issues: Issue[] = [];
   const add = (level: Level, code: string, url: string, text: string, fix: string) => issues.push({ level, code, url, text, fix });
-  const live = site.items.filter(indexable);
+  // URL đã chuyển 301 (plugin kmc/v1/redirects) không còn là trang sống: không chấm, không tính trùng (18/12: A01 đề xuất 301 ngược 826→818 vì trang đã 301 vẫn bị chấm).
+  const redirectFrom = new Set(site.redirects.map((r) => r.from.toLowerCase()));
+  const live = site.items.filter((x) => indexable(x) && !redirectFrom.has(path(x.link)));
 
   for (const x of live) {
     const util = UTILITY.test(x.slug);
@@ -53,7 +55,6 @@ export function auditSite(site: Site, opts: { gsc?: GscQuery[] | null; targets?:
   const byPath = new Map(site.items.map((x) => [path(x.link), x]));
   const inbound = new Map<string, number>();
   for (const x of live) for (const l of x.internal_links) inbound.set(l.toLowerCase(), (inbound.get(l.toLowerCase()) ?? 0) + 1);
-  const redirectFrom = new Set(site.redirects.map((r) => r.from));
   const kw: { keyword: string; volume: number | null; url: string; position: number | null; impressions: number | null; inbound: number }[] = [];
   for (const t of opts.targets ?? []) {
     if (!/^https?:\/\//.test(t.url ?? "")) { kw.push({ keyword: t.keyword, volume: t.volume, url: "chưa có trang — cần viết", position: null, impressions: null, inbound: 0 }); continue; }

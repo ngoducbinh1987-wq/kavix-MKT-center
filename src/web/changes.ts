@@ -10,7 +10,7 @@ import { AppError, sha256 } from "@/lib/util";
 import { killSwitchActive } from "@/core/control";
 import { requestApproval } from "@/core/approvals";
 import { checkClaims } from "@/v42/a01_guard";
-import { addRedirect, getRaw, putRaw, removeRedirect, setSeo, wpAdminConfig, type SeoFields, type WpAdminConfig } from "./wp_admin";
+import { addRedirect, fetchSite, getRaw, putRaw, removeRedirect, setSeo, wpAdminConfig, type SeoFields, type WpAdminConfig } from "./wp_admin";
 
 type Fetch = typeof fetch;
 export interface WebCtx { orgId: string; actor: string; taskId?: string | null; cfg?: WpAdminConfig | null; fetch?: Fetch }
@@ -103,6 +103,15 @@ export async function proposeRedirect(c: PoolClient, ctx: WebCtx, a: { from: str
   if (p(a.from) === "/" || p(a.from) === p(a.to)) return { tu_choi: "Không chuyển hướng trang chủ hoặc về chính nó" };
   const blocked = await writeBlocked(c, ctx, false);
   if (blocked) return { tu_choi: blocked };
+  // Không đề xuất 301 tạo vòng/chuỗi hoặc trùng: kiểm danh sách 301 đang có trên site trước khi xin CEO duyệt.
+  try {
+    const cur = (await fetchSite(cfgOf(ctx), ctx.fetch)).redirects;
+    const hit = cur.find((r) => r.from === p(a.to)) ? `Đích ${p(a.to)} đang được chuyển 301 sang trang khác — chọn đích cuối cùng`
+      : cur.find((r) => r.from === p(a.from)) ? `${p(a.from)} đã có chuyển hướng 301 rồi`
+      : cur.find((r) => p(r.to) === p(a.from)) ? `${p(a.from)} đang là đích của chuyển hướng khác — chuyển đi sẽ tạo chuỗi`
+      : null;
+    if (hit) return { tu_choi: hit };
+  } catch { /* không đọc được danh sách thì vẫn để plugin chặn khi áp */ }
   const scope = { kind: "web_change", change: "redirect_add", from: p(a.from), to: p(a.to), reason: a.reason };
   const changeId = await log(c, ctx, { kind: "redirect_add", url: `https://kavix.vn${p(a.from)}`, before: {}, after: { from: p(a.from), to: p(a.to) }, reason: a.reason, status: "pending_approval" });
   const ap = await requestApproval(c, { orgId: ctx.orgId, actionType: "seo_change", targetType: "task", targetId: ctx.taskId ?? changeId, hash: sha256(JSON.stringify(scope)),
