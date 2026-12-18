@@ -7,8 +7,9 @@ import { fbConfigFromEnv, publishPhotoPost, publishPost } from "./adapters/faceb
 /** Lời bài ảnh: bài ảnh không có khung xem trước link → đặt đường dẫn bài kavix.vn cuối lời. */
 export const photoCaption = (body: string, link: string | null, hotline?: string | null) =>
   [body.trim(), [link ? `👉 Đọc chi tiết: ${link}` : "", hotline ? `📞 Hotline/Zalo: ${hotline}` : ""].filter(Boolean).join("\n")].filter(Boolean).join("\n\n");
-import { ensureFeaturedImage, upsertPost, wpCategoryFor, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
+import { ensureFeaturedImage, libraryImages, setFeaturedMediaIfEmpty, updatePostContent, upsertPost, wpCategoryFor, wpConfigFromEnv, wpDraftConfig, UnknownOutcomeError } from "./adapters/wordpress";
 import { dispatchSalesMessage } from "@/v41/send";
+import { insertFigures, pickImages, usableImages, type LibImage } from "@/web/images";
 
 /** Bài Facebook không đăng được: báo rõ, không để lịch hiện "sắp đăng" mãi. */
 async function blockSocial(c: PoolClient, orgId: string, o: { id: string; target_id: string; idempotency_key: string }, why: string) {
@@ -67,7 +68,8 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
         const ids = (await withOrg(ctx, (c) => c.query("select distinct external_id, content_item_id from kmc.publications where channel = 'wordpress' and external_id is not null"))).rows as { external_id: string; content_item_id: string }[];
         const takenIds = ids.filter((x) => x.content_item_id !== v.item_id).map((x) => x.external_id);
         const ownIds = ids.filter((x) => x.content_item_id === v.item_id).map((x) => x.external_id);
-        const res = await upsertPost(cfg, { takenIds, ownIds, slug, title: v.title, html: renderMarkdownToHtml(v.body), status: !cfg.draftOnly && o.scope?.wp_status === "publish" ? "publish" : "draft", excerpt: v.meta?.meta_description, categories: [wpCategoryFor(v.content_type)] });
+        const html = renderMarkdownToHtml(v.body);
+        const res = await upsertPost(cfg, { takenIds, ownIds, slug, title: v.title, html, status: !cfg.draftOnly && o.scope?.wp_status === "publish" ? "publish" : "draft", excerpt: v.meta?.meta_description, categories: [wpCategoryFor(v.content_type)] });
         await withOrg(ctx, async (c) => {
           await c.query("update kmc.outbox set status = 'sent', external_id = $2, last_error = null where id = $1", [o.id, String(res.id)]);
           await c.query(
@@ -96,7 +98,21 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
             feat = { ...r, asset_id: w.img.asset_id, sha256: w.img.sha256, generated: w.img.generated, cost_vnd: w.cost_vnd };
           }
         } catch (e) { feat = { error: (e as Error).message.slice(0, 300) }; }
-        if (feat.skipped !== "off") await withOrg(ctx, (c) => c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','wordpress.featured_image','outbox',$2,$3)",
+        // CEO 18/12/2026: bài website phải có ảnh đại diện + ảnh minh họa. Bài chưa có ảnh nào → chèn ≤ 2 ảnh THẬT hợp chủ đề từ thư viện
+        // kavix.vn (chú thích = mô tả ảnh có sẵn). Làm SAU khi bài đã lưu: lỗi ở đây chỉ ghi nhật ký, không chặn hay làm đăng trùng bài.
+        let libPick: LibImage[] = [];
+        try {
+          const lib = await libraryImages(cfg);
+          libPick = pickImages(usableImages(lib.images, lib.postIds, res.id), { title: v.title, text: v.body }, 2);
+          const withFigs = insertFigures(html, libPick);
+          if (withFigs !== html && (!cfg.draftOnly || res.status !== "publish")) { await updatePostContent(cfg, res.id, withFigs); feat = { ...feat, figures: libPick.map((m) => m.id) }; }
+        } catch (e) { feat = { ...feat, figures_error: (e as Error).message.slice(0, 200) }; }
+        // Studio tắt/ảnh bị A14 loại/lỗi → không để bài trống ảnh đại diện: dùng ảnh thật hợp chủ đề nhất trong thư viện (18/12: bài 2000, 2001, 2022 trống ảnh).
+        if (!feat.set && !feat.media_id && libPick[0]) {
+          try { feat = { ...feat, fallback: await setFeaturedMediaIfEmpty(cfg, res.id, libPick[0].id), fallback_alt: libPick[0].alt.slice(0, 120) }; }
+          catch (e) { feat = { ...feat, fallback_error: (e as Error).message.slice(0, 200) }; }
+        }
+        if (feat.skipped !== "off" || feat.fallback || feat.figures) await withOrg(ctx, (c) => c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:outbox','wordpress.featured_image','outbox',$2,$3)",
           [orgId, o.id, JSON.stringify({ wp_id: res.id, ...feat })]));
       } else if (o.action_type === "publish_social" && o.payload?.kind === "video") {
         // Video Studio (CEO 15/12/2026): đăng video đã duyệt lên Fanpage. Không tự thử lại sau lần gửi không rõ kết quả (tránh đăng trùng).

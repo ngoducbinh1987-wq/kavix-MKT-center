@@ -100,3 +100,9 @@ Số liệu đọc trực tiếp từ DB WordPress ngày 18/12. Mỗi mục: sao
 - Điểm cũ = 100 − tổng lỗi toàn site → về 0 khi có ~10 lỗi cao, sửa bao nhiêu vẫn 0. Đổi: điểm = trung bình từng URL (100 − 10 × trọng số lỗi URL đó, sàn 0).
 - /tin-tuc/ là trang danh sách bài → không chấm "trang trống".
 - Trang 826 /he-thong-cap-dong-2/ bị đếm 0 chữ vì thẻ HTML hỏng `<p class="kavix-cert-` (không đóng ngoặc kép) nuốt hết chữ khi bỏ thẻ. Đã sửa trên site (web_changes 2d8bcfbf), chữ không đổi.
+
+### Ảnh cho bài website (CEO 18/12 18:03: bài nào cũng phải có ảnh đại diện + ảnh minh họa)
+- Rà 15 bài: 2000, 2001, 2022, 742 thiếu ảnh đại diện; 2000, 2001, 2022, 1938 không có ảnh trong bài. Đã gắn bằng ảnh THẬT có sẵn trong thư viện kavix.vn (ghi web_changes, chú thích = mô tả ảnh). 743 đổi ảnh đại diện sang ảnh của chính bài (trước dùng chung ảnh với 742).
+- Nguyên nhân: ảnh đại diện chỉ lấy từ Creative Studio; Studio tắt (2000, 2001) hoặc A14 loại ảnh (2022, 58/100) thì bài không có ảnh. W03 cũng không chèn ảnh nào vào bài.
+- Sửa (`src/web/images.ts`, outbox): sau khi bài đã lưu, nếu bài chưa có ảnh thì chèn ≤ 2 ảnh thật hợp chủ đề từ thư viện (chọn bằng code, 0 đ). Nếu Studio không cho ảnh thì lấy ảnh hợp nhất làm ảnh đại diện. Không ghi đè ảnh người chọn. Lỗi chỉ ghi nhật ký `wordpress.featured_image`, không chặn bài.
+- Điều kiện ảnh: có mô tả ≥ 15 ký tự, rộng ≥ 700 px, không phải icon/logo/banner, không thuộc riêng bài khác.
