@@ -35,6 +35,10 @@ export default async function ZaloAccountsPage({ searchParams }: { searchParams:
     }
   }
   const pending = d.accounts.filter((a) => a.status === "pending");
+  // Số cũ (thu hồi/hết hạn/từ chối) không xóa được (nhật ký, DB chặn xóa) → ẩn vào mục thu gọn.
+  const LIVE = ["pending", "linked", "disconnected", "mismatch"];
+  const cur = d.accounts.filter((a) => LIVE.includes(a.status));
+  const past = d.accounts.filter((a) => !LIVE.includes(a.status));
   let free: { id: string; name: string | null; zaloUid: string }[] = [];
   let providerErr = "";
   if (p && !p.qrLinkViaApi && pending.length) {
@@ -75,7 +79,7 @@ export default async function ZaloAccountsPage({ searchParams }: { searchParams:
 
       <section className="card" style={{ marginBottom: 12 }}>
         <h2>Danh sách nick</h2>
-        {d.accounts.length === 0 ? <Empty>Chưa có nick nào.</Empty> : <table className="table"><tbody>{d.accounts.map((a) => (
+        {cur.length === 0 ? <Empty>Chưa có nick nào đang dùng.</Empty> : <table className="table"><tbody>{cur.map((a) => (
           <tr key={a.id}>
             <td><b>{a.phone}</b> · {a.full_name}<div className="muted">{ST[a.status] ?? a.status}{a.display_name ? ` · nick "${a.display_name}"` : ""}
               {a.verify_method === "manual_admin" ? " · xác minh thủ công" : a.verify_method ? " · xác minh tự động (tra số)" : ""}
@@ -88,7 +92,7 @@ export default async function ZaloAccountsPage({ searchParams }: { searchParams:
                   {qrs[a.id].error && <div className="banner bad">Cầu nối lỗi: {qrs[a.id].error}</div>}
                 </div>)}
               {a.status === "mismatch" && <div className="banner warn">Nick vừa quét không phải số {a.phone}. Không lưu dữ liệu nick này.{a.provider === "zalocrm" ? " Phiên nick đó đã bị hủy." : " Gỡ nick nhầm trong ZaChat."} Bấm Kết nối lại và quét bằng đúng nick.</div>}
-              {a.status === "disconnected" && <div className="banner warn">Mất kết nối từ <When d={a.disconnected_at} />. {a.provider === "zalocrm" ? "Thu hồi rồi Kết nối Zalo lại để quét QR mới" : "Sales quét lại QR trong ZaChat"}; KMC sẽ lấy bù và đối soát.</div>}
+              {a.status === "disconnected" && <div className="banner warn">Mất kết nối từ <When d={a.disconnected_at} />. {a.provider === "zalocrm" ? "Cầu nối tự kết nối lại sau 30 giây đến 5 phút. Nếu quá 10 phút vẫn mất: Thu hồi rồi Kết nối Zalo lại" : "Sales quét lại QR trong ZaChat"}; KMC sẽ lấy bù và đối soát.</div>}
             </td>
             <td>
               {a.status === "pending" && free.length > 0 && (
@@ -105,6 +109,11 @@ export default async function ZaloAccountsPage({ searchParams }: { searchParams:
                   <input name="note" placeholder="Lý do thu hồi" required /><button className="small ghost">Thu hồi</button></form>)}
             </td>
           </tr>))}</tbody></table>}
+        {past.length > 0 && (
+          <details style={{ marginTop: 10 }}><summary className="muted">Số cũ đã thu hồi / hết hạn ({past.length}) — ẩn khỏi danh sách, giữ làm nhật ký</summary>
+            <table className="table"><tbody>{past.map((a) => (
+              <tr key={a.id}><td><b>{a.phone}</b> · {a.full_name}<div className="muted">{ST[a.status] ?? a.status}{a.display_name ? ` · nick "${a.display_name}"` : ""}{a.disconnect_reason && ` · ${a.disconnect_reason}`}{a.revoke_note && ` · ${a.revoke_note}`}</div></td></tr>))}
+            </tbody></table></details>)}
       </section>
 
       <section className="card">
