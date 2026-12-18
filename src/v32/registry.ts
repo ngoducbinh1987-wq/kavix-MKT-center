@@ -92,8 +92,8 @@ export const CAPABILITIES: Capability[] = [
     params: { quarter_start: "ngày bắt đầu kỳ YYYY-MM-DD" }, required: ["quarter_start"], estCostVnd: 15000, outcome: "Văn bản chiến lược trong Kế hoạch" }),
 
   // ---- Người làm, ghi nhớ ----
-  C({ id: "human.task", label: "Giao việc cho người (Sales, CEO, Kỹ thuật BMT, người thiết kế, quản trị web) kèm hạn và kết quả cần có", domains: ["ops", "design", "sales", "technical"], kind: "human", agent: "Người", permission: "human",
-    params: { role: "sales | ceo | marketing | ky_thuat | thiet_ke | quan_tri_web", what: "việc cần làm", due: "hạn", deliverable: "kết quả cần có" }, required: ["role", "what"], estCostVnd: 0, outcome: "Việc được giao, theo dõi đến khi xong" }),
+  C({ id: "human.task", label: "Giao việc cho người (Sales, CEO, Kỹ thuật BMT, người thiết kế) kèm hạn và kết quả cần có. KMC không có người quản trị web", domains: ["ops", "design", "sales", "technical"], kind: "human", agent: "Người", permission: "human",
+    params: { role: "sales | ceo | marketing | ky_thuat | thiet_ke", what: "việc cần làm", due: "hạn", deliverable: "kết quả cần có" }, required: ["role", "what"], estCostVnd: 0, outcome: "Việc được giao, theo dõi đến khi xong" }),
   C({ id: "memory.remember", label: "Ghi nhớ quyết định / chỉ đạo lâu dài của CEO để áp dụng cho các quyết định sau", domains: ["memory"], kind: "memory", agent: "A01", permission: "auto",
     params: { kind: "decision | principle | strategy", text: "nội dung" }, required: ["text"], estCostVnd: 0, outcome: "Lưu trong bộ nhớ điều hành" }),
 ];

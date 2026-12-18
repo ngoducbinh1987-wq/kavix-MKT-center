@@ -170,6 +170,11 @@ export async function decideApproval(c: PoolClient, who: Decider, approvalId: st
     const { onPlanDecision } = await import("./pillars");
     await onPlanDecision(c, who.orgId, approvalId, decision, note);
   }
+  if (ap.action_type === "seo_change" && ap.scope?.kind === "web_change") {
+    // A01 quản trị web (0120): CEO duyệt chuyển hướng 301 → áp ngay lên kavix.vn; từ chối → đóng dòng trong sổ thay đổi.
+    const { onWebApproval } = await import("@/web/changes");
+    await onWebApproval(c, who.orgId, `user:${who.userId}`, approvalId, decision);
+  }
   if (ap.target_type === "company" && ap.action_type === "outreach" && decision === "approved") {
     await c.query("update kmc.companies set outreach_approved = true where id = $1", [ap.target_id]);
   }

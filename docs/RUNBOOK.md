@@ -33,6 +33,7 @@ Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, kh�
 3. Kích hoạt → Cài đặt → KAVIX Webhook → dán `WEBHOOK_SECRET_WEBSITE_FORM` (giống trên Vercel). Chưa có khóa thì plugin không gửi gì.
 4. Thử: gửi 1 form nội bộ có ghi "TEST NỘI BỘ" → lead xuất hiện ở CRM → Lead; trang KAVIX Webhook hiện "HTTP 200".
 5. Gỡ: tắt plugin (form vẫn gửi email như cũ).
+6. Bản 0.6.0 (18/12/2026): thêm API cho A01 quản trị SEO (`kmc/v1/site`, `seo/{id}`, `redirects`), 301 và sự kiện GTM `kavix_lead`/`kavix_contact`. Gói `.../downloads/kavix-kmc-webhook-0.6.0.zip`. Xem docs/seo/README.md.
 
 ## 5. Kill switch & sự cố
 - Dừng mọi việc mới + mọi ghi ra ngoài: Cài đặt → Kill switch "all" → Bật (ghi lý do). API: `POST /api/control/kill-switch`.

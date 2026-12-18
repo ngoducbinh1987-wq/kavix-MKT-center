@@ -102,7 +102,8 @@ const NO_SNAPSHOT = new Set(["tao_nhiem_vu", "chuyen_trang_thai"]);
 
 /** Công cụ HÀNH ĐỘNG chỉ chạy khi lượt này có nhiệm vụ đang EXECUTING (A02 15/12/2026: SOP-02/08 gọi chạy lại việc, xin nghiệm thu khi
  *  nhiệm vụ còn BACKLOG — vi phạm thứ tự). Nhiệm vụ của lượt = gắn cùng issue Paperclip, hoặc do chính lượt này tạo/chuyển trạng thái. */
-export const ACTION_TOOLS = new Set(["giao_viec", "chay_lai_viec", "dung_viec", "quang_cao", "giao_nguoi", "xu_ly_tin_hieu", "cap_nhat_lead", "xin_nghiem_thu_sop"]);
+export const ACTION_TOOLS = new Set(["giao_viec", "chay_lai_viec", "dung_viec", "quang_cao", "giao_nguoi", "xu_ly_tin_hieu", "cap_nhat_lead", "xin_nghiem_thu_sop",
+  "sua_seo_trang", "sua_noi_dung_trang", "de_xuat_chuyen_huong", "hoan_tac_web", "ban_do_tu_khoa"]);
 async function executingItemOfRun(c: PoolClient, runId: string, issueId: string | null): Promise<number | null> {
   const r = await c.query(
     `select w.code from kmc.work_items w

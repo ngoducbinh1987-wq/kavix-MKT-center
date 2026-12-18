@@ -17,6 +17,9 @@ import { appUrl } from "@/core/mailer";
 import { remember, recall, recordOutcome, memLine } from "./memory";
 import { sha256 } from "@/lib/util";
 import { checkClaims } from "@/v42/a01_guard";
+import { fetchSite, wpAdminConfig, WpAdminError, type Site } from "@/web/wp_admin";
+import { auditSite, normKw, type GscQuery, type KeywordTarget } from "@/web/audit";
+import { applyContentEdit, applySeoMeta, proposeRedirect, rollbackChange, webSettings } from "@/web/changes";
 
 export interface Evidence { tool: string; status: "done" | "approval" | "human" | "duplicate" | "dry" | "refused"; detail: string; link?: string; rootId?: string; approvalId?: string; workflowId?: string }
 export interface ToolCtx {
@@ -84,6 +87,22 @@ const maskPhone = (p: unknown) => (typeof p === "string" && p.length > 6 ? `${p.
 
 function periodFrom(i: Record<string, unknown>): Period {
   return periodOf(typeof i.ky === "string" ? i.ky : undefined, new Date(), { from: typeof i.tu === "string" ? i.tu : undefined, to: typeof i.den === "string" ? i.den : undefined });
+}
+
+/** Từ khóa W03 đã có chủ: trang đích trong bản đồ từ khóa, hoặc bài KMC đã đăng/đang làm cùng từ khóa/cùng chủ đề tiêu đề. */
+export async function sameTopic(c: PoolClient, keyword: string): Promise<string | null> {
+  const k = normKw(keyword);
+  if (k.length < 4) return null;
+  const map = ((await c.query("select value from kmc.org_settings where key = 'seo_keyword_map'")).rows[0]?.value?.items ?? []) as KeywordTarget[];
+  // Trang đích chưa có (url trống/không phải http) = từ khóa đang chờ viết → cho viết.
+  const hit = map.find((x) => normKw(x.keyword) === k && /^https?:\/\//.test(x.url ?? ""));
+  if (hit) return `trang đích ${hit.url} (bản đồ từ khóa)`;
+  const rows = (await c.query(
+    `select ci.title, ci.keyword, ci.status, (select p.url from kmc.publications p where p.content_item_id = ci.id and p.status = 'published' order by p.published_at desc limit 1) url
+       from kmc.content_items ci where ci.channel = 'website' and ci.status in ('draft','qa_pass','qa_fail','approved','scheduled','publishing','published','blocked') and ci.created_at > now() - interval '365 days'`)).rows as { title: string; keyword: string | null; status: string; url: string | null }[];
+  const topic = (t: string) => normKw(t.split(/[:?|–—]| - /)[0] ?? t);
+  const r = rows.find((x) => (x.keyword && normKw(x.keyword) === k) || topic(x.title) === k);
+  return r ? `${r.url ?? `bài "${r.title}"`} (${r.status})` : null;
 }
 
 export function a01Tools(t: ToolCtx): AgentTool[] {
@@ -186,6 +205,78 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
       input_schema: S({ tu_khoa: str("chủ đề cần nhớ lại") }, ["tu_khoa"]),
       run: (i) => t.db(async (c) => (await recall(c, String(i.tu_khoa), 25)).map((m) => ({ id: m.id, dong: memLine(m) }))) },
 
+
+    /* ------------------------------ WEBSITE (A01 quản trị web, CEO duyệt 18/12/2026) ------------------------------ */
+    { name: "xem_website_chi_tiet", description: "Đọc TOÀN BỘ kavix.vn (mọi trang + bài: tiêu đề/mô tả/từ khóa SEO, số chữ, ảnh thiếu alt, liên kết nội bộ, noindex, chuyển hướng) + Search Console + bản đồ từ khóa → điểm SEO và danh sách lỗi theo mức. Thêm url để xem 1 trang. Dùng trước mọi việc sửa website.",
+      input_schema: S({ url: str("chỉ xem 1 trang (tùy chọn)") }),
+      run: (i) => t.db(async (c) => {
+        const cfg = wpAdminConfig();
+        if (!cfg) return { loi: "Máy chủ chưa có tài khoản WordPress kmc-ai" };
+        let site: Site;
+        try { site = await fetchSite(cfg); } catch (e) { return { loi: e instanceof WpAdminError ? e.message : String(e).slice(0, 200) }; }
+        const gsc = ((await c.query("select value from kmc.org_settings where key = 'gsc_top_queries'")).rows[0]?.value?.rows ?? null) as GscQuery[] | null;
+        const targets = ((await c.query("select value from kmc.org_settings where key = 'seo_keyword_map'")).rows[0]?.value?.items ?? null) as KeywordTarget[] | null;
+        const a = auditSite(site, { gsc, targets });
+        const s = await webSettings(c);
+        const recent = (await c.query("select id, kind, target_url, status, reason, created_at from kmc.web_changes order by created_at desc limit 10")).rows;
+        if (typeof i.url === "string" && i.url) {
+          const want = i.url.replace(/\/?$/, "/").toLowerCase();
+          const page = site.items.find((x) => x.link.toLowerCase() === want || x.link.toLowerCase().endsWith(new URL(want, "https://kavix.vn").pathname));
+          return page ? { trang: page, loi: a.issues.filter((x) => x.url === page.link) } : { loi: "Không có trang này (chỉ trang/bài đang đăng)" };
+        }
+        return { diem: a.score, ghi_chu_thang_diem: a.scale_note, so_loi: a.counts, loi: a.issues.slice(0, 40), tu_khoa: a.keywords, search_console: a.search_console,
+          trang: site.items.map((x) => ({ id: x.id, loai: x.type, url: x.link, tieu_de: x.title, tu_khoa_chinh: x.seo.focus_keyword, so_chu: x.words, noindex: x.seo.robots.includes("noindex") })),
+          chuyen_huong: site.redirects, che_do: s, thay_doi_gan_day: recent, ban_do_tu_khoa: targets ?? "chưa có — lập bằng ban_do_tu_khoa" };
+      }) },
+    { name: "ban_do_tu_khoa", description: "Bản đồ từ khóa → trang đích của kavix.vn (mỗi từ khóa đúng 1 URL, tránh tự tranh hạng). xem: đọc. cap_nhat: ghi đè cả danh sách. Lượng tìm kiếm phải lấy từ nguồn thật (Keyword Planner/GSC), thiếu ghi null.",
+      input_schema: S({ hanh_dong: { type: "string", enum: ["xem", "cap_nhat"] }, muc: { type: "array", items: { type: "object", properties: { keyword: { type: "string" }, volume: { type: ["number", "null"] }, intent: { type: "string", enum: ["mua", "san_pham", "kien_thuc", "thuong_hieu"] }, url: { type: "string" }, source: { type: "string" } }, required: ["keyword", "intent", "url"] } }, ly_do: str("vì sao đổi") }, ["hanh_dong"]),
+      run: (i) => t.db(async (c) => {
+        const cur = (await c.query("select value from kmc.org_settings where key = 'seo_keyword_map'")).rows[0]?.value ?? null;
+        if (i.hanh_dong !== "cap_nhat") return cur ?? { items: [] };
+        const items = (Array.isArray(i.muc) ? i.muc : []) as KeywordTarget[];
+        const seen = new Map<string, string>();
+        for (const x of items) {
+          const k = x.keyword.trim().toLowerCase();
+          if (seen.has(k) && seen.get(k) !== x.url) return { tu_choi: `Từ khóa "${x.keyword}" gán cho 2 URL — mỗi từ khóa chỉ 1 trang đích` };
+          seen.set(k, x.url);
+        }
+        return dryOr("ban_do_tu_khoa", `Cập nhật bản đồ từ khóa (${items.length} từ khóa)`, async () => {
+          await c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'seo_keyword_map',$2,'approved',$3)
+            on conflict (org_id, key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now()`, [t.orgId, JSON.stringify({ items, updated_at: new Date().toISOString(), reason: i.ly_do ?? null }), t.actor]);
+          ev({ tool: "ban_do_tu_khoa", status: "done", detail: `Cập nhật bản đồ từ khóa: ${items.length} từ khóa` });
+          return { da_luu: items.length };
+        });
+      }) },
+    { name: "sua_seo_trang", description: "Sửa tiêu đề SEO (≤ 60–70 ký tự), mô tả (≤ 155) hoặc từ khóa chính Rank Math của 1 trang/bài kavix.vn. Tự áp, có lưu giá trị cũ để hoàn tác; giới hạn số lần/ngày. Lấy id từ xem_website_chi_tiet.",
+      input_schema: S({ id: num("id trang/bài WordPress"), url: str("url trang (để ghi sổ)"), tieu_de: str("tiêu đề SEO mới"), mo_ta: str("mô tả SEO mới"), tu_khoa_chinh: str("từ khóa chính"), ly_do: str("lỗi/căn cứ (từ khóa, GSC)") }, ["id", "ly_do"]),
+      run: (i) => t.db(async (c) => dryOr("sua_seo_trang", `Sửa SEO trang #${i.id}: ${clip(i.tieu_de ?? i.mo_ta ?? i.tu_khoa_chinh, 120)}`, async () => {
+        const fields = { ...(i.tieu_de !== undefined ? { title: String(i.tieu_de) } : {}), ...(i.mo_ta !== undefined ? { description: String(i.mo_ta) } : {}), ...(i.tu_khoa_chinh !== undefined ? { focus_keyword: String(i.tu_khoa_chinh) } : {}) };
+        const r = await applySeoMeta(c, { orgId: t.orgId, actor: t.actor, taskId: t.taskId }, { wpId: Number(i.id), url: typeof i.url === "string" ? i.url : undefined, fields, reason: String(i.ly_do) });
+        ev("da_sua" in r ? { tool: "sua_seo_trang", status: "done", detail: `Sửa SEO ${i.url ?? `#${i.id}`} (mã ${r.ma_thay_doi})` } : { tool: "sua_seo_trang", status: "refused", detail: `Không sửa SEO #${i.id}: ${clip(r.tu_choi, 160)}` });
+        return r;
+      })) },
+    { name: "sua_noi_dung_trang", description: "Sửa MỘT đoạn nội dung của 1 trang/bài kavix.vn: doan_cu phải chép nguyên văn (kể cả thẻ HTML/shortcode) và chỉ khớp 1 chỗ. Dùng để thêm liên kết nội bộ, sửa H1 thành H2, thêm alt ảnh, bổ sung đoạn văn. Chặn thông số chưa có claim đã duyệt, chặn script/iframe/form. Tự áp, hoàn tác được.",
+      input_schema: S({ id: num("id WordPress"), loai: { type: "string", enum: ["page", "post"] }, doan_cu: str("đoạn hiện có (nguyên văn)"), doan_moi: str("đoạn thay vào"), ly_do: str("vì sao sửa") }, ["id", "loai", "doan_cu", "doan_moi", "ly_do"]),
+      run: (i) => t.db(async (c) => dryOr("sua_noi_dung_trang", `Sửa nội dung ${i.loai} #${i.id}: ${clip(i.ly_do, 120)}`, async () => {
+        const r = await applyContentEdit(c, { orgId: t.orgId, actor: t.actor, taskId: t.taskId }, { wpId: Number(i.id), wpType: i.loai === "post" ? "post" : "page", find: String(i.doan_cu), replace: String(i.doan_moi), reason: String(i.ly_do) });
+        ev("da_sua" in r ? { tool: "sua_noi_dung_trang", status: "done", detail: `Sửa nội dung ${r.url} (mã ${r.ma_thay_doi}): ${clip(i.ly_do, 120)}` } : { tool: "sua_noi_dung_trang", status: "refused", detail: `Không sửa #${i.id}: ${clip(r.tu_choi, 160)}` });
+        return r;
+      })) },
+    { name: "de_xuat_chuyen_huong", description: "Đề xuất chuyển hướng 301 trong kavix.vn (gộp trang trùng, đổi URL). Tạo phiếu CEO duyệt; duyệt xong KMC tự áp. Không tự áp.",
+      input_schema: S({ tu: str("URL cũ"), den: str("URL đích"), ly_do: str("căn cứ: trang trùng nào, giữ trang nào, vì sao") }, ["tu", "den", "ly_do"]),
+      run: (i) => t.db(async (c) => dryOr("de_xuat_chuyen_huong", `Xin duyệt 301 ${i.tu} → ${i.den}`, async () => {
+        const r = await proposeRedirect(c, { orgId: t.orgId, actor: t.actor, taskId: t.taskId }, { from: String(i.tu), to: String(i.den), reason: String(i.ly_do) });
+        ev("phieu" in r ? { tool: "de_xuat_chuyen_huong", status: "approval", detail: `Xin anh duyệt 301 ${i.tu} → ${i.den}`, link: `${base}/approvals/${r.phieu}`, approvalId: r.phieu } : { tool: "de_xuat_chuyen_huong", status: "refused", detail: `Không đề xuất 301: ${clip(r.tu_choi, 160)}` });
+        return r;
+      })) },
+    { name: "hoan_tac_web", description: "Hoàn tác 1 thay đổi website đã áp (mã thay đổi từ xem_website_chi_tiet / kết quả sửa).",
+      input_schema: S({ ma_thay_doi: str("mã thay đổi"), ly_do: str("vì sao hoàn tác") }, ["ma_thay_doi", "ly_do"]),
+      run: (i) => t.db(async (c) => dryOr("hoan_tac_web", `Hoàn tác thay đổi web ${i.ma_thay_doi}`, async () => {
+        const r = await rollbackChange(c, { orgId: t.orgId, actor: t.actor, taskId: t.taskId }, String(i.ma_thay_doi), String(i.ly_do));
+        ev("da_hoan_tac" in r ? { tool: "hoan_tac_web", status: "done", detail: `Hoàn tác thay đổi ${i.ma_thay_doi}` } : { tool: "hoan_tac_web", status: "refused", detail: `Không hoàn tác: ${clip(r.tu_choi, 160)}` });
+        return r;
+      })) },
+
     /* ------------------------------ LÀM ------------------------------ */
     { name: "giao_viec", description: `Giao một chuỗi việc cho Agent (Paperclip/engine thực thi, báo kết quả về đây). Quy trình:\n${Object.entries(ASSIGNABLE).map(([k, v]) => `- ${k}: ${v.desc}. Tham số: ${v.params}. ~${v.costVnd} đ AI`).join("\n")}\nKhông tạo trùng việc đang chạy; tôn trọng hạn mức AI ngày.`,
       input_schema: S({ quy_trinh: { type: "string", enum: Object.keys(ASSIGNABLE) }, tham_so: { type: "object", additionalProperties: true }, ly_do: str("vì sao giao việc này, đo kết quả bằng gì") }, ["quy_trinh", "ly_do"]),
@@ -194,6 +285,14 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
         const miss = (REQUIRED[wf] ?? []).filter((k) => p[k] === undefined || String(p[k]).trim() === "");
         if (miss.length) return { tu_choi: `Thiếu tham số: ${miss.join(", ")}` };
         return t.db(async (c) => {
+          if (wf === "W03" && typeof p.keyword === "string") {
+            // 18/12/2026: kavix.vn có 3 URL cùng nhắm "cáp chống cháy là gì" → tự tranh hạng. Mỗi từ khóa chỉ 1 trang: đã có bài/trang đích thì sửa bài đó.
+            const same = await sameTopic(c, p.keyword);
+            if (same) {
+              ev({ tool: "giao_viec", status: "refused", detail: `Không viết bài "${clip(p.keyword, 80)}": trùng ${same}` });
+              return { tu_choi: `Từ khóa "${p.keyword}" đã có trang/bài: ${same}. Viết thêm sẽ tự tranh hạng — sửa/bổ sung trang đó bằng sua_noi_dung_trang, hoặc chọn từ khóa khác theo ban_do_tu_khoa.` };
+            }
+          }
           const dup = (await c.query(`select root_id from kmc.tasks where workflow_id = $1 and id = root_id and status in ('queued','running','blocked','needs_review') and input_json @> $2::jsonb and created_at > now() - interval '7 days' limit 1`,
             [wf, JSON.stringify(Object.fromEntries(Object.entries(p).filter(([, v]) => typeof v === "string" || typeof v === "number")))])).rows[0];
           if (dup) { ev({ tool: "giao_viec", status: "duplicate", detail: `${WORKFLOWS[wf].name}: đã có việc y hệt đang chạy — dùng lại`, link: `${base}/tasks/${dup.root_id}`, rootId: dup.root_id, workflowId: wf }); return { trung: true, viec_dang_chay: dup.root_id }; }
@@ -239,9 +338,14 @@ export function a01Tools(t: ToolCtx): AgentTool[] {
       input_schema: S({ nen_tang: { type: "string", enum: ["google", "facebook"] }, hanh_dong: { type: "string", enum: ["tam_dung", "bat", "doi_ngan_sach", "tu_khoa_phu_dinh", "tao_chien_dich_f120"] },
         ma_chien_dich: str("mã chiến dịch/nhóm/mẫu (lấy từ xem_quang_cao)"), ngan_sach_ngay: num("đ/ngày"), gia_thau_toi_da: num("đ/lượt bấm, cho tao_chien_dich_f120"), tu_khoa: { type: "array", items: { type: "string" } }, ly_do: str("căn cứ") }, ["nen_tang", "hanh_dong", "ly_do"]),
       run: (i) => t.db(async (c) => adTool(c, t, i, ev)) },
-    { name: "giao_nguoi", description: "Giao việc cho người (Sales, CEO, Marketing, Kỹ thuật BMT, người thiết kế, quản trị web) kèm hạn và kết quả cần có; người nhận được thông báo trong KMC.",
+    { name: "giao_nguoi", description: "Giao việc cho người (Sales, CEO, Marketing, Kỹ thuật BMT, người thiết kế) kèm hạn và kết quả cần có; người nhận được thông báo trong KMC. Không có người quản trị web: việc website A01 tự làm bằng công cụ web.",
       input_schema: S({ vai_tro: { type: "string", enum: ["sales", "ceo", "marketing", "ky_thuat", "thiet_ke", "quan_tri_web"] }, viec: str("việc cần làm"), han: str("hạn"), ket_qua_can_co: str("đầu ra cụ thể") }, ["vai_tro", "viec"]),
       run: (i) => t.db(async (c) => {
+        // 18/12/2026: KMC không có người giữ vai trò quản trị web — giao cho vai trò này từng rơi ngược về thông báo của CEO và việc không ai làm.
+        if (i.vai_tro === "quan_tri_web") {
+          ev({ tool: "giao_nguoi", status: "refused", detail: `Không giao "quản trị web" (không có người giữ vai trò này): ${clip(i.viec, 140)}` });
+          return { tu_choi: "KMC không có người quản trị web. Việc SEO/nội dung/tiêu đề/liên kết/301 trên kavix.vn: A01 tự làm bằng xem_website_chi_tiet, sua_seo_trang, sua_noi_dung_trang, de_xuat_chuyen_huong. Việc cần quyền cao hơn (cài plugin, sửa giao diện, tốc độ máy chủ, GTM): xin_ceo_quyet, nêu rõ việc và người đề xuất làm." };
+        }
         const what = clip(i.viec, 2000);
         const label = { sales: "Sales", ceo: "anh", marketing: "Marketing", ky_thuat: "Kỹ thuật BMT", thiet_ke: "người thiết kế", quan_tri_web: "quản trị web" }[String(i.vai_tro)] ?? String(i.vai_tro);
         return dryOr("giao_nguoi", `Giao ${label}: ${what}${i.han ? ` (hạn ${i.han})` : ""}`, async () => {
