@@ -120,6 +120,10 @@ export async function a01SweepEscalations(orgId: string): Promise<number> {
       `select a.id, a.scope, t.id task_id, t.root_id, t.org_id, t.title, t.agent_id, t.workflow_id, t.status
          from kmc.approvals a join kmc.tasks t on t.id = a.target_id
         where a.action_type = 'escalation' and a.target_type = 'task' and a.status = 'pending' and a.expires_at > now()
+          -- "A01 xin quyết" (công cụ xin_ceo_quyet, scope có van_de) là câu hỏi cho CEO, không phải vướng mắc của việc: chỉ CEO
+          -- quyết hoặc hết hạn mới đóng. Lỗi thật 13–18/12: 7/7 phiếu bị đóng sau vài giây vì việc của A01 vẫn "running"/đã xong,
+          -- nên CEO không thấy cảnh báo trần chi Facebook 8.525.000 đ (18/12).
+          and not (a.scope ? 'van_de')
         order by a.created_at limit 20 for update of a skip locked`)).rows;
     let n = 0;
     for (const r of rows) {
