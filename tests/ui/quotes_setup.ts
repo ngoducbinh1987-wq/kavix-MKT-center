@@ -1,5 +1,5 @@
 /* Dựng DB KIỂM THỬ cho kiểm thử giao diện Báo giá & doanh thu: XÓA SẠCH DB trong DATABASE_URL, tạo ceo@test.vn, sales@test.vn,
-   giang@test.vn (quản lý cấp cao: Sales + quyền BoD), giá niêm yết 2 mã, 2 khách GIẢ LẬP. Không gọi AI, không gửi tin.
+   giang@test.vn (quản lý cấp cao: Sales + quyền quote_senior), giá niêm yết 2 mã, 2 khách GIẢ LẬP. Không gọi AI, không gửi tin.
    Usage: DATABASE_URL=<db kiểm thử> APP_ENV=test npx tsx tests/ui/quotes_setup.ts */
 if (process.env.APP_ENV !== "test" || !process.env.DATABASE_URL) { console.error("Cần APP_ENV=test và DATABASE_URL của DB kiểm thử"); process.exit(1); }
 import { resetDb, makeUser, asOwner } from "../helpers";
@@ -11,7 +11,7 @@ import { withOrg, closePool } from "@/lib/db";
   const sales = await makeUser(org, "sales@test.vn", "sales");
   const giang = await makeUser(org, "giang@test.vn", "sales");
   await asOwner(org, async (c) => {
-    await c.query("insert into kmc.pricing_access (org_id, user_id, scope, granted_by) values ($1,$2,'bod','test')", [org, giang]);
+    await c.query("insert into kmc.pricing_access (org_id, user_id, scope, granted_by) values ($1,$2,'quote_senior','test')", [org, giang]);
     for (const [code, name, spec] of [
       ["F120-KV15S2LZ", "Cáp tín hiệu KAVIX F120 2 lõi x 1.5mm, có chống nhiễu (S), vỏ LSZH", { cores: 2, shield: true, conductor_mat: "BC", insulation: "SIL", sheath: "LSZH", m_per_pack: 200 }],
       ["HOME-KV15X1SI", "Dây đơn KAVIX HOMESAFE 1 lõi x 1.5mm", { cores: 1, conductor_mat: "BC", insulation: "SIL", m_per_pack: 100 }]] as const) {

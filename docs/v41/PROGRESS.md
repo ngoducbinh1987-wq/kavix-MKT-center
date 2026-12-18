@@ -61,4 +61,4 @@ Kiểm thử: 2 test mới trong tests/v41_sales.test.ts; toàn bộ 403/403 đ�
   `src/app/actions/quotes.ts`, API `/api/sales/quotes/[id]/pdf`. Trang `/sales/quotes` (KPI tháng, tìm khách, danh sách, cài đặt CEO), `/sales/quotes/new` (form + `?ext=1` báo giá ngoài),
   `/sales/quotes/[id]` (duyệt, PDF, đã gửi, hợp đồng/từ chối), `/sales/invoices` (dán bảng kê MISA, nhập tay, gắn hợp đồng). Nút trên trang lead + menu "Báo giá & doanh thu".
 - Kiểm thử: tests/sales_quotes.test.ts 11/11; toàn bộ test đạt; E2E `tests/ui/quotes_setup.ts` + `tests/ui/quotes.ts` 17/17 (DB giả lập).
-- Khi lên production: cấp quyền BoD cho anh Giang (`pricing_access` scope bod); CEO điền tên pháp nhân, địa chỉ, MST, hotline ở tab "Cài đặt mẫu báo giá".
+- Khi lên production: cấp quyền `quote_senior` cho anh Giang (migration 0131: chỉ duyệt báo giá, không ban hành bảng giá như BoD); CEO điền tên pháp nhân, địa chỉ, MST, hotline ở tab "Cài đặt mẫu báo giá".

@@ -1,6 +1,6 @@
 /* Báo giá Sales theo form chung Kavix (CEO 18/12/2026) — doanh số báo giá → hợp đồng → doanh thu (hóa đơn MISA).
    - Sales chọn mã hàng từ giá niêm yết đang hiệu lực, nhập số lượng, chỉnh đơn giá tăng/giảm.
-   - Giảm ≤ ngưỡng (mặc định 3%, org_settings sales_quote, chỉ CEO đổi) → Sales tự chốt; vượt → quản lý cấp cao (CEO/BoD) duyệt.
+   - Giảm ≤ ngưỡng (mặc định 3%, org_settings sales_quote, chỉ CEO đổi) → Sales tự chốt; vượt → quản lý cấp cao (CEO hoặc quyền quote_senior/BoD) duyệt.
      DB (kmc.quote_guard) tự tính mức giảm theo giá niêm yết và chặn nếu người duyệt không đủ cấp — app không thể lách.
    - Báo giá lập ngoài KMC (gửi Zalo/Messenger/email) được ghi nhận nguồn "external": không chặn, nhưng tính mức giảm để cảnh báo.
    - Khách đồng ý → hợp đồng (kmc.orders) có số HĐ, ngày ký, giá trị, nhà phân phối. Doanh thu = hóa đơn MISA theo ngày hóa đơn. */
@@ -137,7 +137,7 @@ export async function createSalesQuote(c: PoolClient, who: Who, a: NewQuote) {
 
 /** Quản lý cấp cao duyệt / không duyệt báo giá vượt ngưỡng. Không duyệt → về nháp kèm lý do để Sales sửa. */
 export async function decideSalesQuote(c: PoolClient, who: Who, quoteId: string, approve: boolean, note: string) {
-  if (!(await isSenior(c, who.userId))) throw new AppError("FORBIDDEN", "Chỉ quản lý cấp cao (CEO/Giám đốc) duyệt báo giá vượt ngưỡng", 403);
+  if (!(await isSenior(c, who.userId))) throw new AppError("FORBIDDEN", "Chỉ quản lý cấp cao (CEO, anh Giang) duyệt báo giá vượt ngưỡng", 403);
   const q = (await c.query("select * from kmc.quotes where id = $1 for update", [quoteId])).rows[0];
   if (!q || q.computed_by !== "sales_form") throw new AppError("NOT_FOUND", "Không thấy báo giá", 404);
   if (q.status !== "pending_approval" || !q.approval_id) throw new AppError("NOT_PENDING", `Báo giá đang ở trạng thái ${STATUS_VI[q.status] ?? q.status}`, 409);

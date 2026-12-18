@@ -28,7 +28,7 @@ beforeAll(async () => {
   bodId = await makeUser(orgId, "gd-q@kavix.vn", "sales");
   ceo = { userId: ceoId, role: "ceo", orgId }; sales = { userId: salesId, role: "sales", orgId };
   sales2 = { userId: sales2Id, role: "sales", orgId }; bod = { userId: bodId, role: "sales", orgId };
-  await asOwner(orgId, (c) => c.query("insert into kmc.pricing_access (org_id, user_id, scope, granted_by) values ($1,$2,'bod','test')", [orgId, bodId]));
+  await asOwner(orgId, (c) => c.query("insert into kmc.pricing_access (org_id, user_id, scope, granted_by) values ($1,$2,'quote_senior','test')", [orgId, bodId]));
   for (const [sku, p] of [["F120-KV15S2LZ", 20000], ["HOME-KV15X1SI", 8000]] as const) {
     const id = await web(`user:${ceoId}`, async (c) => (await c.query(
       "insert into kmc.price_policies (org_id, code, kind, sku, rules, effective_from) values ($1,$2,'list_price',$3,$4, current_date - 1) returning id",
