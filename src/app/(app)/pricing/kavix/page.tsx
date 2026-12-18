@@ -4,8 +4,7 @@ import { requirePage, db } from "@/lib/session";
 import { PageHead, Flash, Empty } from "@/components/ui";
 import { PricingTabs } from "@/components/PricingTabs";
 import { fmtDateTime, ictDate } from "@/lib/util";
-import { pricingAccess, f120Scope, kavixPriceList, CHANNEL_VI } from "@/pricing/store";
-import { latestRun } from "@/pricing/modelStore";
+import { pricingAccess, f120Scope, kavixPriceList } from "@/pricing/store";
 import { kavixDecidePrices } from "@/app/actions/pricing";
 import { describeGoods, type MesSpec } from "@/pricing/describe";
 
@@ -22,17 +21,7 @@ export default async function KavixPricePage({ searchParams }: { searchParams: P
     scope: await f120Scope(c),
     list: await kavixPriceList(c),
     mes: (await c.query("select code, sales_name, spec from kmc.mes_products where code like 'F120-%' or code like 'HOME-%'")).rows as { code: string; sales_name: string | null; spec: MesSpec | null }[],
-    run: await latestRun(c).catch(() => null), // Bảng so sánh (RLS intel): OEM của F120
   }));
-  const showOem = d.acc.intel || d.acc.bod; // Giá OEM là giá vốn nội bộ: chỉ ID intel/BoD xem (CEO 18/12/2026)
-  const SIZE_IDX: Record<string, number> = { "0.75": 0, "1": 1, "1.5": 2, "2.5": 3 };
-  const oemOf = (sku: string, rules: Record<string, unknown> | null): number | null => {
-    if (rules && rules.oem_vnd != null) return Number(rules.oem_vnd);
-    const sc = d.scope.find((x) => x.sku === sku);
-    const i = sc ? SIZE_IDX[String(sc.section_mm2)] : undefined;
-    const v = sc && i !== undefined ? d.run?.result?.[sc.shielded ? "S" : "U"]?.rows?.[i]?.oem?.v : null;
-    return typeof v === "number" ? v : null;
-  };
   const vnd = (v: unknown) => (v == null || v === "" ? "N/A" : new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(Number(v)));
   const activeOf = (sku: string) => d.list.filter((p) => p.sku === sku && p.status === "approved" && p.effective_from <= today && (!p.effective_to || p.effective_to >= today));
   const skuSet = [...new Set([...d.scope.map((s) => s.sku), ...d.list.map((p) => p.sku as string)])];
@@ -51,24 +40,22 @@ export default async function KavixPricePage({ searchParams }: { searchParams: P
   const open = d.list.filter((p) => p.status === "draft" || p.status === "pending");
   return (
     <>
-      <PageHead title="Bảng giá" sub="Giá Kavix bán (bán trực tiếp), VNĐ/m, chưa VAT, giao tại nhà máy BMT. Cáp F120 lấy từ cột KAVIX bán lẻ của Bảng so sánh giá; dây đơn HOMESAFE theo bảng giá CEO duyệt. Giám đốc duyệt ban hành; mỗi SKU chỉ một giá đang áp dụng." />
+      <PageHead title="Bảng giá" sub="Bảng giá bán KAVIX để Sales báo khách: VNĐ/m, chưa VAT, giao tại nhà máy BMT." />
       <PricingTabs active="kavix" intel={d.acc.intel} />
       <Flash sp={sp} />
       {groups.map((g) => (
         <section className="card" key={g.title}>
           <h2>{g.title}: giá đang áp dụng ngày {today.split("-").reverse().join("/")}</h2>
           <div className="table-wrap"><table>
-            <thead><tr><th>Mã hàng</th><th>Mô tả hàng hóa (theo MES)</th><th>Kênh</th><th className="num">Giá bán KAVIX (VNĐ/m)</th>{showOem && <th className="num">Giá OEM BMT (VNĐ/m, nội bộ)</th>}<th>Hiệu lực</th><th>Người duyệt</th></tr></thead>
+            <thead><tr><th>Mã hàng</th><th>Mô tả hàng hóa (theo MES)</th><th className="num">Giá bán KAVIX (VNĐ/m, chưa VAT)</th><th>Hiệu lực từ</th></tr></thead>
             <tbody>{g.skus.map((sku) => {
               const a = activeOf(sku);
               const p = a.length === 1 ? a[0] : null;
               return (
                 <tr key={sku}>
-                  <td><b>{sku}</b></td><td><Goods sku={sku} /></td><td>{CHANNEL_VI.truc_tiep}</td>
+                  <td><b>{sku}</b></td><td><Goods sku={sku} /></td>
                   <td className="num">{p ? vnd(p.rules.price_vnd) : <span className="chip warn">{a.length > 1 ? "Mâu thuẫn: nhiều giá cùng hiệu lực" : "Chưa có giá Kavix được duyệt"}</span>}</td>
-                  {showOem && <td className="num">{p ? vnd(oemOf(sku, p.rules)) : "—"}</td>}
-                  <td>{p ? `${p.effective_from.split("-").reverse().join("/")}${p.effective_to ? ` → ${p.effective_to.split("-").reverse().join("/")}` : ""} (v${p.version})` : "—"}</td>
-                  <td>{p ? `${p.approver ?? "?"} · ${fmtDateTime(p.approved_at)}` : "—"}</td>
+                  <td>{p ? `${p.effective_from.split("-").reverse().join("/")}${p.effective_to ? ` → ${p.effective_to.split("-").reverse().join("/")}` : ""}` : "—"}</td>
                 </tr>
               );
             })}</tbody>
@@ -76,16 +63,16 @@ export default async function KavixPricePage({ searchParams }: { searchParams: P
         </section>
       ))}
 
+      {d.acc.bod && (<>
       <section className="card">
         <h2>Chờ xử lý ({open.length})</h2>
         {!open.length ? <Empty>Không có bản nháp hoặc bản chờ duyệt.</Empty> : (
           <form action={kavixDecidePrices}>
             <div className="table-wrap"><table>
-              <thead><tr><th>SKU</th><th className="num">Giá bán</th>{showOem && <th className="num">Giá OEM</th>}<th>Hiệu lực từ</th><th>Trạng thái</th><th>Ghi chú</th>{d.acc.bod && <th>Chọn duyệt</th>}</tr></thead>
+              <thead><tr><th>SKU</th><th className="num">Giá bán</th><th>Hiệu lực từ</th><th>Trạng thái</th><th>Ghi chú</th>{d.acc.bod && <th>Chọn duyệt</th>}</tr></thead>
               <tbody>{open.map((p) => (
                 <tr key={p.id}>
                   <td>{p.sku} <span className="muted">v{p.version}</span></td><td className="num">{vnd(p.rules.price_vnd)}</td>
-                  {showOem && <td className="num">{vnd(oemOf(p.sku, p.rules))}</td>}
                   <td>{p.effective_from.split("-").reverse().join("/")}</td>
                   <td><span className={`chip ${ST[p.status].c}`}>{ST[p.status].l}</span></td><td className="muted">{p.change_note ?? ""}</td>
                   {d.acc.bod && <td>{p.status === "pending" ? <input type="checkbox" name="pid" value={p.id} defaultChecked aria-label={`Duyệt ${p.sku}`} /> : null}</td>}
@@ -114,6 +101,7 @@ export default async function KavixPricePage({ searchParams }: { searchParams: P
           ))}</tbody>
         </table></div>
       </details>
+      </>)}
     </>
   );
 }
