@@ -4,6 +4,7 @@
    3) planDue: khách đến hạn → chọn kênh (policy.ts) → tạo việc + nội dung soạn sẵn. Chỉ gọi AI khi: đến hạn, chế độ "AI soạn"/"AI tự gửi",
       CEO bật sales_ai.care_ai, và có kênh dùng được nội dung (trong ngân sách ai:agent:A01S:day). Gửi khách luôn qua approval → outbox →
       kmc.sales_assert_sendable (kill switch, 24 giờ Messenger, Sales tiếp quản, ngừng liên hệ; KMC không gửi Zalo). */
+import { crmEscalationRecipients } from "@/core/leads";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { withOrg } from "@/lib/db";
@@ -387,12 +388,14 @@ export async function careTick(orgId: string, now = new Date(), opts: { mock?: (
   if (results.some((r) => r.status === "open" || r.status === "pending_approval")) {
     const day = now.toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" });
     await withOrg(ctx, async (c) => {
+      // Việc chưa giao ai → trưởng phòng KD (D41-24: CEO không nhận cảnh báo CRM qua email).
+      const up = await crmEscalationRecipients(c, null);
       await c.query(
         `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
-         select $1, coalesce(t.assignee, u.id), 'care_due', 'Khách đến hạn chăm sóc', count(*) || ' việc chăm sóc đang chờ bạn', '/crm/care?tab=tasks', 'care-digest:' || coalesce(t.assignee, u.id) || ':' || $2
-           from kmc.care_tasks t left join kmc.users u on t.assignee is null and u.status = 'active' and u.role in ('ceo','admin')
-          where t.status in ('open','pending_approval') and (t.assignee is not null or u.id is not null)
-          group by coalesce(t.assignee, u.id) on conflict do nothing`, [orgId, day]);
+         select $1, coalesce(t.assignee, u), 'care_due', 'Khách đến hạn chăm sóc', count(*) || ' việc chăm sóc đang chờ bạn', '/crm/care?tab=tasks', 'care-digest:' || coalesce(t.assignee, u) || ':' || $2
+           from kmc.care_tasks t left join unnest($3::uuid[]) u on t.assignee is null
+          where t.status in ('open','pending_approval') and (t.assignee is not null or u is not null)
+          group by coalesce(t.assignee, u) on conflict do nothing`, [orgId, day, up]);
     });
   }
   return { synced: pre.synced, closed: pre.closed, scored: pre.scored, init: pre.init, due: pre.due.length, results };

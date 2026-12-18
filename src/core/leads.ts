@@ -49,12 +49,23 @@ export function leadDedupeKey(l: { phone?: string | null; email?: string | null;
 }
 
 /** Routing v1 (spec): province/category owner → round robin in that group → fallback Sales lead. Logged with reason. */
+/** Người nhận cảnh báo CRM cần cấp trên (khách chưa có Sales, quá hạn liên hệ lần 2+): trưởng phòng kinh doanh (is_sales_lead, không phải CEO),
+ *  trừ chính người phụ trách. Không có ai → CEO/Quản trị (chỉ trong ứng dụng: CEO không nhận email cảnh báo CRM — D41-24, CEO 18/12/2026). */
+export async function crmEscalationRecipients(c: PoolClient, exclude: string | null): Promise<string[]> {
+  const leads = (await c.query(
+    "select id from kmc.users where status = 'active' and is_sales_lead and role <> 'ceo' and id is distinct from $1", [exclude])).rows.map((r) => r.id as string);
+  if (leads.length) return leads;
+  return (await c.query("select id from kmc.users where status = 'active' and role in ('ceo','admin')")).rows.map((r) => r.id as string);
+}
+
 export async function pickSalesOwner(c: PoolClient, province: string | null, category: string | null): Promise<{ userId: string | null; reason: string }> {
-  const sales = (await c.query(
-    `select u.id, u.provinces, u.categories, u.is_sales_lead,
+  const all = (await c.query(
+    `select u.id, u.provinces, u.categories, u.is_sales_lead, u.role,
             (select max(e.created_at) from kmc.lead_events e where e.event_type = 'assigned' and e.note like '%' || u.id::text || '%') as last_assigned
        from kmc.users u where (u.role = 'sales' or u.is_sales_lead) and u.status = 'active'`, // CEO may act as head of sales (is_sales_lead)
   )).rows;
+  // D41-24: có Sales/trưởng phòng khác thì không giao khách cho CEO (CEO không nhận cảnh báo CRM qua email).
+  const sales = all.some((s) => s.role !== "ceo") ? all.filter((s) => s.role !== "ceo") : all;
   const byLast = (a: { last_assigned: Date | null }, b: { last_assigned: Date | null }) => (a.last_assigned?.getTime() ?? 0) - (b.last_assigned?.getTime() ?? 0);
   if (province) {
     const g = sales.filter((s) => (s.provinces as string[]).includes(province)).sort(byLast);
@@ -133,12 +144,12 @@ export async function ingestInboundLead(c: PoolClient, orgId: string, provider: 
       );
     } else {
       await c.query("insert into kmc.lead_events (org_id, lead_id, event_type, actor, note) values ($1,$2,'note','system:routing',$3)", [orgId, leadId, owner.reason]);
-      // No Sales account yet: a customer request must never sit unseen in the CRM → CEO/admin get it (emailed).
+      // No Sales matched: a customer request must never sit unseen → trưởng phòng KD (emailed); không có thì CEO/admin (trong ứng dụng).
       await c.query(
         `insert into kmc.notifications (org_id, user_id, kind, title, body, link, dedupe_key)
-         select $1, u.id, 'lead_unassigned', $2, $3, $4, $5 || ':' || u.id from kmc.users u where u.status = 'active' and u.role in ('ceo','admin') on conflict do nothing`,
+         select $1, u, 'lead_unassigned', $2, $3, $4, $5 || ':' || u from unnest($6::uuid[]) u on conflict do nothing`,
         [orgId, `[${PRIORITY_LABEL[cls.priority]}] Khách mới chưa có Sales phụ trách — ${SEGMENT_LABEL[cls.segment]}: ${FORM_LABEL[lead.form] ?? "Liên hệ"}${province ? " — " + province : ""}`,
-          [lead.company_name, lead.contact_name, lead.product_interest, (lead.need ?? "").slice(0, 300)].filter(Boolean).join("\n"), `/crm/leads/${leadId}`, `lead:${leadId}:unassigned`],
+          [lead.company_name, lead.contact_name, lead.product_interest, (lead.need ?? "").slice(0, 300)].filter(Boolean).join("\n"), `/crm/leads/${leadId}`, `lead:${leadId}:unassigned`, await crmEscalationRecipients(c, null)],
       );
     }
   }

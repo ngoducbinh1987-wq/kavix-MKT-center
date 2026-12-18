@@ -7,12 +7,15 @@ import { withOrg } from "@/lib/db";
 import { killSwitchActive } from "./control";
 import { sendMail, smtpConfigFromEnv } from "./adapters/email";
 import type { Kpi, ReportItem } from "./reports";
+import { morningSalesSection } from "@/v41/digest";
 
-export const DEFAULT_KINDS = ["escalation_assigned", "a01_assigned", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned", "lead_unassigned"];
+export const DEFAULT_KINDS = ["escalation_assigned", "a01_assigned", "lead_assigned", "approval_pending", "budget_alert", "task_blocked", "task_failed", "prospects_unassigned", "lead_unassigned", "care_due"];
 /** CEO (06/12/2026): "chỉ gửi email các việc quan trọng". CEO chỉ nhận: báo cáo ngày/tuần, phương án chờ CEO duyệt,
  *  việc chỉ CEO quyết được (ngân sách/giá/kỹ thuật ngoài MES), cảnh báo ngân sách, lead khách hàng giao cho CEO
  *  (CEO tạm phụ trách kinh doanh 06/12/2026) và khách mới chưa có người nhận. Mọi việc khác xem trong ứng dụng và báo cáo ngày. */
-export const CEO_KINDS = ["ceo_report", "ceo_task_report", "plan_proposals", "ceo_decision", "budget_alert", "lead_assigned", "lead_unassigned"];
+/** CEO 18/12/2026 (D41-24): cảnh báo CRM (quá hạn liên hệ, khách mới, chăm sóc...) KHÔNG email CEO nữa — gửi Sales phụ trách / trưởng phòng.
+ *  CEO nhận 1 email tổng hợp kinh doanh + chăm sóc khách lúc 06:30 (ceo_report có phần Sales). */
+export const CEO_KINDS = ["ceo_report", "ceo_task_report", "plan_proposals", "ceo_decision", "budget_alert"];
 const MAX_PER_TICK = 20;
 const MAX_AGE_H = 24; // never email stale notifications (e.g. a backlog from before email was turned on)
 
@@ -50,6 +53,14 @@ export async function renderEmail(c: PoolClient, n: { kind: string; title: strin
       html += `<p style="font:14px Arial,sans-serif;margin-top:14px"><b>Rủi ro</b></p><ul style="font:13px Arial,sans-serif">${risks.map((x) => `<li>${esc(x.text)}</li>`).join("")}</ul>`;
     }
     if (r?.body?.data_as_of) lines.push("", `Số liệu đến: ${r.body.data_as_of}`);
+    // D41-24: email 06:30 là email tổng hợp duy nhất của CEO → gộp phần kinh doanh + chăm sóc khách.
+    await c.query("savepoint sales_section");
+    try {
+      const s = await morningSalesSection(c);
+      lines.push(...s.text);
+      html += s.html;
+      await c.query("release savepoint sales_section");
+    } catch (e) { await c.query("rollback to savepoint sales_section"); console.error("[mailer] sales section", (e as Error).message); }
   }
   lines.push("", `Mở: ${link}`, "", "Email tự động từ KAVIX AI Marketing Center (nội bộ).");
   html += `<p style="font:14px Arial,sans-serif;margin-top:16px"><a href="${esc(link)}">Mở trong hệ thống</a></p><p style="font:12px Arial,sans-serif;color:#888">Email tự động từ KAVIX AI Marketing Center (nội bộ).</p>`;

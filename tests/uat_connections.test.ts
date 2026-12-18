@@ -214,7 +214,7 @@ describe("Internal email (SMTP)", () => {
       await q(org, "insert into kmc.users (org_id, email, full_name, role, password_hash) values ($1,'tat.email@test.vn','Tắt email','admin','x')", [org]);
       await q(org, "insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'email_opt_out','[\"Tat.Email@test.vn\"]','approved','test')", [org]);
       await q(org, `insert into kmc.notifications (org_id, user_id, kind, title, body, link)
-        select $1, id, 'lead_unassigned', 'Lead chờ nhận', 'x', '/crm/leads' from kmc.users where email in ('ceo@test.vn','tat.email@test.vn')`, [org]);
+        select $1, id, 'budget_alert', 'Ngân sách 80%', 'x', '/settings' from kmc.users where email in ('ceo@test.vn','tat.email@test.vn')`, [org]);
       expect(await emailNotifications(org)).toBe(1);
       expect(smtp.messages).toHaveLength(2);
       expect(smtp.messages[1]).toContain("ceo@test.vn");
