@@ -11,6 +11,8 @@ export interface RenderMetrics {
   freeze: { start: number; end: number }[];
   check: { errors: number; warnings: number; safeZone: number; textFloor: number; contrast: number };
   render_ms: number;
+  /** Giọng đọc worker thực sự lồng (storyboard trong KMC không chứa giọng — worker thêm lúc dựng). */
+  voice?: { ok: boolean; chars: number; words: number; note?: string };
 }
 
 export interface QaContext {
@@ -36,7 +38,7 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
   const add = (key: string, label: string, max: number, got: number, note?: string, blocking = false) => items.push({ key, label, max, got: Math.max(0, Math.min(max, Math.round(got * 10) / 10)), note, blocking });
   const want = ASPECTS[sb.aspect];
   const dur = totalDuration(sb);
-  const hasVoice = !!sb.voice;
+  const hasVoice = !!sb.voice || !!m.voice?.ok;
 
   // 1. Hình ảnh kỹ thuật (25)
   const resOk = m.probe.width === want.width && m.probe.height === want.height;
@@ -53,7 +55,7 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
     add("loudness", "Độ to −16 ± 2 LUFS (chuẩn mạng xã hội)", 8, within(m.loudness.i, -18, -14) ? 8 : within(m.loudness.i, -21, -11) ? 4 : 1, `${m.loudness.i.toFixed(1)} LUFS`);
     add("peak", "Đỉnh thật ≤ −1 dBTP (không vỡ tiếng)", 4, m.loudness.tp <= -1 ? 4 : m.loudness.tp <= 0 ? 2 : 0, `${m.loudness.tp.toFixed(1)} dBTP`);
     // CEO 18/12: bắt buộc có nhạc nền.
-    add("voice", "Có nhạc nền (và lời thuyết minh nếu có)", 3, sb.music ? (hasVoice ? 3 : 2) : 0, sb.music ? undefined : "thiếu nhạc nền", !sb.music);
+    add("voice", "Có nhạc nền (và lời thuyết minh nếu có)", 3, sb.music ? (hasVoice ? 3 : 2) : 0, !sb.music ? "thiếu nhạc nền" : m.voice && !m.voice.ok ? `không lời: ${m.voice.note ?? "giọng đọc lỗi"}` : undefined, !sb.music);
   } else {
     add("loudness", "Độ to −16 ± 2 LUFS (chuẩn mạng xã hội)", 8, 0, "không có tiếng");
     add("peak", "Đỉnh thật ≤ −1 dBTP", 4, 4);
@@ -62,8 +64,8 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
 
   // 3. Phụ đề (10)
   if (hasVoice) {
-    const words = sb.captions.length;
-    const covered = words ? Math.min(1, (sb.captions[words - 1].end - sb.captions[0].start) / Math.max(1, dur * 0.6)) : 0;
+    const words = sb.captions.length || (m.voice?.words ?? 0);
+    const covered = sb.captions.length ? Math.min(1, (sb.captions[words - 1].end - sb.captions[0].start) / Math.max(1, dur * 0.6)) : words ? 1 : 0;
     add("captions", "Phụ đề tiếng Việt khớp lời đọc", 10, words ? 6 + 4 * covered : 0, words ? `${words} từ` : "thiếu phụ đề");
   } else {
     // Không lời: chữ trên hình đóng vai phụ đề (xem cả khi tắt tiếng).
