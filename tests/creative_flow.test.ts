@@ -337,3 +337,20 @@ describe("V4.3 P14 (CEO 18/12 'Làm cả hai'): kế hoạch sáng tạo tuần 
     expect((r.ke_hoach_gan_day as unknown[]).length).toBeGreaterThan(0);
   });
 });
+
+describe("Video Worker: canh cổng HTTPS (18/12 lỗi 'Không kết nối được Video Worker')", () => {
+  it("mất kết nối → audit đổi trạng thái + báo CEO 1 lần/ngày; có lại → audit ok", async () => {
+    const { probeVideoWorker } = await import("@/video/probe");
+    await withOrg(ctx(), (c) => c.query(`insert into kmc.org_settings (org_id, key, value, status, updated_by) values ($1,'video_studio','{"worker_public_url":"https://w.test:10443"}','approved','t')
+      on conflict (org_id, key) do update set value = kmc.org_settings.value || excluded.value`, [org]));
+    const down = (async () => { throw new Error("connect ECONNREFUSED"); }) as unknown as typeof fetch;
+    const up = (async () => new Response("ok", { status: 200 })) as unknown as typeof fetch;
+    expect(await withOrg({ orgId: org, actor: "system:video", role: "kmc_worker" }, (c) => probeVideoWorker(c, org, down))).toBe(1);
+    expect(await withOrg({ orgId: org, actor: "system:video", role: "kmc_worker" }, (c) => probeVideoWorker(c, org, down))).toBe(1);
+    const q = (sql: string) => asDefiner(async (c) => Number((await c.query(sql)).rows[0].n));
+    expect(await q("select count(*) n from kmc.audit_logs where action = 'video.worker_probe'")).toBe(1);
+    expect(await q("select count(*) n from kmc.notifications where dedupe_key like 'video-worker-down:%'")).toBe(await q("select count(*) n from kmc.users where status = 'active' and role = 'ceo'"));
+    expect(await withOrg({ orgId: org, actor: "system:video", role: "kmc_worker" }, (c) => probeVideoWorker(c, org, up))).toBe(0);
+    expect(await q("select count(*) n from kmc.audit_logs where action = 'video.worker_probe' and detail->>'ok' = 'true'")).toBe(1);
+  });
+});

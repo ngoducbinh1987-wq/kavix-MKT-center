@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/dev/deploy/video/enable-https.sh | sudo bash
 # Làm gì: thêm cổng HTTPS 10443 (Caddy sẵn có, cùng chứng chỉ với Paperclip :8443) → worker 127.0.0.1:8787.
 #   Worker chỉ nhận tệp/trả tệp với liên kết KMC ký có hạn; không liệt kê thư mục. Không đổi cổng 443/8443/9443.
-#   Gỡ: sudo rm /etc/caddy/kmc-video.caddy && sudo kavix caddy && sudo ufw delete allow 10443/tcp
+#   Gỡ: sudo kavix-caddy-keep uninstall && sudo rm /etc/caddy/kmc-video.caddy && sudo kavix caddy && sudo ufw delete allow 10443/tcp
 set -Eeuo pipefail
 PORT=10443
 SNIP=/etc/caddy/kmc-video.caddy
@@ -28,13 +28,11 @@ $HOST:$PORT {
 X
 chown root:caddy "$SNIP"; chmod 640 "$SNIP"
 
-echo "== 2/4 Giữ cấu hình khi chạy lại 'kavix caddy'"
-K=/usr/local/sbin/kavix
-if [ -f "$K" ] && ! grep -q kmc-video.caddy "$K"; then
-  cp -a "$K" "$K.bak-video"
-  sed -i 's#^  } > "\$t"$#    if [ -f /etc/caddy/kmc-video.caddy ]; then printf "import /etc/caddy/kmc-video.caddy\\n"; fi\n  } > "$t"#' "$K"
-  grep -q kmc-video.caddy "$K" && bash -n "$K" || { cp -a "$K.bak-video" "$K"; echo "!! Không sửa được $K: sau này nếu chạy 'kavix caddy' thì chạy lại script này"; }
-fi
+echo "== 2/4 Giữ cổng khi Caddyfile bị sinh lại ('kavix capnhat' / 'kavix caddy')"
+# 18/12/2026: bản vá sed vào /usr/local/sbin/kavix bị mất mỗi lần 'kavix capnhat' cài lại lệnh từ nhánh v3 → cổng 10443 mất.
+# Thay bằng dịch vụ systemd độc lập (deploy/caddy/keep-ports.sh): theo dõi Caddyfile, tự thêm lại import /etc/caddy/*.caddy.
+KEEP_URL=https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/${KMC_VIDEO_BRANCH:-dev}/deploy/caddy/keep-ports.sh
+curl -fsSL "$KEEP_URL" | bash -s install || echo "!! Chưa cài được bộ giữ cổng — chạy lại script này sau"
 C=/etc/caddy/Caddyfile
 T=$(mktemp)
 cp "$C" "$T"

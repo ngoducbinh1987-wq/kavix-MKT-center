@@ -46,6 +46,8 @@ X
       printf '\trespond "Chua dat mat khau" 403\n'
     fi
     echo "}"
+    # Cổng phụ (Video Worker :10443, Zalo bridge :11443, …) nằm trong /etc/caddy/*.caddy — luôn giữ (18/12/2026, xem deploy/caddy/keep-ports.sh)
+    for s in /etc/caddy/*.caddy; do if [ -f "$s" ]; then printf 'import %s\n' "$s"; fi; done
   } > "$t"
   if ! caddy validate --adapter caddyfile --config "$t" >/var/log/kavix-caddy.log 2>&1; then
     echo "Cau hinh web loi, giu ban cu:"; tail -2 /var/log/kavix-caddy.log; rm -f "$t"; return 1

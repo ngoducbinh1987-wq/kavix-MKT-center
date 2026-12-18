@@ -16,7 +16,7 @@ function put(url: string, f: File, type: string, onPct: (p: number) => void): Pr
     x.setRequestHeader("x-filename", encodeURIComponent(f.name));
     x.upload.onprogress = (e) => e.lengthComputable && onPct(Math.round((e.loaded / e.total) * 100));
     x.onload = () => (x.status === 200 ? resolve(x.responseText) : reject(new Error(`HTTP ${x.status} ${x.responseText.slice(0, 120)}`)));
-    x.onerror = () => reject(new Error("Không kết nối được Video Worker"));
+    x.onerror = () => reject(new Error("Không kết nối được Video Worker (cổng HTTPS trên VPS). Trên VPS chạy: sudo kavix-caddy-keep — rồi kéo thả lại"));
     x.send(f);
   });
 }
