@@ -32,6 +32,7 @@
 
 ## Tổng quan điều hành V2 `/` (branch claude/project-thread-ayi2en)
 - Thiết kế, định nghĩa KPI, E2E, rubric, rollback: `docs/exec-dashboard/README.md`. Code `src/v3/executive.ts`, `src/components/exec/*`. Không migration. D41-21.
+- Chi phí AI (18/12, D41-22): Claude trong credits gói Max = không phát sinh tiền; GPT API/Gemini = ngoài gói, trần tháng `ai:extra:month` (`extraMonthScopes` trong `src/core/ai/budget.ts`).
 
 ## Quy tắc bắt buộc
 - Trao đổi tiếng Việt, ngắn. Không bịa số liệu, thông số, chứng nhận; thiếu dữ liệu ghi "chưa xác định"/N/A, không thay bằng 0.

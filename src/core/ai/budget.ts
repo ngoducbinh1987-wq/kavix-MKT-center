@@ -4,6 +4,12 @@ import type { PoolClient } from "pg";
 
 export const ALERT_LEVELS = [0.8, 1] as const;
 
+/** Trần tháng cho phần AI CÓ THỂ PHÁT SINH TIỀN — mọi nhà cung cấp ngoài Anthropic (OpenAI API, Gemini/API ảnh).
+    Anthropic API chỉ dùng trong credits cố định của gói Max (auto-reload tắt, CEO 16/12/2026) nên không tính vào đây.
+    Là phạm vi TÙY CHỌN của reserve_budget_v2: chưa có dòng ngân sách CEO duyệt → không chặn; có dòng → vượt là chặn (fail closed). */
+export const EXTRA_MONTH_SCOPE = "ai:extra:month";
+export const extraMonthScopes = (provider: string | null | undefined): string[] => (provider && provider !== "anthropic" ? [EXTRA_MONTH_SCOPE] : []);
+
 /** Notify CEO/Admin once per scope, period and level when spend+reserved crosses 80% / 100% of an approved cap. */
 export async function checkBudgetAlerts(c: PoolClient, orgId: string): Promise<number> {
   const rows = (await c.query(

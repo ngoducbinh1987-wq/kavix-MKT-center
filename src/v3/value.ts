@@ -2,7 +2,7 @@
    Số thật 06–07/12/2026 (V2.3): 26% tiền AI là benchmark/đề thi, 30% là lượt gọi lỗi. */
 import type { PoolClient } from "pg";
 import { AppError } from "@/lib/util";
-import { positionOf } from "./positions";
+import { POSITIONS, positionOf } from "./positions";
 import type { V3Config } from "./config";
 
 /** Bước chỉ để tự đánh giá hệ thống, không tạo kết quả kinh doanh. */
@@ -31,9 +31,17 @@ export async function assertWorthSpending(c: PoolClient, cfg: V3Config, agentId:
   }
   const pos = cfg.position_caps ? positionOf(agentId) : null;
   if (pos) {
-    const r = (await c.query(
-      `select p.month_cap_vnd::float cap, (select coalesce(sum(l.cost_vnd),0)::float from kmc.llm_calls l left join kmc.tasks t on t.id = l.task_id
-          where l.agent_id = any($2) and l.created_at >= ${MONTH} and not (l.purpose = any($3)) and coalesce(t.workflow_id,'') <> all($4)) used from kmc.positions p where p.id = $1`, [pos.id, pos.agents, EVAL_PURPOSES, EVAL_WORKFLOWS])).rows[0];
+    const r = (await positionCapUsage(c, pos.id))[0];
     if (r && r.used + est > r.cap) throw new AppError("BUDGET_EXCEEDED", `BUDGET_EXCEEDED:ai:position:${pos.id}:month — ${pos.name} đã dùng ${Math.round(r.used)} đ / ${Math.round(r.cap)} đ tháng này`);
   }
+}
+
+/** Chi tháng tính vào trần vị trí — đúng định nghĩa cổng giá trị ở trên (không tính việc tự đánh giá: đề thi, chấm, benchmark).
+    Dùng chung cho cổng chặn và trang Tổng quan để số hiển thị khớp số cưỡng chế. */
+export async function positionCapUsage(c: PoolClient, only?: string): Promise<{ position_id: string; cap: number; used: number }[]> {
+  return (await c.query(
+    `select p.id position_id, p.month_cap_vnd::float cap, (select coalesce(sum(l.cost_vnd),0)::float from kmc.llm_calls l left join kmc.tasks t on t.id = l.task_id
+        where l.agent_id = any(a.agents) and l.created_at >= ${MONTH} and not (l.purpose = any($2)) and coalesce(t.workflow_id,'') <> all($3)) used
+       from kmc.positions p join (select x->>'id' id, array(select jsonb_array_elements_text(x->'agents')) agents from jsonb_array_elements($1::jsonb) x) a on a.id = p.id`,
+    [JSON.stringify(POSITIONS.filter((p) => !only || p.id === only).map((p) => ({ id: p.id, agents: p.agents }))), EVAL_PURPOSES, EVAL_WORKFLOWS])).rows;
 }

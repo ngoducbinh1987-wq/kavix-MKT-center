@@ -28,7 +28,9 @@ Giữ nguyên chức năng: phê duyệt (mở `/approvals/<id>`, duyệt vẫn 
 | Cơ hội mở / chờ trả lời | CRM V2 (`OPEN_STAGES`; khách nhắn sau lần liên hệ cuối) | theo quyền CRM | hiện tại | — |
 | DN xác minh / Google / Nội dung | như trang cũ (`companies.verified_at`; GSC clicks; publications production) | toàn org | hiện tại / 30 ngày / tháng | Google không có dữ liệu → N/A |
 | Không ra kết quả | (chi lượt lỗi + tự kiểm tra) / tổng chi `llm_calls` | toàn org | 30 ngày | tổng chi = 0 → N/A |
-| % hạn mức vị trí | `v3_position_performance.cost_month / month_cap_vnd` | toàn org | tháng | hạn mức 0 → "Không đặt" |
+| % trần vị trí (18/12) | `positionCapUsage` (src/v3/value.ts) = đúng số cổng chặn dùng: chi tháng của tác tử thuộc vị trí, KHÔNG tính việc tự đánh giá (đề thi, chấm, benchmark) / `positions.month_cap_vnd` | toàn org | tháng | trần 0 → "Không đặt" |
+| AI phát sinh tiền (KPI 6, 18/12) | `llm_calls` provider ≠ anthropic (GPT API, Gemini/API ảnh) / trần `ai:extra:month` | toàn org | tháng (giờ VN) | chưa có trần → "Chưa có trần tháng" |
+| Credits Claude trong gói | `llm_calls` provider = anthropic / (`resource_manager.credits.anthropic_api.monthly_credit_usd` × `model_prices.usd_vnd`) | toàn org | tháng dương lịch (chu kỳ credits chưa xác định) | thiếu cấu hình → N/A |
 
 Các nhóm CRM có thể trùng nhau (khách vừa quá hạn vừa chờ trả lời) → không cộng dồn. "Lead thật tháng" ≠ "hồ sơ CRM" (khác kỳ) ≠ "cơ hội mở" (khác trạng thái) — nhãn ghi rõ.
 
@@ -42,7 +44,10 @@ Các nhóm CRM có thể trùng nhau (khách vừa quá hạn vừa chờ trả 
 | Khách chờ trả lời > 0 | chú ý | `/crm/leads?quick=waiting` |
 | Có lead thật trong tháng nhưng 0 lead đủ điều kiện | chú ý | `/pipeline` |
 | Chi AI tháng/ngày ≥ 80% (≥ 100% nghiêm trọng) | chú ý / nghiêm trọng | `/analytics/cost` |
-| Vị trí AI ≥ 100% hạn mức theo dõi | chú ý | `/team` |
+| Ngoài gói: trần tháng `ai:extra:month` ≥ 80% (≥ 100% nghiêm trọng); chưa có trần → thông tin "Cần CEO" | chú ý / nghiêm trọng / thông tin | `/analytics/cost` |
+| Ngoài gói: tác tử GPT ≥ 80% trần ngày (≥ 100% nghiêm trọng); hết lượt ảnh/ngày | chú ý / nghiêm trọng / thông tin | `/analytics/cost`, `/creative` |
+| Credits Claude ≥ 80% (hết thì AI Claude dừng, không phát sinh tiền); chưa xác nhận tắt tự nạp | chú ý / nghiêm trọng | `/ai-resources` |
+| Vị trí ≥ 80% trần vị trí (≥ 100% nghiêm trọng: việc bị chặn) | chú ý / nghiêm trọng | `/team` |
 | Không ra kết quả > 20% | chú ý | `/quality` |
 | Việc AI thất bại/bị chặn 30 ngày | thông tin | `/tasks` |
 | Thông báo chưa đọc (gom theo loại) | thông tin | link của thông báo |
@@ -50,7 +55,7 @@ Xếp: mức → nhóm (CEO → kinh doanh → AI → thông báo) → hạn. Ta
 
 ## 4. Kiểm thử
 - `npm test`: **754 đạt / 4 bỏ qua** (gồm 11 ca mới `tests/exec_dashboard.test.ts`: % > 100% và mục tiêu 0, thứ tự mục tiêu, quy tắc hàng đợi, không quyền CRM, không ngân sách, số CRM = `summarize(loadRows)` của CRM V2 cho CEO và Sales, thông báo không bị đánh dấu đọc, đề xuất đếm thật > 8, doanh thu null, 0 lượt gọi AI). `npm run lint`, `npm run typecheck`, `npm run secrets:scan`, `next build` đạt.
-- E2E trình duyệt `tests/ui/exec_dashboard.ts` (bản build, DB kiểm thử `tests/ui/exec_setup.ts`, dữ liệu giả lập): **26/26** — `evidence/e2e-results.txt`. Gồm: 6 KPI một hàng; KPI CRM = bộ lọc Quá hạn của CRM (CEO 9 = 9; Sales 3 = 3 trong 8 khách được giao); Chờ CEO = menu = DB; tab lọc; ngăn tín hiệu (focus/Escape); ngăn 7 vị trí; mở form giao việc không gửi; 0 POST, 0 gọi AI khi lọc/mở ngăn; vai trò Kỹ thuật thấy "Không có quyền xem"; không cuộn ngang ở 1920/1366/1024/390; trước/sau số việc, lượt gọi AI, thông báo chưa đọc, đề xuất chờ không đổi.
+- E2E trình duyệt `tests/ui/exec_dashboard.ts` (bản build, DB kiểm thử `tests/ui/exec_setup.ts`, dữ liệu giả lập): **29/29** (18/12, thêm 3 kiểm tra chi phí ngoài gói) — `evidence/e2e-results.txt`. Gồm: 6 KPI một hàng; KPI CRM = bộ lọc Quá hạn của CRM (CEO 9 = 9; Sales 3 = 3 trong 8 khách được giao); Chờ CEO = menu = DB; tab lọc; ngăn tín hiệu (focus/Escape); ngăn 7 vị trí; mở form giao việc không gửi; 0 POST, 0 gọi AI khi lọc/mở ngăn; vai trò Kỹ thuật thấy "Không có quyền xem"; không cuộn ngang ở 1920/1366/1024/390; trước/sau số việc, lượt gọi AI, thông báo chưa đọc, đề xuất chờ không đổi.
 - Hiệu suất: thêm 3 câu SQL tổng hợp (CRM, thông báo, đếm đề xuất), 0 lượt gọi AI, không polling. Tải trang 1366 bản build cục bộ ~0,7–0,8 s.
 - Chưa kiểm: dữ liệu production qua giao diện (chưa deploy; chỉ đối chiếu câu SQL ở trên), trình đọc màn hình thật.
 
@@ -76,7 +81,16 @@ Ghi chú có sẵn (không sửa, dùng chung mọi trang): menu trái `height: 
 
 ## 6. Cần CEO chốt
 1. "Doanh thu Marketing" = mọi đơn `confirmed` (như cũ) hay chỉ đơn có `attribution_method` từ Marketing? Hiện chưa có đơn nên đều "Chưa xác định".
-2. Hạn mức vị trí AI chỉ để theo dõi (không chặn chi). CMO AI 124%, Performance & QA 212% → giữ, nâng hạn mức hay giảm việc (quyết ở `/team`).
+2. ~~Hạn mức vị trí~~ — 18/12 đã rõ: trần vị trí CÓ chặn (cổng giá trị V3, `position_caps=true`) nhưng KHÔNG tính tiền tự đánh giá; số 124%/212% hôm 17/12 là do Tổng quan cộng cả tiền thi/chấm → sai. Số đúng 18/12: CMO AI 146.923/400.000 đ (37%), Performance & QA 40.459/200.000 đ (20%). Claude chỉ dùng credits gói Max (đã tắt tự nạp) → không phát sinh tiền; thẻ nâng hạn mức đã rút.
+
+## 6b. Kiểm soát chi phí ngoài gói (18/12/2026, D41-22)
+- CEO: các vị trí dùng Claude đã cố định trong gói Max 100 USD → chỉ cần kiểm soát phần có thể phát sinh tiền.
+- Sổ tháng 12 (prod, đến 18/12 07:15): Anthropic 1,175 tr đ (≈ 44 USD credits); **ngoài gói: 19.825 đ (A12 GPT A02 kiểm soát)**; A14 0 đ; Gemini ảnh 0 lượt (1.400 đ/ảnh, tối đa 3 lượt/ngày); GPT ảnh tắt.
+- Lỗ hổng: không có trần tháng riêng; tổng trần ngày A12 10k + A14 10k + Gemini 4,2k ≈ 750k/tháng. **CEO chọn trần 200.000 đ/tháng** (thẻ 18/12 07:27) → dòng `ai:extra:month` 200.000 đ đã ghi prod (spent đồng bộ 19.825 đ, audit `budget.approve`).
+- Cưỡng chế: `extraMonthScopes(provider)` (src/core/ai/budget.ts) thêm `ai:extra:month` làm phạm vi TÙY CHỌN của `reserve_budget_v2` ở mọi đường giữ chỗ (gateway đồng bộ + sửa JSON + kiểm trước Batch, Batch, agent_loop, Creative ảnh) khi provider ≠ anthropic. Không có dòng → không chặn; vượt → `BUDGET_EXCEEDED:ai:extra:month` (fail closed). Anthropic không bị ảnh hưởng. Không migration.
+- Test: `tests/uat_cost.test.ts` (OpenAI bị chặn khi vượt, Claude không bị tính, chưa có dòng → không chặn); `tests/exec_dashboard.test.ts` (aiCostView, quy tắc hàng đợi); E2E 29/29.
+- Rollback: revert commit; dòng ngân sách `ai:extra:month` có thể giữ (không ai đọc) hoặc đặt `limit_amount` rất lớn.
+- Cần CEO xác nhận: tài khoản OpenAI API trả trước và đã tắt tự nạp (không kiểm tra được từ KMC).
 
 ## 7. Chạy thử / Rollback
 - Dựng DB kiểm thử: `DATABASE_URL=<db kiểm thử> APP_ENV=test npx tsx tests/ui/exec_setup.ts` (XÓA SẠCH DB đó; tài khoản `ceo@test.vn`, `sales@test.vn`, `tech@test.vn`, mật khẩu mặc định của helper kiểm thử). `next build && next start`, rồi `BASE_URL=… EXEC_PW=… DATABASE_URL=… npx tsx tests/ui/exec_dashboard.ts` và `tests/ui/exec_shots.ts`.

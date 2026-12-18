@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { requirePage, db } from "@/lib/session";
 import { can } from "@/lib/rbac";
 import { ceoView } from "@/v3/ceo";
-import { buildActions, crmCareCounts, goalView, unreadNoticeGroups, type ActionGroup } from "@/v3/executive";
+import { aiCostView, buildActions, crmCareCounts, goalView, unreadNoticeGroups, type ActionGroup } from "@/v3/executive";
 import { vnTimeDayMonth } from "@/v3/exec-format";
 import { ictDate } from "@/lib/util";
 import { weekStart } from "@/core/engine/goals";
@@ -25,17 +25,17 @@ export default async function CeoHome({ searchParams }: { searchParams: SP }) {
     if (!(await c.query("select to_regclass('kmc.positions') t")).rows[0].t) return null;
     const d = await ceoView(c);
     const crm = can(u.role, "crm.read") ? await crmCareCounts(c, { userId: u.userId, role: u.role, orgId: u.orgId }) : null;
-    return { d, crm, notices: await unreadNoticeGroups(c, u.userId) };
+    return { d, crm, notices: await unreadNoticeGroups(c, u.userId), ai: await aiCostView(c) };
   });
   if (!data) redirect("/system");   // database chưa lên 0030 → giữ màn hình V2.3
-  const { d, crm, notices } = data;
+  const { d, crm, notices, ai } = data;
   const un = d.money.units;
   const wastePct = un.total > 0 ? Math.round(((un.waste + un.evals) / un.total) * 100) : null;
   const now = new Date();
   const weekEnd = new Date(Date.parse(weekStart(ictDate(now)) + "T00:00:00Z") - 7 * 3600_000 + 7 * 86_400_000);
   const actions = buildActions({
     decisions: d.decisions.map((a) => ({ ...a, owner: positionOf(a.requested_by_agent)?.name ?? a.requested_by_agent, typeLabel: ACTION_LABEL[a.action_type] ?? a.action_type })),
-    crm, leadsMonth: d.stats.leads, qualifiedMonth: d.stats.qualified, money: d.money, team: d.team, wastePct, notices, now,
+    crm, leadsMonth: d.stats.leads, qualifiedMonth: d.stats.qualified, money: d.money, team: d.team, ai, wastePct, notices, now,
   });
   const counts = Object.fromEntries((["ceo", "sales", "ai", "notice"] as ActionGroup[]).map((g) => [g, actions.filter((a) => a.group === g).length])) as Record<ActionGroup, number>;
   counts.ceo = d.decisions_total; counts.notice = notices.total;
@@ -49,7 +49,7 @@ export default async function CeoHome({ searchParams }: { searchParams: SP }) {
         <Link className="btn small primary" href="/reports">Báo cáo điều hành</Link>
       </header>
 
-      <ExecutiveKpiStrip d={d} crm={crm} isCeo={u.role === "ceo"} />
+      <ExecutiveKpiStrip d={d} crm={crm} ai={ai} isCeo={u.role === "ceo"} />
       <SecondaryStrip d={d} crm={crm} />
 
       <div className="ex-grid">
@@ -64,7 +64,7 @@ export default async function CeoHome({ searchParams }: { searchParams: SP }) {
         </section>
         <WeeklyGoals goals={goalView(d.kpi)} weekEnd={weekEnd} />
         <MarketSignals items={d.opportunities} />
-        <AIResourceSummary d={d} wastePct={wastePct} />
+        <AIResourceSummary d={d} ai={ai} wastePct={wastePct} />
       </div>
 
       <DailyActivityStrip d={d} quickTask={can(u.role, "task.create") ? <QuickTask bare /> : null} />

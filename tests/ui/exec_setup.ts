@@ -48,7 +48,15 @@ const H = 3600_000, D = 24 * H;
     for (const [scope, lim, spent] of [["ai:month", 2_000_000, 1_182_513], ["ai:day", 100_000, 23_400]] as const)
       await c.query("insert into kmc.budgets (org_id, scope, limit_amount, spent, period_start, approved_by) values ($1,$2,$3,$4,kmc.budget_period($2),'user:test-ceo')", [org, scope, lim, spent]);
     const cost: [string, number, string | null][] = [["A01", 495_861, null], ["A10", 140_000, null], ["A03", 102_166, null], ["A07", 73_507, null], ["A02", 43_042, null], ["A11", 15_673, null], ["A10", 22_000, "timeout"]];
-    for (const [agent, v, err] of cost) await c.query("insert into kmc.llm_calls (org_id, agent_id, purpose, mode, request_hash, cost_vnd, error_code, created_at) values ($1,$2,'test','mock',md5(random()::text),$3,$4,now() - interval '1 hour')", [org, agent, v, err]);
+    for (const [agent, v, err] of cost) await c.query("insert into kmc.llm_calls (org_id, agent_id, purpose, provider, mode, request_hash, cost_vnd, error_code, created_at) values ($1,$2,'test','anthropic','real',md5(random()::text),$3,$4,now() - interval '1 hour')", [org, agent, v, err]);
+    // 5b. (18/12) Phần có thể phát sinh tiền: A12 GPT 19.825 đ tháng, hôm nay 8.500/10.000 đ (85% trần ngày); A14 trần 10.000 đ. Claude: credits 100 USD, đã tắt tự nạp.
+    await c.query("insert into kmc.llm_calls (org_id, agent_id, purpose, provider, mode, request_hash, cost_vnd, created_at) values ($1,'A12','audit','openai','real',md5(random()::text),11325,now() - interval '3 days'), ($1,'A12','audit','openai','real',md5(random()::text),8500,now() - interval '5 minutes')", [org]);
+    // trần tháng ngoài gói CEO chọn 18/12: 200.000 đ
+    await c.query("insert into kmc.budgets (org_id, scope, limit_amount, spent, period_start, approved_by) values ($1,'ai:extra:month',200000,19825,kmc.budget_period('ai:extra:month'),'user:test-ceo')", [org]);
+    for (const a of ["A12", "A14"]) await c.query("insert into kmc.budgets (org_id, scope, limit_amount, period_start, approved_by) values ($1,$2,10000,kmc.budget_period($2),'user:test-ceo')", [org, `ai:agent:${a}:day`]);
+    await c.query("insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, source_ref, verified_by) values ($1,'anthropic','test-model',1,5,26500,'test','test') on conflict do nothing", [org]);
+    await c.query(`insert into kmc.org_settings (org_id, key, value, updated_by) values ($1,'resource_manager','{"credits":{"anthropic_api":{"linked_max_credits":true,"monthly_credit_usd":100,"credits_only_verified":true}}}','test')
+      on conflict (org_id, key) do update set value = excluded.value`, [org]);
     // 6. Việc: 7 xong hôm nay, 2 vướng
     for (let i = 1; i <= 9; i++) await c.query(
       `insert into kmc.tasks (org_id, agent_id, title, objective, created_by, due_at, idempotency_key, status, output_json, updated_at)

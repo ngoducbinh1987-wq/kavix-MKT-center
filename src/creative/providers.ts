@@ -8,6 +8,7 @@ import { AppError } from "@/lib/util";
 import type { CreativeSettings, ImageProviderCfg } from "./settings";
 import { usableImageProviders, providerDailyMax } from "./settings";
 import { gate, idemKey, linkReservation } from "@/rm/gate";
+import { extraMonthScopes } from "@/core/ai/budget";
 
 export interface ImageRequest { prompt: string; width: number; height: number; image?: Buffer | null; mask?: Buffer | null }
 export interface ImageResult { png: Buffer; provider: string; model: string; cost_vnd: number; request_id: string | null; latency_ms: number }
@@ -108,7 +109,7 @@ export async function generateBackground(orgId: string, s: CreativeSettings, req
       const n = (await imageUsageToday(c))[p.id] ?? 0;
       if (n >= cap) throw new AppError("IMAGE_DAILY_CAP", `${p.id} đã dùng ${n}/${cap} lượt hôm nay (trần CEO duyệt)`);
     }
-    const id = (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) id", [["ai:day", "ai:month", "ai:agent:A13:day"], rm?.extraScopes ?? [], Math.ceil(price)])).rows[0].id as string;
+    const id = (await c.query("select kmc.reserve_budget_v2($1, $2, $3, null) id", [["ai:day", "ai:month", "ai:agent:A13:day"], [...(rm?.extraScopes ?? []), ...extraMonthScopes(p.id)], Math.ceil(price)])).rows[0].id as string;
     await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'agent:A13','creative.image_slot','budget_reservation',$2,$3)",
       [orgId, id, JSON.stringify({ provider: p.id, model: p.model, purpose: o.purpose, cap })]);
     return id;

@@ -226,6 +226,29 @@ describe("Batch API + event-driven", () => {
     delete process.env.OPENAI_API_KEY;
   });
 
+  it("18/12: trần tháng ngoài gói ai:extra:month — chặn OpenAI khi có dòng CEO duyệt và vượt; không chặn Claude (trong credits gói Max); chưa có dòng → không chặn", async () => {
+    const ob = await fakeServer((req, body, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "c", choices: [{ message: { content: JSON.stringify({ answer: "oa" }) } }], usage: { prompt_tokens: 100, completion_tokens: 10 } }));
+    });
+    process.env.OPENAI_API_BASE = ob.url;
+    process.env.OPENAI_API_KEY = "test-openai-key";
+    await withOrg(ctxOf(org), (c) => c.query("insert into kmc.model_prices (org_id, provider, model, input_usd_per_mtok, output_usd_per_mtok, usd_vnd, source_ref, verified_by) values ($1,'openai','fake-oa',1,4,26000,'test','test') on conflict do nothing", [org]));
+    const oa = { orgId: org, taskId: null, maxCostVnd: 50000, config: await cfg("A10"), schema: S, toolName: "extra", routeOverride: { cheap: { provider: "openai", model: "fake-oa" } } };
+    // chưa có dòng ai:extra:month → phạm vi tùy chọn, không chặn (hành vi như trước)
+    expect(await generateStructured({ ...oa, instructions: "extra-1" })).toMatchObject({ output: { answer: "oa" } });
+    await withOrg(ctxOf(org), (c) => c.query("insert into kmc.budgets (org_id, scope, limit_amount, period_start, approved_by) values ($1,'ai:extra:month',1,kmc.budget_period('ai:extra:month'),'ceo:test')", [org]));
+    await expect(generateStructured({ ...oa, instructions: "extra-2" })).rejects.toThrow(/BUDGET_EXCEEDED:ai:extra:month/);
+    // Claude (Anthropic) không tính vào trần ngoài gói
+    replies = [reply({ answer: "claude" }, { input_tokens: 100, output_tokens: 10 })];
+    expect(await generateStructured({ orgId: org, taskId: null, maxCostVnd: 50000, config: await cfg("A10"), instructions: "extra-3", schema: S, toolName: "extra" })).toMatchObject({ output: { answer: "claude" } });
+    const b = await q<{ spent: string; reserved: string }>(org, "select spent, reserved from kmc.budgets where scope = 'ai:extra:month'");
+    expect(Number(b[0].spent) + Number(b[0].reserved)).toBe(0);
+    await withOrg(ctxOf(org), (c) => c.query("update kmc.budgets set limit_amount = 1e9 where scope = 'ai:extra:month'"));
+    await ob.close();
+    delete process.env.OPENAI_API_KEY;
+  });
+
   it("event: approving a technical claim re-queues W03 drafts that were blocked for missing claims", async () => {
     const run = await withOrg(ctxOf(org), (c) => createWorkflowRun(c, { orgId: org, workflowId: "W03", params: { keyword: "cáp chống cháy PH60 cho báo cháy", product_sku: "LINE-KAVIX-F120" }, createdBy: "test", runKey: "evt" }));
     await skipResearch(run.taskIds.research);
