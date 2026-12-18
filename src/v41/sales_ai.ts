@@ -124,6 +124,11 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
     const hist = (await c.query(
       `select direction, author_kind, body, platform_at from (select * from kmc.sales_messages where conversation_id = $1 and (direction = 'in' or status = 'sent')
          and author_ref is distinct from '${META_NOTICE_REF}' order by platform_at desc limit 40) x order by platform_at`, [convId])).rows;
+    // Cùng khách nhắn kênh khác (Messenger/Zalo đã gắn cùng hồ sơ CRM): 15 tin gần nhất để AI hiểu là MỘT khách, không hỏi lại điều khách đã nói.
+    const khac = cv.lead_id ? (await c.query(
+      `select x.channel, m.direction, m.body, m.platform_at from kmc.sales_messages m join kmc.sales_conversations x on x.id = m.conversation_id
+        where x.lead_id = $1 and x.id <> $2 and coalesce(x.work_scope, 'work') = 'work' and (m.direction = 'in' or m.status = 'sent')
+          and m.author_ref is distinct from '${META_NOTICE_REF}' order by m.platform_at desc limit 15`, [cv.lead_id, convId])).rows.reverse() : [];
     // Bối cảnh CRM (đã có trong KMC): nguồn vào, sản phẩm quan tâm, ghi chú người/A01 — KHÔNG có data khách chung hay kết quả đối chiếu nội bộ.
     const lead = cv.lead_id ? (await c.query(
       `select source, utm, ad_platform, product_interest, product_fit, need, created_at from kmc.leads where id = $1`, [cv.lead_id])).rows[0] ?? null : null;
@@ -146,7 +151,7 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
     await c.query("savepoint care_hint");
     try { hint = await careHintForConversation(c, convId); await c.query("release savepoint care_hint"); }
     catch { await c.query("rollback to savepoint care_hint"); }
-    return { cv, last, answered, hist, lead, notes, hoc, hint, playbook: (pbRow?.body as Playbook | undefined) ?? PLAYBOOK_V1, playbookVersion: pbRow ? pbRow.version : `${PLAYBOOK_V1.version}-chua-duyet` };
+    return { cv, last, answered, hist, khac, lead, notes, hoc, hint, playbook: (pbRow?.body as Playbook | undefined) ?? PLAYBOOK_V1, playbookVersion: pbRow ? pbRow.version : `${PLAYBOOK_V1.version}-chua-duyet` };
   });
   if (!s) return { status: "not_found", messageId: null };
   if (!["supervised", "auto"].includes(s.cv.mode) || s.cv.opted_out) return { status: "skipped", messageId: null, reason: `Chế độ ${s.cv.mode}${s.cv.opted_out ? ", khách xin ngừng liên hệ" : ""}` };
@@ -157,6 +162,7 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
   const kb = await salesKnowledge(orgId, recentText); // V4.2, cờ v42.sales_knowledge (mặc định tắt → [])
   const pb = renderSections(sectionsFor(s.playbook, intents));
   const convo = s.hist.map((h) => `[${vnTime(h.platform_at)}] ${h.direction === "in" ? "KHÁCH" : "KAVIX"}: ${h.body}`).join("\n");
+  const convoKhac = s.khac.map((h) => `[${vnTime(h.platform_at)}] [${h.channel === "zalo" ? "Zalo" : h.channel === "messenger" ? "Messenger" : h.channel}] ${h.direction === "in" ? "KHÁCH" : "KAVIX"}: ${h.body}`).join("\n");
   const tinhHuong = situation(s.cv, s.last, s.hist, s.lead, s.notes);
   const strong = needsStrongModel(intents);
   let out: SalesReply | null = null, cost = 0, model: string | null = null, reason = "";
@@ -169,6 +175,7 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
       data: {
         tinh_huong: tinhHuong, cham_soc: s.hint ?? { xin_so_dien_thoai: false, xin_chuyen_zalo: false, ly_do: "chưa gắn hồ sơ CRM" }, khach: s.cv.display_name ?? "chưa rõ tên", kenh: s.cv.channel, giai_doan: s.cv.stage, y_dinh_phat_hien: intents,
         tom_tat_truoc: s.cv.summary ?? "(chưa có)", ho_so: profileForPrompt(s.cv.profile as Profile),
+        ...(convoKhac ? { kenh_khac: "Cùng khách này cũng trao đổi với Kavix qua kênh khác (xem hoi_thoai_kenh_khac). Coi là MỘT khách: không hỏi lại thông tin khách đã cho ở kênh khác, nối tiếp đúng việc đang dở; không trích nguyên văn tin kênh khác." } : {}),
         du_lieu_da_duyet: facts.map((f) => `[${f.id}] ${f.text}`),
         ...(kb.length ? { tri_thuc_noi_bo: knowledgeForPrompt(kb) } : {}),
         hoc_tu_nguoi_that: {
@@ -178,7 +185,7 @@ export async function draftReply(orgId: string, convId: string, opts: { mock?: (
           ban_ai_bi_tu_choi: s.hoc.filter((x) => x.k === "tu_choi").map((x) => ({ ai_viet: x.a, ly_do: x.b })),
         },
       },
-      untrusted: [{ source: "hoi_thoai_khach", text: convo }],
+      untrusted: [{ source: "hoi_thoai_khach", text: convo }, ...(convoKhac ? [{ source: "hoi_thoai_kenh_khac", text: convoKhac }] : [])],
       schema: SalesReply, toolName: "sales_reply", mock: opts.mock, timeoutMs: 45_000,
     });
     if (r.mode === "unavailable") reason = r.reason;

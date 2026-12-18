@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-17T04:45:30.282Z",
+  "at": "2026-12-17T08:12:27.680Z",
   "base": "http://localhost:3100",
   "results": [
     {
@@ -85,7 +85,7 @@
     {
       "name": "lọc kênh Zalo: mọi hàng là Zalo",
       "ok": true,
-      "info": "Zalo|Zalo|Zalo"
+      "info": "Zalo|Zalo|Zalo + Messenger|Zalo"
     },
     {
       "name": "không kết quả: có lời giải thích + nút Bỏ lọc",
@@ -104,6 +104,31 @@
     },
     {
       "name": "hàng đang chọn được đánh dấu",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "khách nhắn Messenger + Zalo: 1 dòng trong hàng đợi, nhãn 'Messenger + Zalo'",
+      "ok": true,
+      "info": "1 dòng"
+    },
+    {
+      "name": "khung chat: tab Tất cả kênh | Messenger | Zalo, lịch sử gộp có tin Zalo gắn nhãn",
+      "ok": true,
+      "info": "Tất cả kênh|Messenger|Zalo · 1 tin Zalo"
+    },
+    {
+      "name": "khung chat chật (tab kênh + banner + nháp bị chặn): khung soạn vẫn nằm trọn trong màn hình",
+      "ok": true,
+      "info": "dư 0px"
+    },
+    {
+      "name": "bấm tab Zalo: chuyển sang cuộc chat Zalo cùng khách, có lối 'Trả lời qua Messenger'",
+      "ok": true,
+      "info": ""
+    },
+    {
+      "name": "bấm 'Tất cả kênh': xem lại lịch sử gộp",
       "ok": true,
       "info": ""
     },

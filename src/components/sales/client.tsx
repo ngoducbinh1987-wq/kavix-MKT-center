@@ -30,7 +30,8 @@ export function QueueSearch({ q, channel }: { q: string; channel: string }) {
       <select name="ch" defaultValue={channel} aria-label="Kênh" onChange={(e) => go({ ch: e.target.value })} key={channel}>
         <option value="">Mọi kênh</option><option value="messenger">Messenger</option><option value="zalo">Zalo</option><option value="website">Website</option><option value="email">Email</option>
       </select>
-      <noscript><button type="submit" className="small">Lọc</button></noscript>
+      {/* Không dùng <noscript> trong client component (lệch HTML khi hydrate, React #418). Nút ẩn: Enter vẫn gửi form khi không có JS. */}
+      <button type="submit" className="sr-only" tabIndex={-1}>Lọc</button>
     </form>
   );
 }
@@ -38,7 +39,10 @@ export function QueueSearch({ q, channel }: { q: string; channel: string }) {
 /** Chấm "đang mở…" trên hàng vừa bấm (không tải trước hàng loạt). */
 export function RowPending() {
   const { pending } = useLinkStatus();
-  return pending ? <span className="sw-rowpending" role="status" aria-label="Đang mở hội thoại" /> : null;
+  // Chỉ hiện sau khi đã hydrate: nếu đang có điều hướng lúc trang vừa tải, pending=true ở trình duyệt nhưng máy chủ render rỗng → lệch HTML (React #418).
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  return mounted && pending ? <span className="sw-rowpending" role="status" aria-label="Đang mở hội thoại" /> : null;
 }
 
 /** Danh sách tin: mở hội thoại → xuống tin mới nhất; đang đọc lịch sử thì KHÔNG tự cuộn khi có tin mới, chỉ hiện nút "Tin mới". */
