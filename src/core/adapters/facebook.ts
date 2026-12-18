@@ -95,18 +95,20 @@ export interface PagePostStats { id: string; message: string; created_time: stri
 
 /** Chỉ số bài đăng còn dùng được sau đợt Meta bỏ "impressions" (15/11/2025, 06/2026): lượt xem và người xem nội dung, lượt bấm. */
 export const FB_POST_METRICS = ["post_media_view", "post_total_media_view_unique", "post_clicks"] as const;
+/** Chỉ số video (video_insights, theo video id): lượt xem, xem ≥ 10 s, xem hết, thời gian xem trung bình (ms). Meta bỏ chỉ số nào thì bỏ qua (không ghi 0). */
+export const FB_VIDEO_METRICS = ["total_video_views", "total_video_10s_views", "total_video_complete_views", "total_video_avg_time_watched"] as const;
 
 /** Bài đã đăng trên trang trong `days` ngày + số cộng dồn đến hiện tại. Chỉ số nào Meta không trả thì bỏ qua (không ghi 0). */
 export async function pagePostsWithStats(cfg: FbConfig, days: number): Promise<PagePostStats[]> {
   const pg = await page(cfg);
   const since = Math.floor(Date.now() / 1000) - days * 86_400;
-  type Raw = { id: string; message?: string; created_time: string; permalink_url?: string; attachments?: { data?: { media_type?: string; type?: string }[] };
+  type Raw = { id: string; message?: string; created_time: string; permalink_url?: string; attachments?: { data?: { media_type?: string; type?: string; target?: { id?: string } }[] };
     shares?: { count?: number }; comments?: { summary?: { total_count?: number } }; reactions?: { summary?: { total_count?: number } } };
   const posts: Raw[] = [];
   let after: string | undefined;
   for (let i = 0; i < 10; i++) {
     const r = await graph<{ data?: Raw[]; paging?: { cursors?: { after?: string }; next?: string } }>(pg.token, `${cfg.pageId}/published_posts`, {
-      fields: "id,message,created_time,permalink_url,attachments{media_type,type},shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)",
+      fields: "id,message,created_time,permalink_url,attachments{media_type,type,target{id}},shares,comments.summary(true).limit(0),reactions.summary(true).limit(0)",
       since: String(since), limit: "50", ...(after ? { after } : {}) });
     posts.push(...(r.data ?? []));
     after = r.paging?.next ? r.paging?.cursors?.after : undefined;
@@ -123,6 +125,14 @@ export async function pagePostsWithStats(cfg: FbConfig, days: number): Promise<P
     // Gọi cả nhóm; Meta từ chối cả lượt nếu có một chỉ số đã bỏ → thử từng chỉ số.
     try { await read(FB_POST_METRICS); } catch { for (const m of FB_POST_METRICS) await read([m]).catch(() => undefined); }
     const a = p.attachments?.data?.[0];
+    const vid = /video/.test(String(a?.media_type ?? a?.type ?? "")) ? a?.target?.id : undefined;
+    if (vid && /^\d+$/.test(vid)) {
+      const readV = async (names: readonly string[]) => {
+        const r = await graph<{ data?: { name: string; values?: { value: unknown }[] }[] }>(pg.token, `${vid}/video_insights`, { metric: names.join(","), period: "lifetime" });
+        for (const d of r.data ?? []) { const v = d.values?.[0]?.value; if (typeof v === "number") metrics[`fb_${d.name}`] = v; }
+      };
+      try { await readV(FB_VIDEO_METRICS); } catch { for (const m of FB_VIDEO_METRICS) await readV([m]).catch(() => undefined); }
+    }
     out.push({ id: p.id, message: p.message ?? "", created_time: p.created_time, permalink: p.permalink_url ?? `https://www.facebook.com/${p.id}`, media: String(a?.media_type ?? a?.type ?? "status").toLowerCase(), metrics });
   }
   return out;

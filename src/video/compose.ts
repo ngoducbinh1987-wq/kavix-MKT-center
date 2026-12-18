@@ -8,7 +8,7 @@ import { ASPECTS, StoryboardSchema, totalDuration, type Beat, type MediaRef, typ
 import { captionsComposition, esc, groupWords } from "./captions";
 
 /** Tăng khi đổi kit/compiler để buộc render lại (mã băm thay đổi). */
-export const KIT_VERSION = 2;
+export const KIT_VERSION = 3;
 
 export interface Kit { base: string; scenes: Partial<Record<SceneKind, string>> }
 
@@ -45,23 +45,24 @@ function sceneFile(kit: Kit, scene: SceneKind, w: number, h: number): string {
   return src.replace("/*@KIT_BASE*/", kit.base).replace('data-width="1920" data-height="1080"', `data-width="${w}" data-height="${h}"`);
 }
 
-function mediaTag(b: Beat, m: MediaRef, start: number, w: number, h: number, z: number): string {
-  const id = `m-${b.id}`;
+function mediaTag(b: Beat, m: MediaRef, start: number, w: number, h: number, z: number, id = `m-${b.id}`, dur = b.duration): string {
   const grade = m.grade ? ` data-color-grading='${attrJson({ preset: m.grade.preset, intensity: m.grade.intensity, adjust: { exposure: m.grade.exposure, contrast: m.grade.contrast } })}'` : "";
   const style = `position:absolute;left:0;top:0;width:${w}px;height:${h}px;object-fit:cover;object-position:${m.focus_x}% ${m.focus_y}%;z-index:${z}`;
-  const timing = `class="clip" data-start="${r3(start)}" data-duration="${r3(b.duration)}" data-track-index="0"`;
+  const timing = `class="clip" data-start="${r3(start)}" data-duration="${r3(dur)}" data-track-index="0"`;
   if (m.kind === "video") return `      <video id="${id}" ${timing} src="${m.path}" data-media-start="${r3(m.start)}" muted playsinline style="${style}"${grade}></video>`;
   return `      <img id="${id}" ${timing} src="${m.path}" alt="" style="${style}"${grade} />`;
 }
 
-function motionTween(b: Beat, m: MediaRef, start: number): string {
-  const sel = `"#m-${b.id}"`;
-  const d = r3(b.duration);
+/** Chuyển động máy quay ảo (v2 mạnh hơn: zoom 12%, lia 5%). Cảnh hook: "đẩy vào" nhanh 0,6 s rồi trôi chậm — giữ mắt người xem. */
+function motionTween(id: string, m: MediaRef, start: number, dur: number, punch = false): string {
+  const sel = `"#${id}"`;
+  const d = r3(dur), t = r3(start);
+  if (punch) return `      tl.fromTo(${sel}, { scale: 1.25 }, { scale: 1.08, duration: 0.6, ease: "power3.out" }, ${t});\n      tl.to(${sel}, { scale: 1.0, duration: ${r3(Math.max(0.2, dur - 0.6))}, ease: "none" }, ${r3(start + 0.6)});`;
   switch (m.motion) {
-    case "zoom_in": return `      tl.fromTo(${sel}, { scale: 1 }, { scale: 1.08, duration: ${d}, ease: "none" }, ${r3(start)});`;
-    case "zoom_out": return `      tl.fromTo(${sel}, { scale: 1.08 }, { scale: 1, duration: ${d}, ease: "none" }, ${r3(start)});`;
-    case "pan_left": return `      tl.fromTo(${sel}, { scale: 1.1, xPercent: 3 }, { scale: 1.1, xPercent: -3, duration: ${d}, ease: "none" }, ${r3(start)});`;
-    case "pan_right": return `      tl.fromTo(${sel}, { scale: 1.1, xPercent: -3 }, { scale: 1.1, xPercent: 3, duration: ${d}, ease: "none" }, ${r3(start)});`;
+    case "zoom_in": return `      tl.fromTo(${sel}, { scale: 1 }, { scale: 1.12, duration: ${d}, ease: "none" }, ${t});`;
+    case "zoom_out": return `      tl.fromTo(${sel}, { scale: 1.12 }, { scale: 1, duration: ${d}, ease: "none" }, ${t});`;
+    case "pan_left": return `      tl.fromTo(${sel}, { scale: 1.12, xPercent: 5 }, { scale: 1.12, xPercent: -5, duration: ${d}, ease: "none" }, ${t});`;
+    case "pan_right": return `      tl.fromTo(${sel}, { scale: 1.12, xPercent: -5 }, { scale: 1.12, xPercent: 5, duration: ${d}, ease: "none" }, ${t});`;
     default: return "";
   }
 }
@@ -82,10 +83,20 @@ export function compileProject(input: Storyboard, kit: Kit): CompiledProject {
   tweens.push(`      tl.set("#dip", { opacity: 0 }, 0);`);
   sb.beats.forEach((b, i) => {
     if (b.media) {
+      // v2: hai cảnh quay trong một cảnh (cắt tại cut_at) — nhịp nhanh hơn, chữ/lời vẫn liền mạch.
+      const cut = b.media2 && b.cut_at && b.cut_at < b.duration - 0.6 ? b.cut_at : null;
+      const d1 = cut ?? b.duration;
       media.push(b.media);
-      clips.push(mediaTag(b, b.media, t, w, h, 1));
-      const mt = motionTween(b, b.media, t);
+      clips.push(mediaTag(b, b.media, t, w, h, 1, `m-${b.id}`, d1));
+      const mt = motionTween(`m-${b.id}`, b.media, t, d1, b.scene === "hook");
       if (mt) tweens.push(mt);
+      if (cut && b.media2) {
+        media.push(b.media2);
+        clips.push(mediaTag(b, b.media2, t + cut, w, h, 1, `m2-${b.id}`, b.duration - cut));
+        const mt2 = motionTween(`m2-${b.id}`, b.media2, t + cut, b.duration - cut);
+        if (mt2) tweens.push(mt2);
+        tweens.push(`      tl.fromTo("#dip", { opacity: 0.35 }, { opacity: 0, duration: 0.15, ease: "power2.out" }, ${r3(t + cut)});`);
+      }
     }
     if (b.scene !== "none") {
       usedScenes.add(b.scene);

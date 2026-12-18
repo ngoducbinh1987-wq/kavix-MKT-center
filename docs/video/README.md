@@ -65,3 +65,11 @@ sudo sed -i 's|^GOOGLE_TTS_API_KEY=.*|GOOGLE_TTS_API_KEY=KHOA|' /etc/kmc-video/w
 curl -fsSL https://raw.githubusercontent.com/ngoducbinh1987-wq/kavix-MKT-center/dev/deploy/video/install-video-worker.sh | sudo KMC_VIDEO_BRANCH=dev bash
 ```
 Google KHÔNG tự dừng khi hết 1 triệu ký tự miễn phí → worker tự dừng ở `GOOGLE_TTS_MONTHLY_CHAR_CAP` (500.000), sau đó video không lời. Nên đặt thêm Budget alert trong Billing.
+
+## Video v2 — độ hấp dẫn (18/12, V-015)
+- **Kịch bản:** mọi mẫu (version 2) mở bằng cảnh `hook` 2–3 giây (ô `line` ≤10 chữ, ô `highlight` 1–3 chữ). Quy tắc trong `CREATIVE_RULES` (`src/video/planner.ts`).
+- **Dựng (KIT_VERSION 3):** cảnh ≥3,2 giây dùng 2 cảnh quay (`media2`, `cut_at`), zoom 1,12 / lia 5%, hook có "punch" 1,25→1,0.
+- **Nhạc nền:** tải mp3 vào Thư viện tư liệu → loại âm thanh, thẻ `nhac-nen`, quyền "Được cấp phép"/"Sở hữu", bấm duyệt. Không có bài nào đạt → video không nhạc. Không dùng nhạc chưa rõ bản quyền.
+- **AI chấm độ hấp dẫn:** worker gửi 6 ảnh khung hình 360px; A14 (GPT) chấm hook/khớp hình-lời/nhịp/hoàn thiện. Cần A14 bật. Trần 800 đ/bản, tính vào `ai:extra:month`. Tắt: `video_studio.creative_review=false`. Lỗi/không có ngân sách → bỏ qua chấm (không chặn).
+- **Số liệu Facebook:** đồng bộ hiệu quả đọc `video_insights` (lượt xem, 10 giây, xem hết, thời gian xem TB) cho bài video; A01 nhận `video_da_dang` khi viết kịch bản.
+- **Sau khi gộp:** chạy lại bộ cài worker trên VPS (để có ảnh khung hình gửi chấm).

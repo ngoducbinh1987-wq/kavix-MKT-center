@@ -51,6 +51,9 @@ export const BeatSchema = z.object({
   vars: z.record(z.string(), z.union([z.string(), z.number()])).default({}),
   duration: z.number().min(1).max(30),
   media: MediaRefSchema.optional(),
+  /** Cảnh quay thứ hai trong cùng cảnh (v2: cắt nhanh 1,5–2,5 s/cảnh quay). Bắt đầu tại cut_at (giây tính từ đầu cảnh). */
+  media2: MediaRefSchema.optional(),
+  cut_at: z.number().min(0.8).max(29).optional(),
   /** Lời thuyết minh của cảnh (đọc bằng TTS hoặc thu sẵn); để trống = không lời */
   voice: z.string().max(400).default(""),
   sfx: z.enum(SFX).optional(),
@@ -84,3 +87,9 @@ export const StoryboardSchema = z.object({
 export type Storyboard = z.infer<typeof StoryboardSchema>;
 
 export const totalDuration = (sb: Pick<Storyboard, "beats">) => Math.round(sb.beats.reduce((s, b) => s + b.duration, 0) * 1000) / 1000;
+
+/** Mọi cảnh quay một storyboard dùng (cảnh chính + cảnh cắt thứ hai) — để kiểm quyền, tải tệp, đếm lượt dùng. */
+export const beatMedia = (b: Pick<Beat, "media" | "media2">): MediaRef[] => [b.media, b.media2].filter((m): m is MediaRef => !!m);
+/** asset_id tư liệu của storyboard (cảnh quay + nhạc nền). */
+export const storyboardAssetIds = (sb: Pick<Storyboard, "beats" | "music">): string[] =>
+  [...new Set([...sb.beats.flatMap((b) => beatMedia(b).map((m) => m.asset_id)), sb.music?.asset_id].filter((x): x is string => !!x))];
