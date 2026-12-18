@@ -1,6 +1,6 @@
 /* Bộ tiêu chí nghiệm thu video (100 điểm). Đo bằng số liệu thật từ FFmpeg/ffprobe và `hyperframes check` trên worker,
    cộng kiểm tra nội dung (số liệu chỉ từ claim đã duyệt) và quyền tư liệu. Một lỗi "chặn" → trượt, dù tổng điểm cao. */
-import { ASPECTS, totalDuration, type Storyboard } from "./storyboard";
+import { ASPECTS, MIN_COVER_KEEP, coverKeep, totalDuration, type Storyboard } from "./storyboard";
 import type { VideoTemplate } from "./templates";
 
 export interface RenderMetrics {
@@ -52,11 +52,12 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
   if (m.loudness) {
     add("loudness", "Độ to −16 ± 2 LUFS (chuẩn mạng xã hội)", 8, within(m.loudness.i, -18, -14) ? 8 : within(m.loudness.i, -21, -11) ? 4 : 1, `${m.loudness.i.toFixed(1)} LUFS`);
     add("peak", "Đỉnh thật ≤ −1 dBTP (không vỡ tiếng)", 4, m.loudness.tp <= -1 ? 4 : m.loudness.tp <= 0 ? 2 : 0, `${m.loudness.tp.toFixed(1)} dBTP`);
-    add("voice", "Có lời thuyết minh hoặc nhạc nền có quyền", 3, hasVoice || sb.music ? 3 : 1);
+    // CEO 18/12: bắt buộc có nhạc nền.
+    add("voice", "Có nhạc nền (và lời thuyết minh nếu có)", 3, sb.music ? (hasVoice ? 3 : 2) : 0, sb.music ? undefined : "thiếu nhạc nền", !sb.music);
   } else {
     add("loudness", "Độ to −16 ± 2 LUFS (chuẩn mạng xã hội)", 8, 0, "không có tiếng");
     add("peak", "Đỉnh thật ≤ −1 dBTP", 4, 4);
-    add("voice", "Có lời thuyết minh hoặc nhạc nền có quyền", 3, 0, "video câm");
+    add("voice", "Có nhạc nền (và lời thuyết minh nếu có)", 3, 0, "video câm", true);
   }
 
   // 3. Phụ đề (10)
@@ -71,7 +72,16 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
   }
 
   // 4. Bố cục & nhận diện (20)
-  add("hf_check", "HyperFrames check: 0 lỗi", 8, m.check.errors ? 0 : 8, `${m.check.errors} lỗi, ${m.check.warnings} cảnh báo`, m.check.errors > 0);
+  // CEO 18/12: hình không được cắt mất phần lớn (clip ngang trong khung dọc) và không dùng cảnh có chữ in sẵn. Vi phạm = chặn.
+  const frame = ASPECTS[sb.aspect];
+  const bad: string[] = [];
+  for (const b of sb.beats) for (const mr of [b.media, b.media2]) {
+    if (!mr) continue;
+    if (mr.burned_text) bad.push(`${b.id}: cảnh có chữ in sẵn`);
+    else if (mr.fit !== "blur" && coverKeep(mr.src_w, mr.src_h, frame.width, frame.height) < MIN_COVER_KEEP) bad.push(`${b.id}: cắt mất ${Math.round((1 - coverKeep(mr.src_w, mr.src_h, frame.width, frame.height)) * 100)}% hình`);
+  }
+  add("framing", "Khung hình đúng tỷ lệ, không cắt mất hình, không chữ in sẵn", 2, bad.length ? 0 : 2, bad.join("; ") || undefined, bad.length > 0);
+  add("hf_check", "HyperFrames check: 0 lỗi", 6, m.check.errors ? 0 : 6, `${m.check.errors} lỗi, ${m.check.warnings} cảnh báo`, m.check.errors > 0);
   add("safe_zone", "Chữ trong vùng an toàn nền tảng", 4, Math.max(0, 4 - m.check.safeZone));
   add("text_floor", "Cỡ chữ đọc được trên điện thoại", 3, Math.max(0, 3 - m.check.textFloor - m.check.contrast));
   // CEO 15/12/2026: logo góc trên phải + hotline suốt video + cảnh kết có số điện thoại. Thiếu = chặn.
@@ -93,8 +103,10 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
   // Cảnh không có hình thật (nền trơn) làm video "trống": tính tỷ lệ cảnh nội dung có cảnh quay (trừ CTA).
   const content = sb.beats.filter((b) => b.scene !== "cta");
   const covered = content.length ? content.filter((b) => b.media).length / content.length : 1;
+  // CEO 18/12: cảnh nền tối (không hình) = chặn.
+  const empty = content.filter((b) => !b.media).map((b) => b.id);
   add("real_shots", `Ít nhất ${ctx.template.min_real_shots} cảnh quay thật, mọi cảnh nội dung có hình`, 4,
-    4 * Math.min(1, ctx.realShots / ctx.template.min_real_shots) * covered, `${ctx.realShots} cảnh thật, ${Math.round(covered * 100)}% cảnh có hình`);
+    4 * Math.min(1, ctx.realShots / ctx.template.min_real_shots) * covered, empty.length ? `Cảnh nền tối (không hình): ${empty.join(", ")}` : `${ctx.realShots} cảnh thật, 100% cảnh có hình`, empty.length > 0);
 
   const score = Math.round(items.reduce((s, i) => s + i.got, 0));
   const blockers = items.filter((i) => i.blocking).map((i) => `${i.label}${i.note ? `: ${i.note}` : ""}`);

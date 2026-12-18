@@ -8,7 +8,7 @@ import { ASPECTS, StoryboardSchema, totalDuration, type Beat, type MediaRef, typ
 import { captionsComposition, esc, groupWords } from "./captions";
 
 /** Tăng khi đổi kit/compiler để buộc render lại (mã băm thay đổi). */
-export const KIT_VERSION = 3;
+export const KIT_VERSION = 4;
 
 export interface Kit { base: string; scenes: Partial<Record<SceneKind, string>> }
 
@@ -37,6 +37,8 @@ export interface CompiledProject {
 const attrJson = (v: unknown) => esc(JSON.stringify(v));
 /** Độ dài thật của sfx đóng gói (ffprobe); slot không dài hơn tệp. */
 export const SFX_SEC: Record<string, number> = { whoosh: 0.57, "whoosh-short": 0.57, "impact-bass-1": 2.11, pop: 0.72, chime: 2.54, riser: 3, "click-soft": 0.36 };
+/** Video không lời: nhạc là âm thanh chính (đủ −16 LUFS); có lời: nhạc lùi xuống làm nền. */
+export const MUSIC_SOLO_VOLUME = 0.8;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 function sceneFile(kit: Kit, scene: SceneKind, w: number, h: number): string {
@@ -45,12 +47,23 @@ function sceneFile(kit: Kit, scene: SceneKind, w: number, h: number): string {
   return src.replace("/*@KIT_BASE*/", kit.base).replace('data-width="1920" data-height="1080"', `data-width="${w}" data-height="${h}"`);
 }
 
-function mediaTag(b: Beat, m: MediaRef, start: number, w: number, h: number, z: number, id = `m-${b.id}`, dur = b.duration): string {
-  const grade = m.grade ? ` data-color-grading='${attrJson({ preset: m.grade.preset, intensity: m.grade.intensity, adjust: { exposure: m.grade.exposure, contrast: m.grade.contrast } })}'` : "";
-  const style = `position:absolute;left:0;top:0;width:${w}px;height:${h}px;object-fit:cover;object-position:${m.focus_x}% ${m.focus_y}%;z-index:${z}`;
-  const timing = `class="clip" data-start="${r3(start)}" data-duration="${r3(dur)}" data-track-index="0"`;
+function mediaEl(m: MediaRef, id: string, timing: string, style: string, grade: string): string {
   if (m.kind === "video") return `      <video id="${id}" ${timing} src="${m.path}" data-media-start="${r3(m.start)}" muted playsinline style="${style}"${grade}></video>`;
   return `      <img id="${id}" ${timing} src="${m.path}" alt="" style="${style}"${grade} />`;
+}
+
+/** fit=cover: lấp đầy khung (cắt). fit=blur: tỷ lệ gốc lệch xa khung (vd clip ngang trong video dọc) → nền là chính hình đó phóng to + làm mờ,
+    hình gốc nguyên vẹn ở giữa. Không bao giờ cắt mất phần lớn hình. */
+function mediaTag(b: Beat, m: MediaRef, start: number, w: number, h: number, z: number, id = `m-${b.id}`, dur = b.duration): string {
+  const grade = m.grade ? ` data-color-grading='${attrJson({ preset: m.grade.preset, intensity: m.grade.intensity, adjust: { exposure: m.grade.exposure, contrast: m.grade.contrast } })}'` : "";
+  const timing = `class="clip" data-start="${r3(start)}" data-duration="${r3(dur)}" data-track-index="0"`;
+  const box = `position:absolute;left:0;top:0;width:${w}px;height:${h}px`;
+  if (m.fit === "blur") {
+    const bg = `${box};object-fit:cover;filter:blur(36px) brightness(0.55);transform:scale(1.15);z-index:${z}`;
+    const fg = `${box};object-fit:contain;object-position:50% 50%;z-index:${z}`;
+    return `${mediaEl(m, `${id}-bg`, timing.replace('data-track-index="0"', 'data-track-index="9"'), bg, "")}\n${mediaEl(m, id, timing, fg, grade)}`;
+  }
+  return mediaEl(m, id, timing, `${box};object-fit:cover;object-position:${m.focus_x}% ${m.focus_y}%;z-index:${z}`, grade);
 }
 
 /** Chuyển động máy quay ảo (v2 mạnh hơn: zoom 12%, lia 5%). Cảnh hook: "đẩy vào" nhanh 0,6 s rồi trôi chậm — giữ mắt người xem. */
@@ -140,7 +153,7 @@ export function compileProject(input: Storyboard, kit: Kit): CompiledProject {
   }
   if (sb.music) {
     audio.push(sb.music.path);
-    clips.push(`      <audio id="music" class="clip" src="${sb.music.path}" data-start="0" data-duration="${total}" data-track-index="7" data-volume="${sb.music.volume}" data-fade-in="0.8" data-fade-out="1.5"></audio>`);
+    clips.push(`      <audio id="music" class="clip" src="${sb.music.path}" data-start="0" data-duration="${total}" data-track-index="7" data-volume="${sb.voice ? sb.music.volume : Math.max(sb.music.volume, MUSIC_SOLO_VOLUME)}" data-fade-in="0.8" data-fade-out="1.5"></audio>`);
   }
 
   for (const s of usedScenes) files[`compositions/${s}.html`] = sceneFile(kit, s, w, h);
