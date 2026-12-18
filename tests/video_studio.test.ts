@@ -165,6 +165,15 @@ describe("QA video", () => {
   it("video câm (chưa có giọng đọc/nhạc) không đạt 90", () => {
     expect(scoreVideo(sb, METRICS({ loudness: null }), ctx).score).toBeLessThan(90);
   });
+  it("giọng đọc do worker báo (metrics.voice) được QA tính, lỗi giọng hiện lý do", () => {
+    const music = { ...sb, music: withVoice.music };
+    const base = scoreVideo(music, METRICS(), ctx);
+    const ok = scoreVideo(music, METRICS({ voice: { ok: true, chars: 300, words: 60 } }), ctx);
+    expect(ok.items.find((i) => i.key === "voice")!.got).toBe(3);
+    expect(ok.score).toBeGreaterThan(base.score);
+    const bad = scoreVideo(music, METRICS({ voice: { ok: false, chars: 0, words: 0, note: "Google TTS 400" } }), ctx);
+    expect(bad.items.find((i) => i.key === "voice")!.note).toContain("Google TTS 400");
+  });
 });
 
 describe("Không nền tối, luôn có nhạc (CEO 18/12)", () => {

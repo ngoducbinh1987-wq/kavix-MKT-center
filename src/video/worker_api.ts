@@ -44,6 +44,7 @@ const Complete = z.object({
     black: z.array(z.object({ start: Metric, end: Metric })).max(200), freeze: z.array(z.object({ start: Metric, end: Metric })).max(200),
     check: z.object({ errors: z.number().int(), warnings: z.number().int(), safeZone: z.number().int(), textFloor: z.number().int(), contrast: z.number().int() }),
     render_ms: z.number().int().min(0),
+    voice: z.object({ ok: z.boolean(), chars: z.number().int().min(0), words: z.number().int().min(0), note: z.string().max(300).optional() }).optional(),
   }),
 });
 

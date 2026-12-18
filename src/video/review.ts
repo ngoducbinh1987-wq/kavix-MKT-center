@@ -34,7 +34,8 @@ export async function reviewCreative(orgId: string, sb: Storyboard, frames: { at
   const cfg = await withOrg({ orgId, actor: "agent:A14", role: "kmc_worker" }, async (c) =>
     (await c.query("select * from kmc.agent_configs where agent_id = 'A14' and is_current")).rows[0] as AgentConfigRow | undefined);
   if (!cfg?.enabled) return { status: "skipped", reason: "A14 (Art Director) chưa bật" };
-  const shots = frames.slice(0, 6);
+  // 3 ảnh (hook, giữa, cuối) để ước tính ≤ trần 800 đ/bản CEO duyệt (gateway ước 1.600 token/ảnh; 6 ảnh ≈ 1.400 đ bị chặn 18/12).
+  const shots = frames.length > 3 ? [frames[0], frames[Math.floor(frames.length / 2)], frames[frames.length - 1]] : frames;
   const g = await generateStructured({
     orgId, taskId: opts.taskId ?? null, maxCostVnd: 800, config: cfg, tier: "cheap", toolName: "video_creative_review", schema: CreativeReview,
     instructions: [

@@ -141,13 +141,15 @@ export async function render(j: RenderJob, heartbeat: (p: Record<string, unknown
   const outFile = path.join(DATA, outRel);
   const dir = path.join(DATA, "work", j.job.id);
   fs.mkdirSync(dir, { recursive: true });
+  let voice: RenderMetrics["voice"];
   let chars = 0, check: RenderMetrics["check"] = { errors: 0, warnings: 0, safeZone: 0, textFloor: 0, contrast: 0 };
   const checkFile = path.join(DATA, "renders", `${j.job.spec_hash.slice(0, 32)}.check.json`);
   fs.mkdirSync(path.join(DATA, "renders"), { recursive: true });
   if (!fs.existsSync(outFile)) {                                     // cache: cùng spec_hash đã render → dùng lại
     // Giọng đọc lỗi (hết hạn mức miễn phí, sai khóa, chạm trần tháng) → vẫn dựng video không lời, không chặn, không phát sinh tiền.
-    try { const v = await voiceOver(sb, dir); sb = v.sb; chars = v.chars; }
-    catch (e) { await heartbeat({ step: "voice_skipped", reason: String((e as Error).message).slice(0, 200) }); }
+    try { const v = await voiceOver(sb, dir); sb = v.sb; chars = v.chars; voice = sb.voice ? { ok: true, chars, words: sb.captions.length } : { ok: false, chars: 0, words: 0, note: speaker() ? "kịch bản không có lời" : "chưa cài khóa giọng đọc" }; }
+    catch (e) { const note = String((e as Error).message).slice(0, 200); voice = { ok: false, chars: 0, words: 0, note }; await heartbeat({ step: "voice_skipped", reason: note }); }
+    fs.writeFileSync(path.join(DATA, "renders", `${j.job.spec_hash.slice(0, 32)}.voice.json`), JSON.stringify(voice));
     await heartbeat({ step: "compose" });
     const cp = compileProject(sb, loadKit(env.VIDEO_KIT_DIR));
     const byPath = new Map(j.media.map((m) => [m.project_path, media(m.storage_path)]));
@@ -173,13 +175,17 @@ export async function render(j: RenderJob, heartbeat: (p: Record<string, unknown
     if ((await probe(raw)).hasAudio) await normalizeAudio(raw, outFile + ".tmp.mp4"); else fs.copyFileSync(raw, outFile + ".tmp.mp4");
     fs.renameSync(outFile + ".tmp.mp4", outFile);
     await thumbnail(outFile, Math.min(2, totalDuration(sb) / 2), outFile.replace(/\.mp4$/, ".jpg"), false);
-  } else if (fs.existsSync(checkFile)) check = JSON.parse(fs.readFileSync(checkFile, "utf8"));
+  } else if (fs.existsSync(checkFile)) {
+    check = JSON.parse(fs.readFileSync(checkFile, "utf8"));
+    const vf = path.join(DATA, "renders", `${j.job.spec_hash.slice(0, 32)}.voice.json`);
+    if (fs.existsSync(vf)) voice = JSON.parse(fs.readFileSync(vf, "utf8"));
+  }
   const frames = await reviewFrames(outFile, totalDuration(sb), dir).catch(() => []);
   await heartbeat({ step: "measure" });
   const pr = await probe(outFile);
   const metrics: RenderMetrics = {
     probe: { width: pr.width, height: pr.height, fps: pr.fps, duration: pr.duration, vcodec: pr.vcodec, acodec: pr.acodec, bytes: pr.bytes },
-    loudness: pr.hasAudio ? await loudness(outFile) : null, ...(await blackAndFreeze(outFile)), check, render_ms: Date.now() - t0,
+    loudness: pr.hasAudio ? await loudness(outFile) : null, ...(await blackAndFreeze(outFile)), check, render_ms: Date.now() - t0, ...(voice ? { voice } : {}),
   };
   fs.rmSync(dir, { recursive: true, force: true });
   return api("complete", { frames, job_id: j.job.id, output_path: outRel, output_sha256: await sha256File(outFile), output_bytes: pr.bytes, thumb_path: outRel.replace(/\.mp4$/, ".jpg"),
