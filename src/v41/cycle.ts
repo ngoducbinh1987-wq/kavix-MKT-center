@@ -46,6 +46,8 @@ export async function salesTick(orgId: string, now = new Date()) {
       `${r.display_name ?? "Khách"}${r.trong_cua_so_24h ? "" : " — ngoài 24 giờ Messenger: gọi/Zalo"}`, `/sales?c=${r.conversation_id}`, `sales-fu:${r.conversation_id}:${r.ly_do}:${day}`);
     return rows.length;
   });
+  // Báo giá quá hạn → "hết hạn" (SQL, 0 đ). Không đụng báo giá khách đã đồng ý/từ chối.
+  out.quotes_expired = await withOrg(ctx, async (c) => (await c.query("select kmc.expire_quotes() n")).rows[0].n).catch((e) => ({ error: (e as Error).message.slice(0, 300) }));
   // CRM Customer Care: gom lịch sử, đóng việc đã xong, khách đến hạn → việc cho Sales / tin chờ duyệt (AI chỉ khi CEO bật sales_ai.care_ai).
   out.care = await careTick(orgId, now).catch((e) => ({ error: (e as Error).message.slice(0, 300) }));
   return out;

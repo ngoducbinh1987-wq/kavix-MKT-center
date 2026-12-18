@@ -30,6 +30,7 @@ export const NAV = [
   { href: "/chat", label: "Trao đổi với CMO AI", short: "Trao đổi", icon: I.chat },
   { href: "/goals", label: "Mục tiêu", icon: I.target },
   { href: "/sales", label: "Bán hàng (Sales AI)", short: "Bán hàng", icon: I.chat },
+  { href: "/sales/quotes", label: "Báo giá & doanh thu", short: "Báo giá", icon: I.clip },
   { href: "/crm/leads", label: "Khách hàng (CRM)", short: "CRM", icon: I.crm },
   { href: "/pipeline", label: "Phễu khách hàng", short: "Khách", icon: I.crm },
   { href: "/approvals", label: "Phê duyệt", short: "Duyệt", icon: I.approve },
@@ -46,7 +47,9 @@ export const NAV = [
   { href: "/more", label: "Thêm", icon: I.more },
 ];
 
-const active = (p: string, href: string) => (href === "/" ? p === "/" : p === href || p.startsWith(href + "/"));
+const hit = (p: string, href: string) => (href === "/" ? p === "/" : p === href || p.startsWith(href + "/"));
+/** Mục khớp dài nhất mới sáng (vd /sales/quotes không làm sáng cả /sales). */
+const active = (p: string, href: string) => hit(p, href) && !NAV.some((n) => n.href.length > href.length && hit(p, n.href));
 
 export function SideNav({ pending }: { pending: number }) {
   const p = usePathname();

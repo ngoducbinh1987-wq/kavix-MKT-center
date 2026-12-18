@@ -257,9 +257,12 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
         </section>
 
         <section className="card">
-          <h2>Báo giá</h2>
+          <div className="row between"><h2>Báo giá</h2>
+            {["ceo", "admin", "sales"].includes(u.role) && <div className="row">
+              <Link className="btn small primary" href={`/sales/quotes/new?lead=${id}`}>Lập báo giá</Link>
+              <Link className="btn small" href={`/sales/quotes/new?lead=${id}&ext=1`}>Ghi nhận báo giá đã gửi ngoài KMC</Link></div>}</div>
           {d.quotes.length === 0 ? <p className="muted">Chưa có báo giá.</p> : <ul className="list">{d.quotes.map((q) => (
-            <li key={q.id}><b>{q.quote_ref}</b> · {quoteLabel(q)} · {fmtVnd(q.amount_vnd)}{q.valid_until && <> · hạn {String(q.valid_until instanceof Date ? q.valid_until.toISOString().slice(0, 10) : q.valid_until)}</>}
+            <li key={q.id}><Link href={`/sales/quotes/${q.id}`}><b>{q.quote_ref}</b></Link> · {quoteLabel(q)} · {fmtVnd(q.amount_vnd)}{q.valid_until && <> · hạn {String(q.valid_until instanceof Date ? q.valid_until.toISOString().slice(0, 10) : q.valid_until)}</>}
               {" "}· PDF bản duyệt: {q.pdfs > 0 ? `${q.pdfs} tệp` : "chưa có"}
               {["approved", "sent", "accepted"].includes(q.status) && can(u.role, "approval.decide.price_commit") && (
                 <form action={uploadQuotePdf} style={{ display: "inline-flex", gap: 6, marginLeft: 6, flexWrap: "wrap" }}>
@@ -268,7 +271,7 @@ export default async function LeadPage({ params, searchParams }: { params: P; se
                   <button className="small ghost">Lưu PDF bản đã duyệt</button>
                 </form>)}
             </li>))}</ul>}
-          <p className="muted">Hệ thống không tự báo giá, không tự cam kết giao hàng. Giá chỉ gửi khách sau khi báo giá được duyệt.</p>
+          <p className="muted">Mọi báo giá gửi khách phải có ở đây, kể cả báo giá lập ngoài KMC. Sales giảm tối đa theo ngưỡng; quá ngưỡng cần CEO hoặc anh Giang duyệt.</p>
         </section>
       </div>
 

@@ -53,3 +53,12 @@ Phát hiện khi quay video App Review (17:39–17:48):
 2. Bản nháp AI bị cắt ở 900 token (lượt dùng mô hình mạnh 17:43). Sửa: max_tokens 900 → 2000; trần chi mỗi lượt mô hình mạnh 1.500 → 2.500 đ
    (để còn chỗ thử lại khi bị cắt). Trần ngày `ai:agent:A01S:day` 10.000 đ giữ nguyên.
 Kiểm thử: 2 test mới trong tests/v41_sales.test.ts; toàn bộ 403/403 đạt.
+
+## 18/12/2026 — P6 Báo giá & doanh thu (D41-25)
+- Migration 0130 (+ rollback 0130_down): `org_settings.sales_quote` (ngưỡng 3%, hiệu lực 7 ngày, thông tin công ty — chỉ CEO sửa), `is_senior_manager`,
+  `quote_max_discount`, `quote_guard` mới (form chung + báo giá ngoài), `expire_quotes()` (chạy trong salesTick), cột hợp đồng ở `orders`, bảng `invoices` (không xóa được, hủy = status cancelled).
+- Code: `src/v41/sales_quotes.ts` (lõi), `sales_quotes_view.ts`, `quote_pdf.ts` (PDF theo mẫu, cùng báo giá → cùng tệp, đăng ký dấu vân tay cho đối chiếu Zalo),
+  `src/app/actions/quotes.ts`, API `/api/sales/quotes/[id]/pdf`. Trang `/sales/quotes` (KPI tháng, tìm khách, danh sách, cài đặt CEO), `/sales/quotes/new` (form + `?ext=1` báo giá ngoài),
+  `/sales/quotes/[id]` (duyệt, PDF, đã gửi, hợp đồng/từ chối), `/sales/invoices` (dán bảng kê MISA, nhập tay, gắn hợp đồng). Nút trên trang lead + menu "Báo giá & doanh thu".
+- Kiểm thử: tests/sales_quotes.test.ts 11/11; toàn bộ test đạt; E2E `tests/ui/quotes_setup.ts` + `tests/ui/quotes.ts` 17/17 (DB giả lập).
+- Khi lên production: cấp quyền BoD cho anh Giang (`pricing_access` scope bod); CEO điền tên pháp nhân, địa chỉ, MST, hotline ở tab "Cài đặt mẫu báo giá".
