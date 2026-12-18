@@ -172,6 +172,10 @@ export async function dispatchOutbox(orgId: string, limit = 5): Promise<number> 
         if (o.attempts >= 3 && (!unknown || (social && o.attempts >= 6))) {
           if (social) await c.query("update kmc.publications set status = $2, error = $3 where channel = 'facebook' and idempotency_key = $1", [o.idempotency_key, unknown ? "unknown" : "failed", msg.slice(0, 500)]);
           if (social) await c.query("update kmc.content_items set status = $2 where id = $1", [o.target_id, unknown ? "unknown" : "failed"]);
+          // KMC 4.1: tin Sales gửi hỏng hẳn → báo rõ trên khung chat (không để "đang gửi" mãi), để người nhắn tay cho khách.
+          if (o.action_type === "send_sales_message") await c.query(
+            "update kmc.sales_messages set status = 'failed', block_reason = $2 where id = $1 and status in ('queued','approved')",
+            [o.target_id, `Chưa gửi được cho khách: ${msg}`.slice(0, 500) + " — hãy nhắn tay trên Messenger/Meta Business Suite."]);
           await c.query("update kmc.outbox set status = 'dead_letter', last_error = $2 where id = $1", [o.id, msg]);
           await c.query("insert into kmc.dead_letters (org_id, source_type, source_id, reason) values ($1,'outbox',$2,$3)", [orgId, o.id, msg]);
           await c.query(

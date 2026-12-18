@@ -5,6 +5,7 @@ import { resetDb, makeUser, asOwner } from "./helpers";
 import { upsertConversation, ingestInbound, ingestPageOutbound, metaAutoRef, approveMessage, rejectMessage, setMode, humanReply, checkPricingRoute, submitDraft, type Who } from "@/v41/inbox";
 import { draftReply, salesCycle, situation, type SalesReply } from "@/v41/sales_ai";
 import { dispatchSalesMessage } from "@/v41/send";
+import { dispatchOutbox } from "@/core/outbox";
 import { computeQuote, PricingError, type Policy } from "@/v41/pricing";
 import { createPolicyQuote, createManualQuote, approveQuote } from "@/v41/quotes";
 import { guardDraft, detectIntents } from "@/v41/guard";
@@ -109,6 +110,24 @@ describe("Sales AI soạn nháp → CEO duyệt → cổng gửi", () => {
     expect(sent.length - before).toBe(1);
     expect(sent.at(-1)!.text).toMatch(/báo cháy địa chỉ/);
     expect((await msg(m.id)).status).toBe("sent");
+  });
+
+  it("Meta từ chối gửi hẳn (lần 3) → tin chuyển 'gửi lỗi' kèm lý do, không treo 'đang gửi'", async () => {
+    const t = await newConv();
+    const r = await draftReply(orgId, t.convId, { mock: mockReply() });
+    await web(`user:${ceoId}`, (c) => approveMessage(c, ceo, r.messageId!));
+    const m0 = await msg(r.messageId!);
+    await as("system:test", (c) => c.query("update kmc.outbox set attempts = 2, next_retry_at = now() - interval '1 minute' where id = $1", [m0.outbox_id]));
+    const env = { ...process.env };
+    Object.assign(process.env, { META_ACCESS_TOKEN: "test-token", META_AD_ACCOUNT_ID: "1234567", META_PAGE_ID: "7654321" });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_u: unknown, init?: { method?: string }) => (init?.method ?? "GET") === "GET"
+      ? new Response(JSON.stringify({ data: [] }), { status: 200 })
+      : new Response(JSON.stringify({ error: { message: "chưa có quyền pages_messaging" } }), { status: 400 })) as typeof fetch;
+    try { await dispatchOutbox(orgId, 20); } finally { globalThis.fetch = realFetch; process.env = env; }
+    const m = await msg(r.messageId!);
+    expect(m.status).toBe("failed");
+    expect(m.block_reason).toMatch(/^Chưa gửi được cho khách: .*nhắn tay/);
   });
 
   it("DB chặn gửi: chưa duyệt, sửa sau duyệt, nhắc thương hiệu cấm, có giá không kèm báo giá", async () => {
