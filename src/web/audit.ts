@@ -9,7 +9,7 @@ export interface GscQuery { query: string; clicks: number; impressions: number; 
 
 const W: Record<Level, number> = { cao: 8, "vừa": 3, "thấp": 1 };
 // Trang tiện ích: không chấm nội dung mỏng/mô tả (giỏ hàng, tài khoản, chính sách...).
-const UTILITY = /^(gio-hang|thanh-toan|tai-khoan|xoa-du-lieu|chinh-sach-quyen-rieng-tu|hoan-tien-tra-hang|tra-cuu-lo-san-xuat|cong-cu-uoc-tinh-va-bao-gia|san-pham)$/;
+const UTILITY = /^(gio-hang|thanh-toan|tai-khoan|xoa-du-lieu|chinh-sach-quyen-rieng-tu|hoan-tien-tra-hang|tra-cuu-lo-san-xuat|cong-cu-uoc-tinh-va-bao-gia|san-pham|tin-tuc)$/; // tin-tuc = trang danh sách bài (page_for_posts), không có nội dung riêng
 
 export const normKw = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const path = (u: string) => { try { return new URL(u).pathname.replace(/\/?$/, "/").toLowerCase(); } catch { return u.replace(/\/?$/, "/").toLowerCase(); } };
@@ -68,12 +68,17 @@ export function auditSite(site: Site, opts: { gsc?: GscQuery[] | null; targets?:
     if (t.intent !== "thuong_hieu" && (inbound.get(p) ?? 0) < 3) add("vừa", "target_links", t.url, `Trang đích "${t.keyword}" chỉ có ${inbound.get(p) ?? 0} liên kết nội bộ trong nội dung`, "Thêm liên kết từ các bài kiến thức liên quan");
   }
 
-  const penalty = issues.reduce((s, i) => s + W[i.level], 0);
+  // Điểm = trung bình điểm từng URL (100 − 10 × trọng số lỗi của URL đó, sàn 0). Bản cũ trừ tổng lỗi toàn site nên ~10 lỗi cao đã về 0,
+  // sửa bao nhiêu cũng vẫn 0 (A01 báo "0/100" 18/12) → không đo được tiến bộ.
+  const perUrl = new Map<string, number>(live.map((x) => [path(x.link), 0]));
+  for (const i of issues) perUrl.set(path(i.url), (perUrl.get(path(i.url)) ?? 0) + W[i.level]);
+  const pageScores = [...perUrl.values()].map((p) => Math.max(0, 100 - 10 * p));
+  const score = pageScores.length ? Math.round(pageScores.reduce((a, b) => a + b, 0) / pageScores.length) : null;
   const count = (l: Level) => issues.filter((i) => i.level === l).length;
   const gscNonBrand = opts.gsc ? opts.gsc.filter((g) => !/kavix|kaviix|kavcl|^\d+$|bmt/i.test(g.query)) : null;
   return {
-    score: Math.max(0, 100 - penalty),
-    scale_note: "Thang KMC tự đặt (100 trừ 8/lỗi cao, 3/lỗi vừa, 1/lỗi thấp), dùng để so tuần này với tuần trước; không phải điểm của Google.",
+    score: score ?? "chưa xác định",
+    scale_note: "Thang KMC tự đặt: trung bình các URL, mỗi URL 100 − 10 × (8/lỗi cao, 3/lỗi vừa, 1/lỗi thấp), sàn 0. Dùng để so tuần này với tuần trước; không phải điểm của Google.",
     pages_indexable: live.length, pages_total: site.items.length,
     counts: { cao: count("cao"), "vừa": count("vừa"), "thấp": count("thấp") },
     issues: issues.sort((a, b) => W[b.level] - W[a.level]),

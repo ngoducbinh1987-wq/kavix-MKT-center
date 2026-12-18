@@ -39,6 +39,19 @@ describe("chấm điểm SEO bằng code", () => {
     expect(a.score).toBeLessThan(100);
     expect(a.scale_note).toMatch(/không phải điểm của Google/);
   });
+
+  it("điểm là trung bình từng URL: nhiều lỗi vẫn > 0, sửa bớt lỗi thì điểm tăng; trang danh sách tin không bị chấm trống", () => {
+    const bad = (id: number) => item({ id, slug: `trang-${id}`, words: 5, seo: { title: "", description: "", focus_keyword: "", robots: [], canonical: "" } });
+    const many: Site = { site: "https://kavix.vn", generated_at: "", plugin: "0.6.2", redirects: [], items: [
+      ...[1, 2, 3, 4, 5, 6].map(bad), ...[7, 8, 9, 10].map((id) => item({ id, slug: `tot-${id}` })), item({ id: 11, slug: "tin-tuc", words: 2 }),
+    ] };
+    const a = auditSite(many);
+    expect(a.counts.cao).toBeGreaterThanOrEqual(6); // tổng trừ kiểu cũ = 0 điểm
+    expect(typeof a.score === "number" && a.score > 0).toBe(true);
+    expect(a.issues.some((i) => i.url.includes("tin-tuc") && i.code === "empty")).toBe(false);
+    const fixed = auditSite({ ...many, items: many.items.map((x) => (x.id <= 3 ? { ...x, words: 900, seo: { ...x.seo, description: "Mô tả", focus_keyword: `trang ${x.id}` } } : x)) });
+    expect(fixed.score as number).toBeGreaterThan(a.score as number);
+  });
 });
 
 let org: string, ceo: string, wp: FakeServer;
