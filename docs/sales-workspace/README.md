@@ -95,7 +95,7 @@ Theo D41-18 (dev 4e3722b): chỉ CEO xem chat Zalo của mọi nhân viên; trư
 
 - Zalo tự đổ về /sales qua cầu nối (không cần nút đồng bộ). Mỗi kênh là 1 hội thoại; hai kênh nối khi cùng `lead_id` (khách CRM).
 - Hồ sơ khách Messenger: nếu có cuộc chat Zalo CHƯA gắn khách mà SĐT đã xác nhận trùng SĐT khách → mục "Khách có Zalo chưa gắn" + nút "Gắn cùng khách". Không tự gộp (một số có thể dùng chung).
-- Quyền D41-18: chỉ CEO hoặc người giữ nick mở/gắn được; người khác chỉ thấy "Khách có Zalo với nick của X", không thấy nội dung. Server kiểm lại (`setConversationLead` → `assertConvAccess`).
+- Quyền D41-18: chỉ CEO, Quản trị hoặc người giữ nick mở/gắn được; người khác chỉ thấy "Khách có Zalo với nick của X", không thấy nội dung. Server kiểm lại (`setConversationLead` → `assertConvAccess`).
 - Cuộc chat Zalo chưa gắn: ô "Tìm khách CRM" (tên, công ty, SĐT ≥4 số; Sales chỉ thấy khách mình) → "Gắn vào".
 - Hàng đợi: nhãn kênh "Messenger + Zalo" khi khách đã nối hai kênh. Tìm theo SĐT ra mọi kênh của khách.
 - Test: `tests/sales_workspace.test.ts` (2 test mới), E2E 43/43, ảnh `evidence/sales-multichannel-1366x768.jpg`.

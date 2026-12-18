@@ -1,0 +1,122 @@
+{
+  "1366x768": {
+    "pageHeight": 1021,
+    "horizontalOverflow": false,
+    "kpis": {
+      "top": 127,
+      "bottom": 218,
+      "visible": true
+    },
+    "decisions": {
+      "top": 266,
+      "bottom": 595,
+      "visible": true
+    },
+    "goals": {
+      "top": 266,
+      "bottom": 595,
+      "visible": true
+    },
+    "signals": {
+      "top": 603,
+      "bottom": 941,
+      "visible": true
+    },
+    "ai": {
+      "top": 603,
+      "bottom": 941,
+      "visible": true
+    },
+    "smallText": 0
+  },
+  "1920x1080": {
+    "pageHeight": 1089,
+    "horizontalOverflow": false,
+    "kpis": {
+      "top": 127,
+      "bottom": 218,
+      "visible": true
+    },
+    "decisions": {
+      "top": 266,
+      "bottom": 595,
+      "visible": true
+    },
+    "goals": {
+      "top": 266,
+      "bottom": 595,
+      "visible": true
+    },
+    "signals": {
+      "top": 603,
+      "bottom": 941,
+      "visible": true
+    },
+    "ai": {
+      "top": 603,
+      "bottom": 941,
+      "visible": true
+    },
+    "smallText": 0
+  },
+  "1024x768": {
+    "pageHeight": 1132,
+    "horizontalOverflow": false,
+    "kpis": {
+      "top": 127,
+      "bottom": 307,
+      "visible": true
+    },
+    "decisions": {
+      "top": 378,
+      "bottom": 707,
+      "visible": true
+    },
+    "goals": {
+      "top": 378,
+      "bottom": 707,
+      "visible": true
+    },
+    "signals": {
+      "top": 715,
+      "bottom": 1053,
+      "visible": true
+    },
+    "ai": {
+      "top": 715,
+      "bottom": 1053,
+      "visible": true
+    },
+    "smallText": 0
+  },
+  "390x844": {
+    "pageHeight": 2411,
+    "horizontalOverflow": false,
+    "kpis": {
+      "top": 181,
+      "bottom": 483,
+      "visible": true
+    },
+    "decisions": {
+      "top": 583,
+      "bottom": 1020,
+      "visible": true
+    },
+    "goals": {
+      "top": 1028,
+      "bottom": 1383,
+      "visible": false
+    },
+    "signals": {
+      "top": 1391,
+      "bottom": 1757,
+      "visible": false
+    },
+    "ai": {
+      "top": 1765,
+      "bottom": 2177,
+      "visible": false
+    },
+    "smallText": 0
+  }
+}

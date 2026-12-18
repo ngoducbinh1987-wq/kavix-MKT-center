@@ -191,7 +191,7 @@ export function ConversationPane({ d, p, rc, back, mobileBack, drafting, hrefFor
           {d.others.length > 0 && <Link href={hrefFor(allId, "all")} prefetch={false} scroll={false} className={merged ? "on" : ""} aria-current={merged ? "page" : undefined}>Tất cả kênh</Link>}
           <Link href={hrefFor(conv.id, "one")} prefetch={false} scroll={false} className={merged ? "" : "on"} aria-current={merged ? undefined : "page"}>{CHANNEL[conv.channel] ?? conv.channel}</Link>
           {d.others.map((o) => <Link key={o.id} href={hrefFor(o.id, "one")} prefetch={false} scroll={false}>{CHANNEL[o.channel] ?? o.channel}</Link>)}
-          {d.hiddenOthers.map((o, i) => <span key={i} className="off" title="Chat Zalo của nick người khác: chỉ CEO hoặc người giữ nick xem được">{CHANNEL[o.channel] ?? o.channel} · nick {o.owner_name ?? "Sales khác"}</span>)}
+          {d.hiddenOthers.map((o, i) => <span key={i} className="off" title="Chat Zalo của nick người khác: chỉ CEO, Quản trị hoặc người giữ nick xem được">{CHANNEL[o.channel] ?? o.channel} · nick {o.owner_name ?? "Sales khác"}</span>)}
         </nav>)}
       {conv.mode === "human" && conv.handover_reason && !conv.opted_out && <div className="sw-banner warn"><b>Sales tiếp quản:</b> {conv.handover_reason}</div>}
       {rc.killSwitch && <div className="sw-banner bad" role="alert">Kill switch đang bật: không gửi tin ra ngoài.</div>}
@@ -348,7 +348,7 @@ export function ProfilePane({ d, p, rc, back, ai, chSend, zleads, lk, lkRes }: {
                 <Link href={`/sales?c=${z.id}`} prefetch={false}>Zalo: {z.display_name ?? "Khách Zalo"}</Link>
                 <form action={setZaloLead}><Hidden name="c" value={z.id} /><Hidden name="lead_id" value={c.lead_id} /><Hidden name="back" value={back} /><button className="small">Gắn cùng khách</button></form>
               </div>
-            ) : <p key={z.id} className="sw-muted">Khách có Zalo với nick của {z.owner_name ?? "Sales khác"} (chưa gắn). Chỉ CEO hoặc người giữ nick xem và gắn được.</p>)}
+            ) : <p key={z.id} className="sw-muted">Khách có Zalo với nick của {z.owner_name ?? "Sales khác"} (chưa gắn). Chỉ CEO, Quản trị hoặc người giữ nick xem và gắn được.</p>)}
           </div>)}
 
         {c.channel === "zalo" && (

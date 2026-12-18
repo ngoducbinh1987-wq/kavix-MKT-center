@@ -9,7 +9,7 @@ const UUID = /^[0-9a-f-]{36}$/;
 export interface ChatScreenArgs { accountId?: string | null; convId?: string | null; q?: string | null }
 
 export async function ceoChatScreen(c: PoolClient, v: Viewer, a: ChatScreenArgs) {
-  if (!canViewAllZalo(v)) throw new AppError("FORBIDDEN", "Chỉ CEO được xem chat Zalo của nhân viên", 403);
+  if (!canViewAllZalo(v)) throw new AppError("FORBIDDEN", "Chỉ CEO hoặc Quản trị được xem chat Zalo của nhân viên", 403);
   // Nick: mọi nick đang/đã có chat (kể cả nick đã thu hồi — lịch sử vẫn giữ).
   const accounts = (await c.query(
     `select a.id, a.phone, a.status, a.display_name, a.last_event_at, u.full_name,

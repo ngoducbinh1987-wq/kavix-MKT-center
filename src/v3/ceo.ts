@@ -41,11 +41,13 @@ export async function unitCosts(c: PoolClient, days = 30): Promise<UnitCosts> {
 
 export interface CeoView {
   results: { label: string; value: number | null; unit?: "vnd"; note: string; link: string }[];
-  kpi: KpiRow[]; opportunities: { id: string; kind: string; title: string; province: string | null; confidence: number; action: string; route_agent: string; source_url: string; due_at: Date }[];
+  kpi: KpiRow[]; opportunities: { id: string; kind: string; title: string; summary: string; province: string | null; confidence: number; action: string; route_agent: string; source_url: string; due_at: Date; status: string }[];
   today: { title: string; agent_id: string | null; summary: string | null; at: Date; root_id: string }[]; today_count: number;
   team: { position_id: string; name: string; agents: string; done_30d: number; stuck_30d: number; cost_month: number; waste_month: number; month_cap_vnd: number }[];
-  money: { month: number; month_cap: number | null; day: number; day_cap: number | null; units: UnitCosts };
-  decisions: { id: string; summary: string; action_type: string; created_at: Date; expires_at: Date }[];
+  money: { month: number; month_cap: number | null; day: number; day_cap: number | null; units: UnitCosts; /** có dòng sổ ngân sách kỳ này (không có → số chi tháng/ngày là chưa xác định, không phải 0) */ tracked: { month: boolean; day: boolean } };
+  decisions: { id: string; summary: string; action_type: string; requested_by_agent: string | null; created_at: Date; expires_at: Date }[]; decisions_total: number;
+  /** Số gốc của dải KPI (V2 Tổng quan điều hành): null = chưa có nguồn. */
+  stats: { leads: number; qualified: number; rfq: number; revenue: number | null; companies: number; verified: number; articles: number; clicks: number | null };
   next: { task: string; agent: string; role?: string; due: string; auto?: boolean }[]; next_label: string;
 }
 
@@ -70,19 +72,21 @@ export async function ceoView(c: PoolClient, now = new Date()): Promise<CeoView>
   const plan = (await q<{ s: string; items: CeoView["next"] }>("select period_start::text s, items from kmc.plans where period = 'day' and jsonb_array_length(items) > 0 order by period_start desc limit 1"))[0] ?? (await q<{ s: string; items: CeoView["next"] }>("select period_start::text s, items from kmc.plans where period = 'week' order by period_start desc limit 1"))[0];
   return {
     results: [
-      { label: "Lead thật (tháng)", value: r.leads, note: "Form kavix.vn + Sales nhập, không tính lead thử", link: "/crm/leads" },
+      { label: "Lead thật (tháng)", value: r.leads, note: "Mọi nguồn (web, Messenger, Zalo, Sales nhập), không tính lead thử", link: "/crm/leads" },
       { label: "Lead đủ điều kiện (tháng)", value: r.qualified, note: `${r.rfq ?? 0} yêu cầu báo giá`, link: "/pipeline" },
       { label: "Doanh thu từ marketing (tháng)", value: r.orders_ever ? r.revenue ?? 0 : null, unit: "vnd", note: r.orders_ever ? "Đơn Sales đã xác nhận" : "Chưa có đơn nào được xác nhận", link: "/pipeline" },
       { label: "Doanh nghiệp đã xác minh", value: r.verified, note: `trên ${r.companies ?? 0} hồ sơ có nguồn`, link: "/pipeline" },
       { label: "Lượt nhấp từ Google (30 ngày)", value: r.clicks, note: `${r.articles ?? 0} bài đăng trong tháng`, link: "/analytics" },
     ],
     kpi: await weeklyKpi(c, now),
-    opportunities: await q("select id, kind, title, province, confidence::float, action, route_agent, source_url, due_at from kmc.market_signals where status in ('new','in_progress') and kind in ('project','tender','contractor','distributor','regulation') and confidence >= 0.5 order by confidence desc, created_at desc limit 5"),
+    opportunities: await q("select id, kind, title, summary, province, confidence::float, action, route_agent, source_url, due_at, status from kmc.market_signals where status in ('new','in_progress') and kind in ('project','tender','contractor','distributor','regulation') and confidence >= 0.5 order by confidence desc, created_at desc limit 5"),
     today: (await q<CeoView["today"][number]>(`select title, agent_id, output_json->>'summary' summary, updated_at at, root_id from kmc.tasks where status = 'succeeded' and updated_at >= ${day} and coalesce(workflow_id,'') not in ('W16','W23') and step_key not in ('qa','kpi') order by updated_at desc limit 8`)).map((t) => ({ ...t, title: plain(t.title), summary: t.summary ? plain(t.summary) : null })),
     today_count: Number((await q<{ n: number }>(`select count(*) n from kmc.tasks where status = 'succeeded' and updated_at >= ${day} and coalesce(workflow_id,'') not in ('W16','W23')`))[0].n),
     team: (await q<CeoView["team"][number]>("select position_id, name, agents, done_30d, stuck_30d, cost_month::float, waste_month::float, month_cap_vnd::float from kmc.v3_position_performance order by sort")),
-    money: { month: bud["ai:month"]?.used ?? 0, month_cap: limits["ai:month"] ?? null, day: bud["ai:day"]?.used ?? 0, day_cap: limits["ai:day"] ?? null, units: await unitCosts(c, 30) },
-    decisions: await q("select id, summary, action_type, created_at, expires_at from kmc.approvals where status = 'pending' and expires_at > now() order by (action_type in ('escalation','price_commit','ads_change','outreach')) desc, created_at limit 8"),
+    money: { month: bud["ai:month"]?.used ?? 0, month_cap: limits["ai:month"] ?? null, day: bud["ai:day"]?.used ?? 0, day_cap: limits["ai:day"] ?? null, units: await unitCosts(c, 30), tracked: { month: !!bud["ai:month"], day: !!bud["ai:day"] } },
+    decisions: await q("select id, summary, action_type, requested_by_agent, created_at, expires_at from kmc.approvals where status = 'pending' and expires_at > now() order by (action_type in ('escalation','price_commit','ads_change','outreach')) desc, created_at limit 8"),
+    decisions_total: Number((await q<{ n: number }>("select count(*)::int n from kmc.approvals where status = 'pending' and expires_at > now()"))[0].n),
+    stats: { leads: r.leads ?? 0, qualified: r.qualified ?? 0, rfq: r.rfq ?? 0, revenue: r.orders_ever ? r.revenue ?? 0 : null, companies: r.companies ?? 0, verified: r.verified ?? 0, articles: r.articles ?? 0, clicks: r.clicks },
     next: plan?.items?.slice(0, 6) ?? [], next_label: plan ? `${plan.s.slice(8, 10)}/${plan.s.slice(5, 7)}` : "",
   };
 }

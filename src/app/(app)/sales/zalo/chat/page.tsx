@@ -1,6 +1,7 @@
-/* Màn hình chat Zalo nhân viên kiểu Zalo Web — CHỈ CEO. Cột 1: nick của từng nhân viên; cột 2: cuộc chat; cột 3: tin nhắn, ảnh, PDF.
+/* Màn hình chat Zalo nhân viên kiểu Zalo Web — CEO và Quản trị (D41-18, CEO duyệt 17/12 cho Quản trị). Cột 1: nick của từng nhân viên; cột 2: cuộc chat; cột 3: tin nhắn, ảnh, PDF.
    Chỉ đọc (Sales trả lời trên điện thoại). Trang tự cập nhật mỗi 5 giây. */
 import Link from "next/link";
+import { canViewAllZalo } from "@/v41/zalo/access";
 import { redirect } from "next/navigation";
 import { requirePage, db } from "@/lib/session";
 import { PageHead, Empty, BackLink } from "@/components/ui";
@@ -26,7 +27,7 @@ const row = (on: boolean): React.CSSProperties => ({ display: "block", padding: 
 export default async function ZaloChatScreen({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const u = await requirePage("crm.read");
-  if (u.role !== "ceo") redirect("/sales?denied=zalo.chat");
+  if (!canViewAllZalo({ role: u.role })) redirect("/sales?denied=zalo.chat");
   const d = await db(u, (c) => ceoChatScreen(c, { userId: u.userId, role: u.role, orgId: u.orgId }, { accountId: sp.a, convId: sp.c, q: sp.q }));
   const href = (o: { a?: string | null; c?: string | null }) => {
     const p = new URLSearchParams();

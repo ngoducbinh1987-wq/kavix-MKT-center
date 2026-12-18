@@ -1,0 +1,65 @@
+ĐẠT  6 KPI ưu tiên trên một hàng (1366)
+ĐẠT  Thứ tự KPI: lead → đủ ĐK → doanh thu → CRM quá hạn → CEO duyệt → chi phí AI — Lead thật · tháng | Lead đủ điều kiện · tháng | Doanh thu Marketing · tháng | CRM · quá hạn chăm sóc | Chờ CEO quyết định | AI phát sinh tiền · tháng
+ĐẠT  Doanh thu chưa có đơn → 'Chưa xác định' (không phải 0)
+ĐẠT  KPI + Việc cần điều hành + Mục tiêu tuần bắt đầu trong màn đầu 1366×768 — 127,266,266
+ĐẠT  Chờ CEO quyết định = số trên menu Phê duyệt = số đề xuất chờ trong DB — 2/2/2
+ĐẠT  Tab CEO duyệt: đúng số đề xuất, mỗi dòng mở đúng trang duyệt — 2
+ĐẠT  Tab Kinh doanh có cảnh báo CRM quá hạn đúng số KPI — Nghiêm trọng:
+9 khách CRM quá hạn chăm sóc | Cần chú ý:
+5 khách đang chờ trả lời | Cần chú ý:
+24 lead thật trong tháng, chưa có lead đủ điều kiện
+ĐẠT  Tab Thông báo: gom theo loại (3 nhóm cho 40 thông báo) — 3
+ĐẠT  Tab Ưu tiên: không có dòng 'thông tin' thường
+ĐẠT  Bấm tín hiệu → mở ngăn chi tiết có nguồn, hạn, nhãn chưa xác minh
+ĐẠT  Focus vào ngăn khi mở
+ĐẠT  Escape đóng ngăn, focus trả về dòng tín hiệu
+ĐẠT  Khối AI tách 'Có thể phát sinh tiền' và 'Trong gói Claude Max' — Hiệu quả & chi phí AI
+tháng này · tỷ lệ 30 ngày
+Nguồn lực AI ›
+Việc xong hôm nay
+7
+Không ra kết quả
+2%
+Chi phí / lead đủ ĐK
+N/A
+Việc đang vướng
+2
+Chi phí AI tháng: phần có thể phát sinh tiền và phần t
+ĐẠT  KPI chi phí = 19.825 đ ngoài gói, 10% trần 200.000 đ (không phải tổng 1,18 tr đ gồm Claude) — AI phát sinh tiền · tháng
+19.825 đ
+10% / trần 200.000 đ
+ĐẠT  Tab AI & ngân sách: cảnh báo A12 85% trần ngày; có trần tháng → không nhắc thiếu trần; không còn cảnh báo 'vượt hạn mức theo dõi' — Việc cần điều hành
+3 nghiêm trọng
+Thông báo (40 chưa đọc) ›
+Ưu tiên
+7
+CEO duyệt
+2
+Kinh doanh
+3
+AI & ngân sách
+3
+Thông báo
+40
+Nghiêm trọng:
+CMO AI, Performance & QA chạm trần vị trí tháng
+CMO AI 165% · Performance & QA 108% · chạm trần thì việc của vị trí bị chặn (credits Claude trong gói, không phát sinh tiền) · CEO · CMO AI
+Trần vị trí
+›
+Cần chú ý:
+Kiểm soát độc lập GPT (A02): đã dùng 85% trần ng
+ĐẠT  'Chi tiết chi phí' mở ngăn có bảng ngoài gói + đủ 7 vị trí
+ĐẠT  Ngăn Giao việc CMO AI có form + nút gửi (chưa gửi)
+ĐẠT  Không có lệnh ghi (POST) và không gọi AI khi lọc/mở chi tiết
+ĐẠT  Bấm KPI CRM quá hạn → /crm/leads?quick=late, cùng số với CRM — 9 vs 9
+ĐẠT  Mẫu số CRM = tổng hồ sơ CRM trong quyền — 24 vs 24
+ĐẠT  Không lỗi trang (pageerror)
+ĐẠT  Sales: KPI CRM theo phạm vi được giao, khớp CRM của Sales — 3/8 vs chip 3
+ĐẠT  Kỹ thuật: KPI CRM 'Không có quyền xem', không có cảnh báo CRM, không có nút giao việc
+ĐẠT  1920×1080: không cuộn ngang, KPI 6 cột — {"over":false,"cols":6,"h":1089,"bottom":989}
+ĐẠT  1920×1080: 6 KPI + 4 khối + dải hoạt động nằm trọn trong màn hình đầu — đáy dải hoạt động 989 px / 1080
+ĐẠT  1024×768: không cuộn ngang, KPI 3 cột — {"over":false,"cols":3,"h":1132,"bottom":1101}
+ĐẠT  390×844: không cuộn ngang, KPI 2 cột — {"over":false,"cols":2,"h":2458,"bottom":2337}
+ĐẠT  Không side effect: số việc, lượt gọi AI, thông báo chưa đọc, đề xuất chờ không đổi — {"tasks":9,"llm":9,"unread":40,"approvals":2}
+ĐẠT  Thời gian tải trang 1366 (bản build cục bộ) = 760 ms — 760
+29/29 đạt

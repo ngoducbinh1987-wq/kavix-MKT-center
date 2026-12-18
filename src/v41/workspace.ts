@@ -55,7 +55,7 @@ export function filterQuery(f: QueueFilters, extra: Record<string, string | null
   return s ? `?${s}` : "";
 }
 
-/** allZalo: xem được chat Zalo của mọi nhân viên — CHỈ CEO (D41-18, canViewAllZalo). salesOnly: Sales chỉ thấy khách CRM của mình. */
+/** allZalo: xem được chat Zalo của mọi nhân viên — CEO + Quản trị (D41-18, canViewAllZalo). salesOnly: Sales chỉ thấy khách CRM của mình. */
 export interface Viewer { userId: string; allZalo: boolean; salesOnly: boolean }
 
 export interface QueueRow {

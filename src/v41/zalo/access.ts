@@ -1,5 +1,5 @@
-/* Zalo cá nhân — phân quyền (CEO 17/12, D41-18): CHỈ CEO xem được chat Zalo của mọi nhân viên.
-   Trưởng phòng (users.is_sales_lead), Quản trị, Sales: chỉ xem cuộc chat của nick mình phụ trách.
+/* Zalo cá nhân — phân quyền (CEO 17/12, D41-18): CEO và Quản trị (admin, CEO duyệt 17/12) xem được chat Zalo của mọi nhân viên.
+   Trưởng phòng (users.is_sales_lead), Sales: chỉ xem cuộc chat của nick mình phụ trách.
    isSalesManager vẫn dùng cho CRM (giao lead, gộp trùng…) — không dùng để mở nội dung chat Zalo.
    Tệp chỉ tải được khi xem được hội thoại chứa tệp. */
 import type { PoolClient } from "pg";
@@ -13,8 +13,8 @@ export async function isSalesManager(c: PoolClient, v: Viewer) {
   return !!(await c.query("select 1 from kmc.users where id = $1 and is_sales_lead and status = 'active'", [v.userId])).rowCount;
 }
 
-/** Người xem được nội dung chat Zalo của mọi nhân viên: chỉ CEO. */
-export const canViewAllZalo = (v: Pick<Viewer, "role">) => v.role === "ceo";
+/** Người xem được nội dung chat Zalo của mọi nhân viên: CEO, Quản trị. */
+export const canViewAllZalo = (v: Pick<Viewer, "role">) => v.role === "ceo" || v.role === "admin";
 
 /** Điều kiện SQL lọc hội thoại cho người xem ($n = userId). Kênh khác Zalo giữ hành vi 4.1 hiện có. */
 export const zaloVisibleSql = (alias: string, param: string) =>
