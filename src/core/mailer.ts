@@ -1,6 +1,7 @@
 /** Emails selected in-app notifications to the recipient's own company address (internal only).
  *  At-most-once per notification: a row is claimed (email_status = 'sending') before the SMTP call.
- *  Kill switch "channel:email" stops sending. Kinds to email: org_settings.email_kinds (array) or DEFAULT_KINDS. */
+ *  Kill switch "channel:email" stops sending. Kinds to email: org_settings.email_kinds (array) or DEFAULT_KINDS.
+ *  Người không nhận email: org_settings.email_opt_out (mảng địa chỉ email) — vẫn nhận thông báo trong ứng dụng. */
 import type { PoolClient } from "pg";
 import { withOrg } from "@/lib/db";
 import { killSwitchActive } from "./control";
@@ -67,15 +68,18 @@ export async function emailNotifications(orgId: string): Promise<number> {
     const list: string[] = Array.isArray(kinds) ? kinds : DEFAULT_KINDS;
     const ceoKinds = (await c.query("select value from kmc.org_settings where key = 'email_kinds_ceo'")).rows[0]?.value;
     const ceoList: string[] = Array.isArray(ceoKinds) ? ceoKinds : CEO_KINDS;
+    const off = (await c.query("select value from kmc.org_settings where key = 'email_opt_out'")).rows[0]?.value;
+    const optOut: string[] = Array.isArray(off) ? off.map((x) => String(x).trim().toLowerCase()) : [];
     return (await c.query(
       `update kmc.notifications n set email_status = 'sending', email_attempts = email_attempts + 1
         where n.id in (select n2.id from kmc.notifications n2 join kmc.users u on u.id = n2.user_id
                         where u.status = 'active' and n2.kind = any(case when u.role = 'ceo' then $4::text[] else $1::text[] end)
+                          and lower(u.email) <> all($5::text[])
                           and n2.created_at > now() - make_interval(hours => $2)
                           and (n2.email_status is null or (n2.email_status = 'failed' and n2.email_attempts < 3))
                         order by n2.created_at limit $3 for update of n2 skip locked)
         returning n.id, n.kind, n.title, n.body, n.link, n.dedupe_key, (select email from kmc.users where id = n.user_id) as email`,
-      [list, MAX_AGE_H, MAX_PER_TICK, ceoList],
+      [list, MAX_AGE_H, MAX_PER_TICK, ceoList, optOut],
     )).rows as { id: string; kind: string; title: string; body: string | null; link: string | null; dedupe_key: string | null; email: string }[];
   });
   let sent = 0;

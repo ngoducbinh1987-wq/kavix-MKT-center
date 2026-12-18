@@ -74,7 +74,7 @@ Thiếu bất kỳ bước nào → hệ thống vẫn chạy bằng luật, kh�
 
 - Đồng bộ Meta Ads: cùng nhịp 20 giờ; lần đầu nhập lịch sử 365 ngày, sau đó đọc lại 30 ngày. Ghi `metrics_daily` kênh `meta_ads`: `ad_spend_vnd`, `clicks`, `impressions`, `leads`, `messages`. Chỉ đọc, không tạo/sửa quảng cáo.
 - Đồng bộ GA4/GSC: tick worker, tối đa 1 lần/20 giờ mỗi nguồn, đọc lại 30 ngày gần nhất (ghi đè, không trùng). Lỗi quyền → `health=error`, thử lại sau 20 giờ.
-- Email: gửi các loại `ceo_report, lead_assigned, approval_pending, budget_alert, task_blocked, task_failed, prospects_unassigned` tới email của người nhận (bảng users). Đổi danh sách: `org_settings.email_kinds`. Chặn: Kill switch `channel:email`. Mỗi thông báo gửi tối đa 1 lần; thông báo cũ hơn 24 giờ không gửi.
+- Email: gửi các loại `ceo_report, lead_assigned, approval_pending, budget_alert, task_blocked, task_failed, prospects_unassigned` tới email của người nhận (bảng users). Đổi danh sách: `org_settings.email_kinds`. Tắt email cho từng người: `org_settings.email_opt_out` = mảng địa chỉ email, ví dụ `["ten@ihn.vn"]` (vẫn giữ tài khoản, quyền và thông báo trong ứng dụng). Chặn: Kill switch `channel:email`. Mỗi thông báo gửi tối đa 1 lần; thông báo cũ hơn 24 giờ không gửi.
 - Kiểm tra: Cài đặt → Kết nối → nút **Kiểm tra** (chỉ đọc: không đăng bài, không gửi mail, không gọi model trả phí).
 
 ## 10. Lỗi thường gặp khi Agent chạy (cập nhật 06/12/2026)
