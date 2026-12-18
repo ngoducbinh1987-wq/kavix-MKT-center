@@ -52,11 +52,12 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
   if (m.loudness) {
     add("loudness", "Độ to −16 ± 2 LUFS (chuẩn mạng xã hội)", 8, within(m.loudness.i, -18, -14) ? 8 : within(m.loudness.i, -21, -11) ? 4 : 1, `${m.loudness.i.toFixed(1)} LUFS`);
     add("peak", "Đỉnh thật ≤ −1 dBTP (không vỡ tiếng)", 4, m.loudness.tp <= -1 ? 4 : m.loudness.tp <= 0 ? 2 : 0, `${m.loudness.tp.toFixed(1)} dBTP`);
-    add("voice", "Có lời thuyết minh hoặc nhạc nền có quyền", 3, hasVoice || sb.music ? 3 : 1);
+    // CEO 18/12: bắt buộc có nhạc nền.
+    add("voice", "Có nhạc nền (và lời thuyết minh nếu có)", 3, sb.music ? (hasVoice ? 3 : 2) : 0, sb.music ? undefined : "thiếu nhạc nền", !sb.music);
   } else {
     add("loudness", "Độ to −16 ± 2 LUFS (chuẩn mạng xã hội)", 8, 0, "không có tiếng");
     add("peak", "Đỉnh thật ≤ −1 dBTP", 4, 4);
-    add("voice", "Có lời thuyết minh hoặc nhạc nền có quyền", 3, 0, "video câm");
+    add("voice", "Có nhạc nền (và lời thuyết minh nếu có)", 3, 0, "video câm", true);
   }
 
   // 3. Phụ đề (10)
@@ -102,8 +103,10 @@ export function scoreVideo(sb: Storyboard, m: RenderMetrics, ctx: QaContext, min
   // Cảnh không có hình thật (nền trơn) làm video "trống": tính tỷ lệ cảnh nội dung có cảnh quay (trừ CTA).
   const content = sb.beats.filter((b) => b.scene !== "cta");
   const covered = content.length ? content.filter((b) => b.media).length / content.length : 1;
+  // CEO 18/12: cảnh nền tối (không hình) = chặn.
+  const empty = content.filter((b) => !b.media).map((b) => b.id);
   add("real_shots", `Ít nhất ${ctx.template.min_real_shots} cảnh quay thật, mọi cảnh nội dung có hình`, 4,
-    4 * Math.min(1, ctx.realShots / ctx.template.min_real_shots) * covered, `${ctx.realShots} cảnh thật, ${Math.round(covered * 100)}% cảnh có hình`);
+    4 * Math.min(1, ctx.realShots / ctx.template.min_real_shots) * covered, empty.length ? `Cảnh nền tối (không hình): ${empty.join(", ")}` : `${ctx.realShots} cảnh thật, 100% cảnh có hình`, empty.length > 0);
 
   const score = Math.round(items.reduce((s, i) => s + i.got, 0));
   const blockers = items.filter((i) => i.blocking).map((i) => `${i.label}${i.note ? `: ${i.note}` : ""}`);

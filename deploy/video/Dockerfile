@@ -16,6 +16,7 @@ RUN useradd -m -u 10101 kmcvideo && chown -R kmcvideo /opt/kmc-video
 USER kmcvideo
 RUN npx hyperframes browser ensure
 COPY --chown=kmcvideo deploy/video/sfx runtime/sfx
+COPY --chown=kmcvideo deploy/video/music runtime/music
 COPY --chown=kmcvideo deploy/video/brand runtime/brand
 COPY --chown=kmcvideo video/kit video/kit
 COPY --chown=kmcvideo src/video src/video

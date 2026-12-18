@@ -55,3 +55,13 @@ export function pickShots(wants: string[][], pool: ShotCandidate[], o: { product
     return pick;
   });
 }
+
+/** CEO 18/12: không cảnh nội dung nào được để nền tối. Khi không có cảnh quay đúng thẻ, lấy cảnh quay thật tốt nhất còn lại
+    (ưu tiên chưa dùng trong video, cùng hướng khung, chất lượng cao); hết cảnh mới thì dùng lại cảnh ít dùng nhất. */
+export function fallbackShot(pool: ShotCandidate[], used: Map<string, number>, o: { frame?: { width: number; height: number }; prefer?: string[] } = {}): ShotCandidate | null {
+  const ok = pool.filter((s) => s.approved && USABLE_RIGHTS.has(s.rights) && s.quality >= 40 && !s.burned_text);
+  if (!ok.length) return null;
+  const v = (s: ShotCandidate) => s.quality * 0.5 - (used.get(s.shot_id) ?? 0) * 100 + (o.prefer ?? []).filter((t) => s.tags.includes(t)).length * 10
+    - (o.frame ? (1 - coverKeep(s.src_w, s.src_h, o.frame.width, o.frame.height)) * 25 : 0);
+  return [...ok].sort((a, b) => v(b) - v(a) || a.shot_id.localeCompare(b.shot_id))[0];
+}

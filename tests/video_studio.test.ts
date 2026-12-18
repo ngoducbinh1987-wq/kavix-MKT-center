@@ -152,7 +152,7 @@ describe("Ghép cảnh quay & dựng", () => {
 describe("QA video", () => {
   const sb = brandBoard(assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "9:16", shots: [shot("f1", ["nha-may"]), shot("f2", ["day-chuyen"]), shot("f3", ["cong-doan"]), shot("f4", ["day-chuyen"]), shot("p1", ["ky-thuat-vien"])] }).storyboard, "0965 639 719");
   const ctx = { template: TEMPLATES.brand, unverifiedNumbers: [], contentFails: [], rightsProblems: [], missingClaims: [], realShots: 5 };
-  const withVoice = { ...sb, voice: { path: "assets/audio/voice.mp3", volume: 1 }, captions: wordTimes("Cáp chống cháy KAVIX sản xuất tại nhà máy BMT trong nước.", 0.3, 20) };
+  const withVoice = { ...sb, music: { path: "assets/audio/kmc-bed-1.mp3", bed: "kmc-bed-1", volume: 0.12 }, voice: { path: "assets/audio/voice.mp3", volume: 1 }, captions: wordTimes("Cáp chống cháy KAVIX sản xuất tại nhà máy BMT trong nước.", 0.3, 20) };
   it("video đủ chuẩn ≥ 90", () => {
     const r = scoreVideo(withVoice, METRICS({ probe: { ...METRICS().probe, duration: 30 } }), ctx);
     expect(r.blockers).toEqual([]); expect(r.score).toBeGreaterThanOrEqual(90); expect(r.pass).toBe(true);
@@ -164,6 +164,27 @@ describe("QA video", () => {
   });
   it("video câm (chưa có giọng đọc/nhạc) không đạt 90", () => {
     expect(scoreVideo(sb, METRICS({ loudness: null }), ctx).score).toBeLessThan(90);
+  });
+});
+
+describe("Không nền tối, luôn có nhạc (CEO 18/12)", () => {
+  it("cảnh thiếu cảnh quay đúng thẻ → lấy cảnh quay thật khác; QA chặn cảnh không hình", () => {
+    const pool = [shot("g1", ["nha-may", "toan-canh"]), shot("g2", ["cuon-cap"])];
+    const { storyboard: sb, shortage } = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "16:9", shots: pool });
+    expect(sb.beats.filter((b) => b.scene !== "cta").every((b) => b.media)).toBe(true);
+    expect(shortage.length).toBeGreaterThan(0);
+    const ctx = { template: TEMPLATES.brand, unverifiedNumbers: [], contentFails: [], rightsProblems: [], missingClaims: [], realShots: 5 };
+    const dark = { ...brandBoard(sb, "0965 639 719"), beats: sb.beats.map((b, i) => (i === 1 ? { ...b, media: undefined, media2: undefined } : b)) };
+    const r = scoreVideo(dark, METRICS(), ctx);
+    expect(r.pass).toBe(false); expect(r.blockers.join(" ")).toMatch(/Cảnh nền tối/);
+  });
+  it("không nhạc nền → QA chặn; nhạc mặc định kmc-bed chép từ bộ dựng", () => {
+    const sb = brandBoard(assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "16:9", shots: [shot("g1", ["nha-may"])] }).storyboard, "0965 639 719");
+    const ctx = { template: TEMPLATES.brand, unverifiedNumbers: [], contentFails: [], rightsProblems: [], missingClaims: [], realShots: 5 };
+    expect(scoreVideo(sb, METRICS(), ctx).blockers.join(" ")).toMatch(/nhạc nền/);
+    const withBed = { ...sb, music: { path: "assets/audio/kmc-bed-3.mp3", bed: "kmc-bed-3", volume: 0.12 } };
+    expect(scoreVideo(withBed, METRICS(), ctx).items.find((i) => i.key === "voice")?.blocking).toBe(false);
+    expect(compileProject(withBed, loadKit()).needs.audio).toContain("assets/audio/kmc-bed-3.mp3");
   });
 });
 
@@ -345,7 +366,7 @@ describe("Luồng đầy đủ trên DB", () => {
     expect(r.problems).toEqual([]);
     expect(r.status).toBe("queued");
     const job = await workerAction(org, "claim", { worker: "test", kinds: ["render"] }) as { job: { id: string; storyboard: Storyboard }; media: { asset_id: string; project_path: string }[] };
-    expect(job.job.storyboard.music).toMatchObject({ asset_id: m.id, volume: 0.12 });
+    expect(job.job.storyboard.music).toMatchObject({ asset_id: m.id, volume: 0.15 });
     expect(job.media.find((x) => x.asset_id === m.id)?.project_path).toBe(job.job.storyboard.music!.path);
     const { completeRender } = await import("@/video/store");
     const qa = await withOrg(ctxW(), (c) => completeRender(c, job.job.id, { output_path: "renders/nhac.mp4", output_sha256: hex(903), output_bytes: 6_000_000,

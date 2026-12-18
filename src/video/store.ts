@@ -11,7 +11,7 @@ import { assembleStoryboard, brandBoard, checkScript, completeCta, checkStoryboa
 import { USABLE_RIGHTS, type ShotCandidate } from "./matcher";
 import { scoreVideo, type QaResult, type RenderMetrics } from "./qa";
 import { CREATIVE_MIN, type CreativeResult } from "./review";
-import { StoryboardSchema, beatMedia, storyboardAssetIds, type Aspect, type Storyboard } from "./storyboard";
+import { StoryboardSchema, beatMedia, kitBed, storyboardAssetIds, type Aspect, type Storyboard } from "./storyboard";
 import { TEMPLATES, type TemplateId } from "./templates";
 
 export const ANALYZER_VERSION = 1;
@@ -160,14 +160,21 @@ export async function createVideo(c: PoolClient, orgId: string, actor: string, i
       for (const aspect of aspects) for (let v = 0; v < nVar; v++) {
         const { storyboard, shortage } = assembleStoryboard(t, script, { aspect, variant: String.fromCharCode(65 + v), specs, shots: pool, productCodes: inp.product_code ? [inp.product_code] : [] });
         // Cảnh thiếu cảnh quay → nền thương hiệu (không dùng hình giả); đủ tối thiểu cảnh thật hay không do bước dưới kiểm.
-        if (shortage.length && v === 0 && aspect === aspects[0]) warnings.push(`Cảnh dùng nền thương hiệu vì chưa có cảnh quay phù hợp: ${shortage.join(", ")}`);
+        if (shortage.length && v === 0 && aspect === aspects[0]) warnings.push(`Chưa có cảnh quay đúng nội dung, đã dùng cảnh quay khác: ${shortage.join(", ")}`);
         boards.push(storyboard);
       }
     }
   } else problems.push("Thiếu kịch bản hoặc storyboard");
   // Nhạc nền có quyền (nếu Thư viện có): xoay theo biến thể, nhỏ dưới giọng đọc.
   const music = await loadMusic(c);
-  if (music.length) boards.forEach((sb, k) => { if (!sb.music) { const m = music[(sb.variant.charCodeAt(0) - 65 + k) % music.length]; boards[k] = { ...sb, music: { path: m.path, asset_id: m.asset_id, volume: 0.12 } }; } });
+  // CEO 18/12: video nào cũng có nhạc nền. Ưu tiên nhạc trong Thư viện; không có thì dùng 5 bài mặc định (xoay theo ngày + bản).
+  const day = Math.floor(Date.now() / 86_400_000);
+  boards.forEach((sb, k) => {
+    if (sb.music) return;
+    const n = day + sb.variant.charCodeAt(0) - 65 + k;
+    if (music.length) { const m = music[n % music.length]; boards[k] = { ...sb, music: { path: m.path, asset_id: m.asset_id, volume: 0.15 } }; }
+    else boards[k] = { ...sb, music: { ...kitBed(n), volume: 0.15 } };
+  });
   // Nhận diện bắt buộc: hotline dưới logo + số điện thoại ở cảnh kết (ghi đè, AI không tự viết số).
   for (let k = 0; k < boards.length; k++) {
     if (!boards[k].beats.some((b) => b.scene === "cta")) problems.push(`Bản ${boards[k].aspect}/${boards[k].variant}: thiếu cảnh kết (CTA) có hotline`);
@@ -288,7 +295,7 @@ export async function completeRender(c: PoolClient, jobId: string, r: RenderResu
   const ids = storyboardAssetIds(sb);
   const assets = ids.length ? (await c.query("select id, title, rights, approved from kmc.media_assets where id = any($1::uuid[])", [ids])).rows : [];
   const rightsProblems = assets.filter((a) => !USABLE_RIGHTS.has(a.rights) || !a.approved).map((a) => `${a.title}: ${a.rights}`);
-  if (sb.music && !sb.music.asset_id) rightsProblems.push("Nhạc nền không có trong Thư viện (không rõ quyền)");
+  if (sb.music && !sb.music.asset_id && !sb.music.bed) rightsProblems.push("Nhạc nền không có trong Thư viện (không rõ quyền)");
   const qa = scoreVideo(sb, r.metrics, { template: t, unverifiedNumbers: chk.unverifiedNumbers, contentFails, rightsProblems, missingClaims: chk.missingClaims, realShots: sb.beats.filter((b) => b.media).length }, settings.qa_min_score);
   if (r.creative) {
     (qa as QaResult & { creative?: CreativeResult }).creative = r.creative;

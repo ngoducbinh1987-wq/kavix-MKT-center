@@ -8,7 +8,7 @@ import { ASPECTS, StoryboardSchema, totalDuration, type Beat, type MediaRef, typ
 import { captionsComposition, esc, groupWords } from "./captions";
 
 /** Tăng khi đổi kit/compiler để buộc render lại (mã băm thay đổi). */
-export const KIT_VERSION = 3;
+export const KIT_VERSION = 4;
 
 export interface Kit { base: string; scenes: Partial<Record<SceneKind, string>> }
 
@@ -37,6 +37,8 @@ export interface CompiledProject {
 const attrJson = (v: unknown) => esc(JSON.stringify(v));
 /** Độ dài thật của sfx đóng gói (ffprobe); slot không dài hơn tệp. */
 export const SFX_SEC: Record<string, number> = { whoosh: 0.57, "whoosh-short": 0.57, "impact-bass-1": 2.11, pop: 0.72, chime: 2.54, riser: 3, "click-soft": 0.36 };
+/** Video không lời: nhạc là âm thanh chính (đủ −16 LUFS); có lời: nhạc lùi xuống làm nền. */
+export const MUSIC_SOLO_VOLUME = 0.8;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 function sceneFile(kit: Kit, scene: SceneKind, w: number, h: number): string {
@@ -151,7 +153,7 @@ export function compileProject(input: Storyboard, kit: Kit): CompiledProject {
   }
   if (sb.music) {
     audio.push(sb.music.path);
-    clips.push(`      <audio id="music" class="clip" src="${sb.music.path}" data-start="0" data-duration="${total}" data-track-index="7" data-volume="${sb.music.volume}" data-fade-in="0.8" data-fade-out="1.5"></audio>`);
+    clips.push(`      <audio id="music" class="clip" src="${sb.music.path}" data-start="0" data-duration="${total}" data-track-index="7" data-volume="${sb.voice ? sb.music.volume : Math.max(sb.music.volume, MUSIC_SOLO_VOLUME)}" data-fade-in="0.8" data-fade-out="1.5"></audio>`);
   }
 
   for (const s of usedScenes) files[`compositions/${s}.html`] = sceneFile(kit, s, w, h);

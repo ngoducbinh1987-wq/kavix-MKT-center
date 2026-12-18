@@ -82,7 +82,8 @@ export const StoryboardSchema = z.object({
   beats: z.array(BeatSchema).min(1).max(20),
   /** Lời thuyết minh đã tổng hợp: một tệp cho cả video (worker tạo bằng FPT.AI TTS hoặc tệp thu sẵn) */
   voice: z.object({ path: z.string().regex(/^assets\/audio\/[\w.-]+$/), volume: z.number().min(0).max(2).default(1) }).optional(),
-  music: z.object({ path: z.string().regex(/^assets\/audio\/[\w.-]+$/), asset_id: z.string().optional(), volume: z.number().min(0).max(1).default(0.18) }).optional(),
+  /** Nhạc nền: từ Thư viện (asset_id) hoặc bài mặc định trong bộ dựng (bed = kmc-bed-N, CEO cung cấp 18/12). */
+  music: z.object({ path: z.string().regex(/^assets\/audio\/[\w.-]+$/), asset_id: z.string().optional(), bed: z.string().regex(/^kmc-bed-\d$/).optional(), volume: z.number().min(0).max(1).default(0.18) }).optional(),
   /** Phụ đề theo từng từ (Whisper hoặc thời điểm TTS). Rỗng = không phụ đề */
   captions: z.array(WordSchema).default([]),
   logo: z.object({ path: z.string().regex(/^assets\/brand\/[\w.-]+$/) }).default({ path: "assets/brand/logo.png" }),
@@ -109,3 +110,7 @@ export function coverKeep(srcW: number | undefined, srcH: number | undefined, w:
 }
 /** Dưới mức này cắt cover làm mất quá nhiều hình (16:9 → 9:16 chỉ còn 32%) → dựng kiểu nền mờ. */
 export const MIN_COVER_KEEP = 0.6;
+
+/** Số bài nhạc nền mặc định đóng trong worker (deploy/video/music/kmc-bed-1..N.mp3). */
+export const KIT_BEDS = 5;
+export const kitBed = (n: number) => { const b = `kmc-bed-${(((n % KIT_BEDS) + KIT_BEDS) % KIT_BEDS) + 1}`; return { path: `assets/audio/${b}.mp3`, bed: b }; };

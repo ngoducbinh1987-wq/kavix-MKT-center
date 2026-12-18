@@ -7,7 +7,7 @@ import { z } from "zod";
 import { numbersNotInFacts, conductorOnHold, type MesProduct } from "@/agents/technical";
 import { ASPECTS, MIN_COVER_KEEP, coverKeep, StoryboardSchema, totalDuration, type Aspect, type Beat, type Storyboard } from "./storyboard";
 import { TEMPLATES, type Slot, type TemplateId, type VideoTemplate } from "./templates";
-import { pickShots, type ShotCandidate } from "./matcher";
+import { fallbackShot, pickShots, type ShotCandidate } from "./matcher";
 
 /** Dữ kiện được phép nêu: claim đã duyệt (code + câu) — nguồn duy nhất cho số liệu trong video. */
 export interface Fact { code: string; statement: string; claim_type?: string }
@@ -189,6 +189,18 @@ export function assembleStoryboard(t: VideoTemplate, s: VideoScript, o: Assemble
   const wants = [...slotsFor.map((sl) => sl.shot_tags), ...slotsFor.map((sl, k) => (second[k] ? sl.shot_tags : []))];
   const allPicks = pickShots(wants, o.shots, { productCodes: o.productCodes ?? [], rotate: vi, frame: ASPECTS[o.aspect] });
   const picks = allPicks.slice(0, beats.length), picks2 = allPicks.slice(beats.length);
+  // Cảnh nội dung (trừ CTA nền trắng) thiếu cảnh quay đúng thẻ → lấy cảnh quay thật khác, không để nền tối.
+  const usedIds = new Map<string, number>();
+  for (const x of allPicks) if (x) usedIds.set(x.shot_id, (usedIds.get(x.shot_id) ?? 0) + 1);
+  const generic = ["nha-may", "day-chuyen", "cuon-cap", "san-pham", "toan-canh"];
+  const fellBack = new Set<number>();
+  beats.forEach((_, k) => {
+    if (picks[k] || slotsFor[k].scene === "cta") return;
+    const f = fallbackShot(o.shots, usedIds, { frame: ASPECTS[o.aspect], prefer: [...slotsFor[k].shot_tags, ...generic] });
+    if (!f) return;
+    picks[k] = f; fellBack.add(k);
+    usedIds.set(f.shot_id, (usedIds.get(f.shot_id) ?? 0) + 1);
+  });
   const shortage: string[] = [];
   const counter: Record<string, number> = {};
   const motions = ["zoom_in", "pan_left", "zoom_out", "pan_right"] as const;
@@ -208,7 +220,7 @@ export function assembleStoryboard(t: VideoTemplate, s: VideoScript, o: Assemble
     const vars: Record<string, string | number> = { ...b.vars };
     if (slot.scene === "specs" && o.specs) { vars.rows = JSON.stringify(o.specs.rows); vars.source = o.specs.source; }
     const shot = picks[k], shot2 = shot ? picks2[k] : null;
-    if (slot.shot_tags.length && !shot && slot.scene !== "cta") shortage.push(b.role);
+    if (slot.scene !== "cta" && (!shot || fellBack.has(k))) shortage.push(b.role);
     return {
       id, role: b.role, scene: slot.scene, vars, duration, voice: b.voice, claim_codes: b.claim_codes,
       ...(slot.sfx ? { sfx: slot.sfx } : {}),

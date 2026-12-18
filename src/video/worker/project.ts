@@ -9,12 +9,15 @@ export interface Runtime {
   gsap: string;          // .../gsap.min.js
   fontsDir: string;      // chứa bvp-<subset>-<weight>.woff2
   sfxDir: string;        // chứa <name>.mp3
+  musicDir: string;      // nhạc nền mặc định kmc-bed-<n>.mp3 (CEO cung cấp 18/12)
 }
 
 export function runtimeFromEnv(env = process.env): Runtime {
   const root = env.VIDEO_RUNTIME_DIR ?? "/opt/kmc-video/runtime";
-  return { gsap: path.join(root, "gsap.min.js"), fontsDir: path.join(root, "fonts"), sfxDir: path.join(root, "sfx") };
+  return { gsap: path.join(root, "gsap.min.js"), fontsDir: path.join(root, "fonts"), sfxDir: path.join(root, "sfx"), musicDir: path.join(root, "music") };
 }
+
+const BED_PATH = /^assets\/audio\/(kmc-bed-\d)\.mp3$/;
 
 /** fetchFile(projectPath) → đường dẫn tệp cục bộ đã tải (media/audio/logo). */
 export type Resolver = (projectPath: string) => Promise<string>;
@@ -41,5 +44,8 @@ export async function writeProject(dir: string, cp: CompiledProject, rt: Runtime
   for (const f of fs.readdirSync(rt.fontsDir)) if (/^bvp-[a-z]+-\d{3}\.woff2$/.test(f)) copy(path.join(rt.fontsDir, f), `assets/fonts/${f}`);
   for (const s of cp.needs.sfx) copy(path.join(rt.sfxDir, `${s}.mp3`), `assets/sfx/${s}.mp3`);
   const wanted = new Set<string>([cp.needs.logo, ...cp.needs.audio, ...cp.needs.media.map((m) => m.path)]);
-  for (const rel of wanted) copy(await resolve(rel), rel);
+  for (const rel of wanted) {
+    const bed = rel.match(BED_PATH);
+    copy(bed ? path.join(rt.musicDir, `${bed[1]}.mp3`) : await resolve(rel), rel);
+  }
 }
