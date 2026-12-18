@@ -32,6 +32,11 @@ Cập nhật: 16/12/2026 ~08:30 (giờ VN). Branch `claude/project-thread-hrjyar
 - `runA01` nạp tối đa 10 bài học `active` (16/12: 9 bài CEO duyệt, trước đây giới hạn 6 làm rơi 3 bài) scope `agent:A01` (`approvedLessonLines`) khi cờ bật. PR #39 gộp 11:48.
 - Phát hiện: engine chỉ chạy khi Paperclip không điều phối (16/12 không chạy từ 08:43) → vòng học V4.2 chuyển sang bước tick riêng `v42_learning` (≤ 1 lần/6 giờ, nhật ký `audit_logs` action `v42.learning`).
 
+## SỬA 9 CỤM LỖI GỌI AI (16/12 23:46 CEO đồng ý)
+- Rà prod 14 ngày: 8/9 cụm là lỗi trước 13/12, đã hết (0 lỗi từ 13/12 dù các nghiệp vụ vẫn chạy: A04 content_draft 11 lượt, A10 qa_review 13, A07 registry_lookup 14…). Còn nóng: A10 exam_judge 4 lỗi `cham.0.nhan_xet~invalid_type` (16/12, Opus) + lẻ tẻ: Sales AI 1 lỗi `facts_used~invalid_type` 16/12 15:29 (đã chuyển người trả lời, không gửi sai cho khách), A02 article_research 2, A01 tag_shots 1, A11 2 cắt cụt (1/35 và 1/5 lượt), A04 content_revision 2 cắt cụt + 1 OUTPUT_TOO_LONG_SYNC 15/12 (sự cố A04, đã sửa PR #25/#30), A01 native_assign 1 (đã sửa PR #36).
+- Sửa (branch, chưa gộp): chuẩn hóa schema thêm chữ↔danh sách chữ và null → [] ở danh sách bắt buộc cho phép rỗng; mã lỗi ghi kiểu nhận được (`:undefined` = thiếu trường) vì không lưu nội dung trả lời; cụm lỗi tự đóng khi hết tái diễn (≥ 7 ngày, ≥ 10 lượt OK), tự mở lại khi có lỗi mới; đợt thi `holdout-…` không sinh bài học. Test: 707 pass toàn bộ trước khi thêm test holdout; v42 32/32.
+- Holdout: khung đề `HOLDOUT.md`, chờ CEO/anh Giang viết.
+
 ## NEXT
 1. Chưa đạt mục tiêu ≥ 90: ưu tiên lỗi giám khảo lặp (ngưỡng quyết định khớp phép tính, mục tiêu doanh thu/pipeline, nguồn số liệu) → bài học `exam` qua `lesson_pipeline`.
 2. Bật lần lượt: `lesson_pipeline` → `sales_knowledge` (theo dõi latency Sales AI < 5 s) → `a01_guard` → `core_rules`.

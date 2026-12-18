@@ -35,7 +35,7 @@ interface Cluster { agent: string; purpose: string; cls: FailureClass; detail: M
 export async function collectFailureLessons(c: PoolClient, orgId: string, windowDays = 14): Promise<number> {
   const rows = (await c.query(
     `select id, agent_id, purpose, error_code, mode from kmc.llm_calls
-      where created_at > now() - make_interval(days => $1) and error_code is not null and mode <> 'cache_hit'`, [windowDays])).rows as
+      where created_at > now() - make_interval(days => $1) and error_code is not null and mode <> 'cache_hit' order by created_at`, [windowDays])).rows as
     { id: string; agent_id: string; purpose: string; error_code: string; mode: string }[];
   const by = new Map<string, Cluster>();
   for (const r of rows) {
@@ -54,11 +54,14 @@ export async function collectFailureLessons(c: PoolClient, orgId: string, window
     const top = [...g.detail.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ×${v}`).join("; ");
     const scope = `job:${g.agent}:${g.purpose}`;
     const lesson = `Lỗi ${g.cls} lặp lại ở ${g.agent}/${g.purpose}`;
-    const ev = g.ids.slice(0, 50).map((id) => `llm_call:${id}`);
+    const ev = g.ids.slice(-50) /* 50 lỗi gần nhất: lỗi mới luôn có mặt để mở lại cụm đã đóng */.map((id) => `llm_call:${id}`);
     await c.query(
       `insert into kmc.lessons (org_id, scope, lesson, source, evidence, support, created_by, agent_id, failure_class, root_cause, action, expected_outcome, risk_class, confidence, review_due)
        values ($1,$2,$3,'failure',$4::jsonb,$5,'agent:A10',$6,$7,$8,$9,'Tỉ lệ lỗi gọi AI của nghiệp vụ < 5% (đo trên ≥ 50 lượt)','low',0.9, current_date + 7)
        on conflict (org_id, scope, lesson) do update set
+         -- Đã đóng vì hết tái diễn nhưng lại có lỗi MỚI (bằng chứng chưa từng ghi) → mở lại để sửa tiếp.
+         status = case when kmc.lessons.status = 'retired' and exists (select 1 from jsonb_array_elements(excluded.evidence) x where not kmc.lessons.evidence @> jsonb_build_array(x))
+                       then 'candidate' else kmc.lessons.status end,
          evidence = (select jsonb_agg(distinct x) from jsonb_array_elements(kmc.lessons.evidence || excluded.evidence) x),
          support = (select count(distinct x) from jsonb_array_elements(kmc.lessons.evidence || excluded.evidence) x),
          root_cause = excluded.root_cause, updated_at = now()`,
@@ -66,6 +69,34 @@ export async function collectFailureLessons(c: PoolClient, orgId: string, window
     n++;
   }
   return n;
+}
+
+export const FAILURE_QUIET_DAYS = 7, FAILURE_OK_MIN = 10;
+/** Cụm lỗi đã hết tái diễn (≥ FAILURE_QUIET_DAYS ngày không lặp lại VÀ nghiệp vụ đã chạy ≥ FAILURE_OK_MIN lượt thành công sau lỗi cuối)
+ *  → đóng (retired), ghi số đo vào effect. Không xóa; lỗi mới cùng loại sẽ mở lại (xem upsert ở trên). Trả số bài học đã đóng.
+ *  Lý do (16/12): 8/9 cụm lượt đầu là lỗi trước 13/12 đã sửa bằng code — để nguyên thì danh sách việc sửa toàn việc đã xong. */
+export async function closeQuietFailureLessons(c: PoolClient): Promise<number> {
+  const open = (await c.query(
+    `select id, agent_id, failure_class, substr(scope, length('job:' || agent_id || ':') + 1) as purpose from kmc.lessons
+      where source = 'failure' and status = 'candidate' and scope like 'job:%'`)).rows as { id: string; agent_id: string; failure_class: FailureClass; purpose: string }[];
+  let closed = 0;
+  for (const l of open) {
+    const calls = (await c.query(
+      `select error_code, mode, created_at from kmc.llm_calls
+        where agent_id = $1 and purpose = $2 and created_at > now() - interval '90 days' and mode <> 'cache_hit' order by created_at desc`,
+      [l.agent_id, l.purpose])).rows as { error_code: string | null; mode: string; created_at: Date }[];
+    const lastErr = calls.find((x) => x.error_code && classifyFailure(x.error_code, x.mode) === l.failure_class);
+    if (!lastErr) continue; // không còn dữ liệu đối chiếu → để người xem
+    const quietDays = (Date.now() - new Date(lastErr.created_at).getTime()) / 86_400_000;
+    const okSince = calls.filter((x) => !x.error_code && x.mode !== "blocked" && new Date(x.created_at) > new Date(lastErr.created_at)).length;
+    if (quietDays < FAILURE_QUIET_DAYS || okSince < FAILURE_OK_MIN) continue;
+    await c.query(
+      `update kmc.lessons set status = 'retired', updated_at = now(),
+         effect = coalesce(effect, '{}'::jsonb) || jsonb_build_object('resolved', 'no_recurrence', 'last_error_at', $2::timestamptz, 'ok_since', $3::int, 'checked_at', now())
+        where id = $1 and status = 'candidate'`, [l.id, lastErr.created_at, okSince]);
+    closed++;
+  }
+  return closed;
 }
 
 /* ---- Bài học từ bài thi A01: gom nhận xét lỗi của giám khảo theo mẫu (code, không gọi AI). ---- */
@@ -128,6 +159,9 @@ export async function collectExamLessons(c: PoolClient, orgId: string, batch: st
       `insert into kmc.lessons (org_id, scope, lesson, source, evidence, support, created_by, agent_id, failure_class, wrong_behavior, right_behavior, action, risk_class, confidence, review_due)
        values ($1,'agent:A01',$2,'exam',$3::jsonb,$4,'agent:A10','A01',$5,$6,$7,$8,'medium',$9, current_date + 14)
        on conflict (org_id, scope, lesson) do update set
+         -- Đã đóng vì hết tái diễn nhưng lại có lỗi MỚI (bằng chứng chưa từng ghi) → mở lại để sửa tiếp.
+         status = case when kmc.lessons.status = 'retired' and exists (select 1 from jsonb_array_elements(excluded.evidence) x where not kmc.lessons.evidence @> jsonb_build_array(x))
+                       then 'candidate' else kmc.lessons.status end,
          evidence = (select jsonb_agg(distinct x) from jsonb_array_elements(kmc.lessons.evidence || excluded.evidence) x),
          support = (select count(distinct x) from jsonb_array_elements(kmc.lessons.evidence || excluded.evidence) x), updated_at = now()`,
       [orgId, p.lesson, JSON.stringify(list), list.length, p.key, `Giám khảo phát hiện ở ${list.length} tình huống (đợt ${batch})`, p.right,
@@ -140,7 +174,8 @@ export async function collectExamLessons(c: PoolClient, orgId: string, batch: st
 /** Gom bài học 'exam' từ mọi đợt thi có điểm trong N ngày (engine gọi khi bật lesson_pipeline). 0 đ, không gọi AI. Lặp lại an toàn (gộp bằng chứng). */
 export async function collectRecentExamLessons(c: PoolClient, orgId: string, days = 14): Promise<number> {
   const batches = (await c.query(
-    `select distinct a.body->>'batch' b from kmc.artifacts a where a.kind = 'exam_score' and a.created_at > now() - make_interval(days => $1) and a.body->>'batch' is not null`, [days])).rows.map((r) => String(r.b));
+    `select distinct a.body->>'batch' b from kmc.artifacts a where a.kind = 'exam_score' and a.created_at > now() - make_interval(days => $1) and a.body->>'batch' is not null
+        and a.body->>'batch' not like 'holdout-%'`, [days]) /* đề holdout chỉ để đo, không thành bài học (giữ đề sạch cho lần đo sau) */).rows.map((r) => String(r.b));
   let n = 0;
   for (const b of batches) n += await collectExamLessons(c, orgId, b);
   return n;
@@ -148,11 +183,11 @@ export async function collectRecentExamLessons(c: PoolClient, orgId: string, day
 
 /** Vòng học V4.2 (cờ lesson_pipeline): chạy ở tick riêng, KHÔNG phụ thuộc engine (engine chỉ chạy khi Paperclip không điều phối,
  *  có ngày không chạy lần nào). Tối đa 1 lần/6 giờ; 0 đ, không gọi AI. Trả null nếu chưa đến lượt hoặc cờ tắt. */
-export async function runV42Learning(c: PoolClient, orgId: string, everyHours = 6): Promise<{ failure: number; rejected: number; exam: number } | null> {
+export async function runV42Learning(c: PoolClient, orgId: string, everyHours = 6): Promise<{ failure: number; closed: number; rejected: number; exam: number } | null> {
   if (!(await v42Flags(c)).lesson_pipeline) return null;
   const recent = (await c.query("select 1 from kmc.audit_logs where action = 'v42.learning' and created_at > now() - make_interval(hours => $1) limit 1", [everyHours])).rowCount;
   if (recent) return null;
-  const r = { failure: await collectFailureLessons(c, orgId), rejected: await rejectTestLeadLessons(c), exam: await collectRecentExamLessons(c, orgId) };
+  const r = { failure: await collectFailureLessons(c, orgId), closed: await closeQuietFailureLessons(c), rejected: await rejectTestLeadLessons(c), exam: await collectRecentExamLessons(c, orgId) };
   await c.query("insert into kmc.audit_logs (org_id, actor, action, target_type, target_id, detail) values ($1,'system:v42','v42.learning','org',$2,$3)", [orgId, orgId, JSON.stringify(r)]);
   return r;
 }

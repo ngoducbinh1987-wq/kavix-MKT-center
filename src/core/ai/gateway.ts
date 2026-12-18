@@ -340,8 +340,11 @@ export function salvageObjects(text: string): Record<string, unknown>[] {
 }
 
 /** "đường.dẫn~loại_lỗi" cho tối đa 2 lỗi schema đầu tiên (≤ 80 ký tự). Không chứa nội dung trả về của model. */
-export function schemaIssueDetail(issues: readonly { path: readonly PropertyKey[]; code?: string }[]): string {
-  return issues.slice(0, 2).map((x) => `${x.path.map(String).join(".") || "(gốc)"}${x.code ? `~${x.code}` : ""}`).join(",").slice(0, 80);
+export function schemaIssueDetail(issues: readonly { path: readonly PropertyKey[]; code?: string; message?: string }[]): string {
+  // Kèm kiểu nhận được ("~invalid_type:undefined" = thiếu trường, ":array"/":null" = sai kiểu) — không lưu nội dung trả lời,
+  // nên đây là dấu vết duy nhất để biết sửa contract thế nào (V4.2 16/12: 4 lỗi giám khảo "nhan_xet~invalid_type" không rõ nguyên nhân).
+  const got = (m?: string) => m?.match(/received (\w+)/)?.[1];
+  return issues.slice(0, 2).map((x) => `${x.path.map(String).join(".") || "(gốc)"}${x.code ? `~${x.code}` : ""}${x.code === "invalid_type" && got(x.message) ? `:${got(x.message)}` : ""}`).join(",").slice(0, 120);
 }
 
 /** Repair harmless format slips before validation (each one otherwise throws away a paid answer): arrays/objects returned as a
@@ -353,11 +356,17 @@ export function coerceToSchema(v: unknown, schema: object): unknown {
   if (!s.type && branches?.length === 1) return v === null ? v : coerceToSchema(v, branches[0]);
   if ((s.type === "array" || s.type === "object") && typeof v === "string") {
     const text = v;
-    try { v = JSON.parse(text); } catch { const got = s.type === "array" && s.items?.type === "object" ? salvageObjects(text) : []; if (!got.length) return text; v = got; }
+    try { v = JSON.parse(text); } catch {
+      // Danh sách chữ nhưng model trả 1 câu chữ thường (không phải JSON) → bọc thành 1 mục, giữ nguyên nội dung (V4.2 16/12).
+      if (s.type === "array" && s.items?.type === "string") return coerceToSchema([text], s);
+      const got = s.type === "array" && s.items?.type === "object" ? salvageObjects(text) : []; if (!got.length) return text; v = got;
+    }
   }
   // Mảng dài hơn giới hạn schema → giữ phần đầu (lỗi thật benchmark #15: giám khảo trả 7 mục "problems" khi giới hạn 6).
   if (s.type === "array" && Array.isArray(v) && typeof (s as { maxItems?: number }).maxItems === "number" && v.length > (s as { maxItems: number }).maxItems)
     v = v.slice(0, (s as { maxItems: number }).maxItems);
+  // Trường chữ nhưng model trả danh sách chữ (vd nhận xét tách gạch đầu dòng) → nối lại, giữ nguyên nội dung (V4.2 16/12).
+  if (s.type === "string" && !s.enum && Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string")) v = (v as string[]).join("; ");
   // Danh sách chỉ có 1 mục nhưng model trả thẳng đối tượng (không bọc mảng) → bọc lại, không thêm/bớt nội dung (V4.2).
   if (s.type === "array" && s.items?.type === "object" && v && typeof v === "object" && !Array.isArray(v)) v = [v];
   if (s.type === "array" && Array.isArray(v)) return s.items ? v.map((x) => coerceToSchema(x, s.items!)) : v;
@@ -366,6 +375,8 @@ export function coerceToSchema(v: unknown, schema: object): unknown {
     for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
       const ps = s.properties[k];
       if (x === null && ps?.type && !(s.required ?? []).includes(k)) continue;
+      // Danh sách bắt buộc nhưng model ghi null = "không có mục nào" → [] (chỉ khi schema cho phép rỗng; không bịa mục).
+      if (x === null && ps?.type === "array" && !((ps as { minItems?: number }).minItems! > 0)) { outp[k] = []; continue; }
       outp[k] = ps ? coerceToSchema(x, ps) : x;
     }
     return outp;
