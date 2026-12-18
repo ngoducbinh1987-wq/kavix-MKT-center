@@ -9,6 +9,10 @@ import { startDesign } from "./flow";
 import { submitForReview, useForContent } from "./store";
 import { parseSearch, searchLibrary } from "./search";
 import { CHANNEL_FORMATS, FORMATS, MODES, type Mode } from "./types";
+import { PILLARS, isoWeek, loadPlans, proposePlan, type TopicInput } from "./plan";
+import { learningSummary } from "./learning";
+import { recentVideoStats } from "@/video/a01";
+import { TEMPLATES } from "@/video/templates";
 
 const ACTOR = "agent:A01";
 const S = (props: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties: props, required, additionalProperties: false });
@@ -50,6 +54,31 @@ export function creativeTools(orgId: string, db: <T>(fn: (c: PoolClient) => Prom
         return { doc_id: first.doc_id, a14: rv.decision, diem: rv.total, loi_a14: rv.decision === "APPROVED" ? [] : rv.notes.slice(0, 5), da_gan_bai: rv.decision === "APPROVED" && i.content_item_id ? (gan ?? "ok") : null,
           xem: `/creative?tab=edit&doc=${first.doc_id}`, chi_phi_vnd: cost, nen_ai: d.ai_background };
       } },
+    { name: "ke_hoach_sang_tao",
+      description: `Kế hoạch sáng tạo TUẦN (CEO 18/12/2026): chọn 2–3 chủ đề hấp dẫn người xem, lan tỏa tinh thần và sản phẩm KAVIX, theo 3 trụ: ${Object.entries(PILLARS).map(([k, v]) => `${k} = ${v}`).join("; ")}. ` +
+        "Gọi KHÔNG có 'chu_de' để xem dữ liệu: kế hoạch các tuần trước + kết quả ảnh, hiệu quả video Fanpage gần đây, template/phong cách ảnh được A14 chấm cao, kho ảnh thật theo nhóm. " +
+        "Gọi CÓ 'chu_de' để đề xuất: mỗi chủ đề {tru, chu_de, goc (câu chuyện/hook: vì sao người xem dừng lại, thông điệp), ma_san_pham?, ngay YYYY-MM-DD trong tuần, video_template?}. " +
+        "Chỉ dùng dữ kiện đã duyệt (MES, claim); ưu tiên chủ đề có ảnh/cảnh quay thật. CEO duyệt trên /creative → hệ thống tự lên lịch video và dựng ảnh (A13 + A14) theo ngày; bài viết thì bạn giao W03 như thường.",
+      input_schema: S({ chu_de: { type: "array", maxItems: 3, items: S({ tru: { type: "string", enum: Object.keys(PILLARS) }, chu_de: { type: "string" }, goc: { type: "string" },
+        ma_san_pham: { type: "string" }, ngay: { type: "string" }, video_template: { type: "string", enum: Object.keys(TEMPLATES) } }, ["tru", "chu_de", "goc", "ngay"]) } }),
+      run: (i) => db(async (c) => {
+        if (Array.isArray(i.chu_de) && i.chu_de.length) {
+          try {
+            const p = await proposePlan(c, orgId, ACTOR, i.chu_de as TopicInput[]);
+            ev.push({ tool: "ke_hoach_sang_tao", status: "done", detail: `Kế hoạch ${p.week}: ${p.topics.length} chủ đề chờ CEO duyệt` });
+            return { tuan: p.week, trang_thai: "cho_ceo_duyet", chu_de: p.topics.map((t) => ({ tru: t.tru, chu_de: t.chu_de, ngay: t.ngay, video: t.video_template })), xem: "/creative?tab=overview" };
+          } catch (e) { return { loi: (e as Error).message }; }
+        }
+        const sum = await learningSummary(c);
+        return {
+          tuan_nay: isoWeek(new Date()), tru: PILLARS, template_video: Object.fromEntries(Object.entries(TEMPLATES).map(([k, v]) => [k, (v as { name?: string }).name ?? k])),
+          ke_hoach_gan_day: (await loadPlans(c)).slice(-4),
+          video_fanpage_gan_day: await recentVideoStats(c),
+          anh_template_tot: sum.templates.filter((t) => t.n >= 2).slice(0, 8), loi_anh_lap_lai: sum.repeated_issues.slice(0, 5),
+          kho_anh_that: (await c.query("select coalesce(category,'chua_phan_loai') nhom, count(*)::int n from kmc.media_assets where kind = 'image' and approved and status <> 'archived' group by 1 order by 2 desc")).rows,
+          anh_goc_san_pham: (await c.query("select sku, status from kmc.product_references order by sku limit 30")).rows,
+        };
+      }) },
     { name: "anh_thu_vien",
       description: "Tìm Thư viện ảnh bằng câu tiếng Việt (vd. 'ảnh F120 2x1.5 đã duyệt chưa dùng 30 ngày', 'ảnh nhà máy hiệu quả tốt nhất'). Trả mã ảnh, nhóm, ảnh thật/AI, điểm A14, số lần dùng, hiệu quả. Chỉ ảnh approved mới được đăng.",
       input_schema: S({ cau: { type: "string" } }, ["cau"]),

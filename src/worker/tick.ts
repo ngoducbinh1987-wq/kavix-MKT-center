@@ -14,6 +14,7 @@ import { assignmentSweep } from "@/core/ceo-assignments";
 import { emailNotifications } from "@/core/mailer";
 import { currentPlanner } from "@/v3/orchestrator";
 import { syncPaperclip, ensureAgentLinks } from "@/v3/paperclip";
+import { creativePlanTick, creativeLearningTick } from "@/creative/plan";
 import { adsCycle } from "@/v31/ads/runner";
 import { runPeriodicAdsReports } from "@/v31/ads/report";
 import { scheduleOps } from "@/v32/ops";
@@ -97,6 +98,9 @@ export async function tick(opts: { windowMs?: number; maxTasks?: number } = {}):
     return n;
   }, 0);
   // 15/12/2026 CEO: KMC tự làm video từ Thư viện theo kế hoạch A01 (chỉ khi video_studio.auto_mode bật). Đăng vẫn cần CEO duyệt từng video.
+  // V4.3 P14: ảnh cho chủ đề tuần đã duyệt (1 chủ đề/tick) + Học Creative hằng tuần (cờ learning).
+  await step("creative_plan", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await creativePlanTick(id); return n; }, 0);
+  await step("creative_learning", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "agent:A13", role: "kmc_worker" }, (c) => creativeLearningTick(c, id)); return n; }, 0);
   await step("video_auto", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "agent:A01", role: "kmc_worker" }, (c) => videoAutoTick(c, id)); return n; }, 0);
   // AI Resource Manager: cảnh báo quỹ 50/75/90/100% trong KMC + báo cáo 06:30 (code, 0 đ AI). Lỗi RM không ảnh hưởng bước khác.
   await step("rm", async () => { let n = 0; for (const id of await defaultOrgIds()) n += await withOrg({ orgId: id, actor: "system:rm", role: "kmc_worker" }, async (c) => (await rmSettings(c)).mode === "off" ? 0 : (await rmFundAlerts(c, id)) + ((await runMorningReport(c, id)) ? 1 : 0)); return n; }, 0);

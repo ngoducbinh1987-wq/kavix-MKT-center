@@ -5,6 +5,7 @@ import { PageHead, Flash } from "@/components/ui";
 import { OverviewTab, CreateTab, EditTab } from "./tabs-work";
 import { LibraryTab, TemplatesTab, ReviewTab } from "./tabs-library";
 import { PerformanceTab, BrandTab } from "./tabs-brand";
+import { PlanCard } from "./plan-card";
 import { one, type SP } from "./shared";
 
 /* Creative Studio (KMC V4.3): một mô-đun, 8 tab. AI Creative Designer (A13, Claude) thiết kế; AI Art Director (A14, GPT) kiểm duyệt độc lập.
@@ -29,6 +30,7 @@ export default async function CreativePage({ searchParams }: { searchParams: Pro
         {TABS.map(([k, label]) => <Link key={k} href={`/creative?tab=${k}`} className={`btn small${k === tab ? " primary" : ""}`} aria-current={k === tab ? "page" : undefined}>{label}</Link>)}
       </nav>
       <Flash sp={sp} />
+      {tab === "overview" && <PlanCard u={u} perm={perm} />}
       {tab === "overview" && <OverviewTab u={u} sp={sp} />}
       {tab === "create" && <CreateTab u={u} sp={sp} perm={perm} />}
       {tab === "edit" && <EditTab u={u} sp={sp} perm={perm} />}
