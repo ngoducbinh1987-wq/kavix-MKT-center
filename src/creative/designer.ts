@@ -164,6 +164,8 @@ export function ruleBasedDesign(ctx: DesignContext): DesignerOutT {
 /** Kiểm đầu ra của designer: số liệu ngoài MES/claim → bỏ dòng đó; template không đủ dữ liệu → thay template hợp lệ. Không sửa ngầm: ghi vào problems. */
 export function validateDesign(out: DesignerOutT, ctx: DesignContext): { out: DesignerOutT; problems: string[] } {
   const problems: string[] = [];
+  // V4.3 P13 (thử thật 18/12: A14 loại 58/100 vì ảnh bài chung ghi "chống nhiễu vi sai"): ảnh không gắn mã + không claim duyệt → chỉ tiêu đề, không ý kỹ thuật.
+  const generic = !ctx.product && !ctx.sku && !ctx.claims.length;
   const facts = `${ctx.facts_text}\n${ctx.hotline ?? ""}`;
   const clean = (t: string, where: string) => {
     const bad = numbersNotInFacts(t, facts), certs = certsNotInFacts(t, facts);
@@ -178,9 +180,10 @@ export function validateDesign(out: DesignerOutT, ctx: DesignContext): { out: De
   const concepts = out.concepts.map((cpt, i) => {
     let template_id = cpt.template_id;
     if (!eligible.has(template_id)) { problems.push(`Concept ${i + 1}: template ${template_id} thiếu dữ liệu (${TEMPLATE_BY_ID[template_id]?.needs.join(", ")}) — đổi sang ${fallback.concepts[i % fallback.concepts.length].template_id}`); template_id = fallback.concepts[i % fallback.concepts.length].template_id; }
-    return { ...cpt, template_id, headline: clean(cpt.headline, `Concept ${i + 1} tiêu đề`) || safeHeadline, subheadline: clean(cpt.subheadline, `Concept ${i + 1} phụ đề`), features: cpt.features.map((f, j) => clean(f, `Concept ${i + 1} ý ${j + 1}`)).filter(Boolean) };
+    if (generic && (cpt.subheadline || cpt.features.length)) problems.push(`Concept ${i + 1}: ảnh không gắn mã sản phẩm, không có claim duyệt — bỏ phụ đề/ý kỹ thuật`);
+    return { ...cpt, template_id, headline: clean(cpt.headline, `Concept ${i + 1} tiêu đề`) || safeHeadline, subheadline: generic ? "" : clean(cpt.subheadline, `Concept ${i + 1} phụ đề`), features: generic ? [] : cpt.features.map((f, j) => clean(f, `Concept ${i + 1} ý ${j + 1}`)).filter(Boolean) };
   });
-  const brief = { ...out.brief, headline: clean(out.brief.headline, "Brief tiêu đề") || safeHeadline, features: out.brief.features.map((f) => clean(f, "Brief ý")).filter(Boolean) };
+  const brief = { ...out.brief, headline: clean(out.brief.headline, "Brief tiêu đề") || safeHeadline, subheadline: generic ? "" : out.brief.subheadline, features: generic ? [] : out.brief.features.map((f) => clean(f, "Brief ý")).filter(Boolean) };
   const sig = new Set<string>();
   const uniq = concepts.filter((x) => { const k = `${x.template_id}|${x.style_id}`; if (sig.has(k)) { problems.push(`Concept trùng template+phong cách (${k}) — đã loại`); return false; } sig.add(k); return true; });
   return { out: { ...out, brief, concepts: uniq.length ? uniq : fallback.concepts, chosen: Math.min(out.chosen, Math.max(0, uniq.length - 1)) }, problems };
@@ -194,6 +197,7 @@ export function designerInstructions(ctx: DesignContext): string {
     "Bạn KHÔNG vẽ ảnh: hệ thống dựng bằng template; sản phẩm là ảnh thật ghép bằng code; logo là tệp gốc. Bạn chọn template_id, style_id và viết chữ.",
     "Chữ tiếng Việt có dấu, ngắn: tiêu đề ≤ 12 từ, tối đa 3 ý ≤ 10 từ, CTA từ danh sách được phép.",
     "TUYỆT ĐỐI không đưa con số, tiêu chuẩn, chứng nhận, thời gian chịu lửa, cam kết nào không có trong DỮ KIỆN. Thiếu dữ kiện → bỏ, ghi vào risks.",
+    !ctx.product && !ctx.sku && !ctx.claims.length ? "Ảnh này KHÔNG gắn mã sản phẩm: chỉ viết tiêu đề nêu chủ đề bài (không gán tính năng/hiệu năng cho cáp KAVIX, không hướng dẫn đo/nghiệm thu); để trống phụ đề và các ý." : "",
     "bg_prompt (tiếng Anh) chỉ mô tả NỀN/BỐI CẢNH trống (không sản phẩm, không chữ, không logo); để rỗng nếu template dùng nền phẳng hoặc ảnh thật.",
     `Template dùng được:\n${tpl}`, `Phong cách:\n${sty}`,
     ctx.playbook.length ? `Creative Playbook đang áp dụng:\n${ctx.playbook.map((r) => `- ${r}`).join("\n")}` : "",

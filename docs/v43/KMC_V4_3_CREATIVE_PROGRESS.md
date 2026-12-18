@@ -40,3 +40,8 @@ Cập nhật: 16/12/2026. Branch `claude/project-thread-pwvp65`. KHÔNG deploy, 
 ## P12 (17/12 00:00) — ảnh đại diện bài website
 - `ensureFeaturedImage` (adapter WordPress), `websiteFeaturedImage` (creative/social), outbox publish_website gọi sau upsertPost (D43-19). `startDesign` thêm `noProduct` (ảnh chung không đoán SKU).
 - Zalo OA, TikTok: vẫn chưa kết nối (D43-18).
+- 17/12 00:02: PR #48 gộp (dev 71013e6). Lượt thật đầu 18/12 08:14: A14 loại ảnh bài RS-485 (58/100) → D43-20.
+
+## P13 (18/12) — A01 điều phối ảnh + ảnh không gắn mã
+- `src/creative/a01.ts`: anh_tao (startDesign → A14 → gắn bài nếu APPROVED), anh_thu_vien (searchLibrary), anh_xem (thiết kế + trần ngày A13/A14). Nối vào `toolsFor` (src/v4/a01_api.ts).
+- validateDesign: ảnh chung chỉ tiêu đề (D43-20).

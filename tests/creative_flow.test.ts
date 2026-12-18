@@ -246,3 +246,39 @@ describe("V4.3 P12 (CEO 16/12 23:47): ảnh đại diện bài website", () => {
     await withOrg(ctx(), (c) => setFlag(c, org, actor, "social_posts", false));
   });
 });
+
+describe("V4.3 P13 (CEO 18/12 'Làm cả hai'): công cụ A01 + ảnh không gắn mã", () => {
+  it("validateDesign: không SKU, không claim → bỏ phụ đề/ý kỹ thuật, giữ tiêu đề", async () => {
+    const { validateDesign, ruleBasedDesign, loadDesignContext } = await import("@/creative/designer");
+    const loaded = await withOrg(ctx(), async (c) => loadDesignContext(c, { request: "Cáp RS-485 cho BMS", mode: "from_article", noProduct: true, settings: await creativeSettings(c) }));
+    if (!loaded.ok) throw new Error("needs_input");
+    const dctx = { ...loaded.ctx, product: null, sku: null, claims: [], facts_text: "" };
+    const base = ruleBasedDesign(dctx);
+    const out = { ...base, brief: { ...base.brief, headline: "Chọn cáp tín hiệu cho BMS", subheadline: "Xoắn đôi chống nhiễu vi sai", features: ["Đo A–B khi nghiệm thu"] },
+      concepts: base.concepts.map((c) => ({ ...c, headline: "Chọn cáp tín hiệu cho BMS", subheadline: "Chống nhiễu vi sai", features: ["Xoắn đôi chống nhiễu"] })) };
+    const v = validateDesign(out, dctx);
+    expect(v.out.brief.headline).toBe("Chọn cáp tín hiệu cho BMS");
+    expect(v.out.brief.features).toEqual([]);
+    expect(v.out.brief.subheadline).toBe("");
+    for (const c of v.out.concepts) { expect(c.features).toEqual([]); expect(c.subheadline).toBe(""); }
+    expect(v.problems.join(" ")).toMatch(/không gắn mã sản phẩm/);
+  });
+  it("A01: có đủ 3 công cụ; anh_tao theo mã SP → A14 chấm, gắn vào bài; anh_xem/anh_thu_vien đọc được", async () => {
+    const { toolCatalog } = await import("@/v4/a01_api");
+    const names = toolCatalog(org).map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["anh_tao", "anh_thu_vien", "anh_xem", "video_tao"]));
+    const { creativeToolsForTest } = await import("@/creative/a01");
+    const ev: { tool: string; status: string; detail: string }[] = [];
+    const t = Object.fromEntries(creativeToolsForTest(org, ev as never).map((x) => [x.name, x]));
+    expect(await t.anh_tao.run({ yeu_cau: "Banner F120", kenh: "khong_co" })).toMatchObject({ loi: expect.stringMatching(/Kênh không hợp lệ/) });
+    const item = await withOrg(ctx(), async (c) => (await c.query("insert into kmc.content_items (org_id, channel, content_type, title, created_by) values ($1,'facebook','social_post','A01 đặt ảnh','agent:A01') returning id", [org])).rows[0].id as string);
+    const r = await t.anh_tao.run({ yeu_cau: "Ảnh sản phẩm F120-KV15S2LZ cho bài Facebook", kenh: "facebook", ma_san_pham: "F120-KV15S2LZ", content_item_id: item }) as Record<string, unknown>;
+    expect(r.doc_id).toBeTruthy();
+    expect(typeof r.a14).toBe("string");
+    expect(String(r.xem)).toContain("/creative?tab=edit&doc=");
+    expect(ev[0]?.tool).toBe("anh_tao");
+    const xem = await t.anh_xem.run({ doc_id: r.doc_id }) as { thiet_ke: { doc_id: string }[] };
+    expect(xem.thiet_ke[0].doc_id).toBe(r.doc_id);
+    expect(Array.isArray(await t.anh_thu_vien.run({ cau: "ảnh F120 đã duyệt" }))).toBe(true);
+  });
+});
