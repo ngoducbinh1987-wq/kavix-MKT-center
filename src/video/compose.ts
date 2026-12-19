@@ -142,8 +142,13 @@ export function compileProject(input: Storyboard, kit: Kit): CompiledProject {
     }
   }
 
-  if (sb.captions.length) {
-    const groups = groupWords(sb.captions);
+  // Không chạy phụ đề trên cảnh bảng thông số: bảng đã là chữ, phụ đề đè lên dòng nguồn (khung 1:1 bị HyperFrames check
+  // báo content_overlap → hỏng cả bản dựng, video tự động 19/12). Giọng đọc vẫn phát.
+  const noCaption: [number, number][] = [];
+  { let at = 0; for (const b of sb.beats) { if (b.scene === "specs") noCaption.push([at, at + b.duration]); at += b.duration; } }
+  const captionWords = sb.captions.filter((wd) => !noCaption.some(([s0, s1]) => wd.start >= s0 && wd.start < s1));
+  if (captionWords.length) {
+    const groups = groupWords(captionWords);
     files["compositions/captions.html"] = captionsComposition(groups, sb.aspect, w, h, kit.base);
     clips.push(`      <div id="captions" data-composition-id="captions" data-composition-src="compositions/captions.html" data-start="0" data-duration="${total}" data-track-index="3" data-track-kind="captions" data-width="${w}" data-height="${h}" style="z-index:7"></div>`);
   }

@@ -164,8 +164,14 @@ export async function render(j: RenderJob, heartbeat: (p: Record<string, unknown
     // Không cho tài nguyên ngoài (Creative Mode): mọi src/href phải là đường dẫn trong dự án.
     for (const [rel, txt] of Object.entries(cp.files)) if (/\b(src|href)\s*=\s*["']?(https?:)?\/\//i.test(txt) || /url\(\s*["']?https?:/i.test(txt)) throw Object.assign(new Error(`Tệp ${rel} gọi tài nguyên ngoài`), { retryable: false });
     const chk = await run(HF, ["check", "--json"], { cwd: dir, env: HF_ENV, timeoutMs: 180_000 });
-    try { check = summarizeCheck(JSON.parse(chk.stdout.slice(chk.stdout.indexOf("{")))); } catch { check = { ...check, errors: 1 }; }
-    if (check.errors) throw Object.assign(new Error(`HyperFrames check: ${check.errors} lỗi`), { retryable: false });
+    let firstError = "";
+    try {
+      const rep = JSON.parse(chk.stdout.slice(chk.stdout.indexOf("{"))) as Record<string, { findings?: { severity?: string; code?: string; selector?: string; time?: number }[] }>;
+      check = summarizeCheck(rep);
+      const f = Object.values(rep).flatMap((s) => (s && Array.isArray(s.findings) ? s.findings : [])).find((x) => x.severity === "error");
+      if (f) firstError = ` (${f.code ?? "?"} ${f.selector ?? ""}${typeof f.time === "number" ? ` lúc ${f.time.toFixed(1)} s` : ""})`;
+    } catch { check = { ...check, errors: 1 }; firstError = " (không đọc được báo cáo check)"; }
+    if (check.errors) throw Object.assign(new Error(`HyperFrames check: ${check.errors} lỗi${firstError}`.slice(0, 280)), { retryable: false });
     fs.writeFileSync(checkFile, JSON.stringify(check));
     if (!(await heartbeat({ step: "render", check }))) throw Object.assign(new Error("Dừng theo lệnh KMC"), { retryable: false });
     const raw = path.join(dir, "raw.mp4");
