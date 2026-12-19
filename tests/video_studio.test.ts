@@ -460,3 +460,11 @@ describe("Sửa video tự động 19/12", () => {
     expect(est).toBeLessThan(800);
   });
 });
+
+describe("Lời đầy đủ (CEO 18/12: làm lại, có lời đầy đủ)", () => {
+  it("cảnh AI bỏ trống lời được đọc chữ trên hình, mọi cảnh đều có lời", () => {
+    const { storyboard } = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "9:16", variant: "B", shots: [shot("f1", ["nha-may"])] });
+    expect(storyboard.beats.every((b) => b.voice.trim().length > 0)).toBe(true);
+    expect(storyboard.beats.find((b) => b.scene === "cta")!.voice).toContain("Cáp chống cháy KAVIX");
+  });
+});

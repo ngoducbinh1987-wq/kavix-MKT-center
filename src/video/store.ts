@@ -320,8 +320,11 @@ export async function failJob(c: PoolClient, jobId: string, error: string, retry
     `update kmc.video_jobs set status = case when $3 and attempts < max_attempts then 'queued' else 'failed' end,
        next_run_at = now() + make_interval(mins => power(2, attempts)::int), error = $2, lease_owner = null where id = $1 and status = 'running'`,
     [jobId, error.slice(0, 2000), retryable]);
-  const j = (await c.query("select kind, status, asset_id from kmc.video_jobs where id = $1", [jobId])).rows[0];
+  const j = (await c.query("select kind, status, asset_id, org_id, version_id from kmc.video_jobs where id = $1", [jobId])).rows[0];
   if (j?.kind === "analyze" && j.status === "failed") await c.query("update kmc.media_assets set status = 'failed', error = $2 where id = $1", [j.asset_id, error.slice(0, 500)]);
+  // Bản render hỏng hẳn là bản cuối của phiên bản → vẫn chốt phiên bản (các bản khác đạt thì gửi CEO duyệt).
+  // Trước đây chỉ completeRender chốt → video tự động 19/12 có 4 bản đạt nhưng không ra phiếu duyệt vì bản 1:1 hỏng sau cùng.
+  if (j?.kind === "render" && j.status === "failed" && j.version_id) await finalizeVersion(c, j.org_id, j.version_id);
 }
 
 /** Mọi bản render của phiên bản xong → ghi qa_check (gắn mã băm phiên bản) → đạt thì gửi CEO duyệt; không đạt thì báo lý do. */
