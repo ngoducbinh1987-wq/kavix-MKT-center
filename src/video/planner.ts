@@ -155,6 +155,14 @@ export function checkScript(t: VideoTemplate, s: VideoScript, facts: Fact[], opt
   return { problems, unverifiedNumbers: [...new Set(unverified)], missingClaims: missing };
 }
 
+/** Lời đọc thay thế khi kịch bản bỏ trống: ghép chữ trên hình của cảnh thành câu (không thêm số liệu mới). */
+export function fallbackVoice(vars: Record<string, string>): string {
+  const v = (k: string) => (vars[k] ?? "").replace(/\s+/g, " ").trim().replace(/[.!?…:;,]+$/, "");
+  const parts = vars.line ? [v("line")] : vars.headline ? [v("headline"), v("cta")] : vars.heading ? [`Mời anh chị xem ${v("heading").replace(/^./, (c) => c.toLowerCase())}`]
+    : vars.title ? [v("title"), v("sub") || v("note")] : [];
+  return parts.filter(Boolean).map((x) => `${x}.`).join(" ").slice(0, 300);
+}
+
 export interface AssembleOptions {
   aspect: Aspect;
   variant?: string;
@@ -171,10 +179,12 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 export function assembleStoryboard(t: VideoTemplate, s: VideoScript, o: AssembleOptions): { storyboard: Storyboard; shortage: string[] } {
   const variant = o.variant ?? "A";
   const vi = variant.charCodeAt(0) - 65;
-  const beats = s.beats.map((b) => ({ ...b }));
+  // CEO 18/12/2026 (từ chối video "làm lại, có lời đầy đủ"): mọi cảnh phải có lời đọc. AI bỏ trống lời ở cảnh nào thì đọc
+  // chính chữ trên hình của cảnh đó (đã qua kiểm số liệu), không để khoảng câm.
+  const beats = s.beats.map((b) => ({ ...b, voice: b.voice.trim() || fallbackVoice(b.vars) }));
   if (vi > 0) {
-    const h = s.alt_hooks[vi - 1]; if (h && beats[0].role === h.role) beats[0] = h;
-    const c = s.alt_ctas[vi - 1]; const last = beats.length - 1; if (c && beats[last].role === c.role) beats[last] = c;
+    const h = s.alt_hooks[vi - 1]; if (h && beats[0].role === h.role) beats[0] = { ...h, voice: h.voice.trim() || fallbackVoice(h.vars) };
+    const c = s.alt_ctas[vi - 1]; const last = beats.length - 1; if (c && beats[last].role === c.role) beats[last] = { ...c, voice: c.voice.trim() || fallbackVoice(c.vars) };
   }
   const slotsFor = beats.map((b) => t.slots.find((x) => x.role === b.role)!);
   // Thời lượng: đủ đọc lời (2,6 từ/s) và đủ đọc chữ trên màn (~15 ký tự/s), trong khung của slot.

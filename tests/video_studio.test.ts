@@ -441,3 +441,30 @@ describe("Luồng đầy đủ trên DB", () => {
     expect(await workerAction(org, "claim", { worker: "test", kinds: ["analyze"] })).toEqual({ job: null });
   });
 });
+
+describe("Sửa video tự động 19/12", () => {
+  it("không chạy phụ đề trên cảnh bảng thông số (tránh content_overlap khung 1:1)", () => {
+    const base = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "1:1", shots: [shot("f1", ["nha-may"]), shot("f2", ["day-chuyen"])] }).storyboard;
+    const sb: Storyboard = { ...base, beats: [
+      { ...base.beats[0], id: "a", scene: "card", duration: 3 },
+      { ...base.beats[0], id: "s", role: "specs", scene: "specs", vars: { heading: "Thông số", rows: JSON.stringify([["Số lõi", "6"]]), source: "MES" }, duration: 4 },
+    ], voice: { path: "assets/audio/voice.mp3", volume: 1 }, captions: [...wordTimes("một hai ba", 0.3, 2), ...wordTimes("bảng dưới đây", 3.3, 3)] };
+    const html = compileProject(sb, loadKit()).files["compositions/captions.html"];
+    expect(html).toContain("một");
+    expect(html).not.toContain("đây");
+  });
+  it("A14 chấm với trần đầu ra nhỏ để ước tính nằm trong 800 đ", async () => {
+    const { REVIEW_MAX_TOKENS } = await import("@/video/review");
+    // gpt-6.2-sol: 2 USD/1M vào, 10 USD/1M ra, 26.500 đ/USD; 3 ảnh × 1.600 + ~1.500 token chữ
+    const est = ((3 * 1600 + 1500) * 2 + REVIEW_MAX_TOKENS * 10) / 1e6 * 26500;
+    expect(est).toBeLessThan(800);
+  });
+});
+
+describe("Lời đầy đủ (CEO 18/12: làm lại, có lời đầy đủ)", () => {
+  it("cảnh AI bỏ trống lời được đọc chữ trên hình, mọi cảnh đều có lời", () => {
+    const { storyboard } = assembleStoryboard(TEMPLATES.brand, brandScript(), { aspect: "9:16", variant: "B", shots: [shot("f1", ["nha-may"])] });
+    expect(storyboard.beats.every((b) => b.voice.trim().length > 0)).toBe(true);
+    expect(storyboard.beats.find((b) => b.scene === "cta")!.voice).toContain("Cáp chống cháy KAVIX");
+  });
+});

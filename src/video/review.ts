@@ -21,6 +21,7 @@ export interface CreativeResult extends Partial<CreativeReviewT> { status: "scor
 
 /** Dưới ngưỡng này không trình CEO duyệt bản đó (vẫn giữ để xem). */
 export const CREATIVE_MIN = 5;
+export const REVIEW_MAX_TOKENS = 1000;
 
 export const frameRole = (sb: Pick<Storyboard, "beats">, at: number) => {
   let t = 0;
@@ -37,7 +38,10 @@ export async function reviewCreative(orgId: string, sb: Storyboard, frames: { at
   // 3 ảnh (hook, giữa, cuối) để ước tính ≤ trần 800 đ/bản CEO duyệt (gateway ước 1.600 token/ảnh; 6 ảnh ≈ 1.400 đ bị chặn 18/12).
   const shots = frames.length > 3 ? [frames[0], frames[Math.floor(frames.length / 2)], frames[frames.length - 1]] : frames;
   const g = await generateStructured({
-    orgId, taskId: opts.taskId ?? null, maxCostVnd: 800, config: cfg, tier: "cheap", toolName: "video_creative_review", schema: CreativeReview,
+    orgId, taskId: opts.taskId ?? null, maxCostVnd: 800,
+    // Kết quả chỉ là JSON ngắn (~300 token). Trần đầu ra 3.000 của A14 (dành cho chấm ảnh quảng cáo) làm ước tính 1.159 đ > 800 đ
+    // nên bị bỏ qua mọi bản (19/12). 1.000 token: ước ≈ 600 đ với gpt-6.2-sol; bị cắt thì gateway tự thử lại gấp đôi nếu còn trong trần.
+    config: { ...cfg, max_tokens: REVIEW_MAX_TOKENS }, tier: "cheap", toolName: "video_creative_review", schema: CreativeReview,
     instructions: [
       `Bạn là Art Director chấm một video ngắn ${sb.aspect} (${sb.beats.length} cảnh) đăng Fanpage KAVIX (cáp chống cháy) cho nhà thầu PCCC/M&E.`,
       `Ảnh theo thứ tự là các khung tại: ${shots.map((f, i) => `ảnh ${i + 1} = ${f.at.toFixed(1)} s (cảnh "${frameRole(sb, f.at)}")`).join("; ")}.`,
