@@ -31,7 +31,7 @@ beforeAll(async () => {
   await asOwner(orgId, (c) => c.query("insert into kmc.pricing_access (org_id, user_id, scope, granted_by) values ($1,$2,'quote_senior','test')", [orgId, bodId]));
   for (const [sku, p] of [["F120-KV15S2LZ", 20000], ["HOME-KV15X1SI", 8000]] as const) {
     const id = await web(`user:${ceoId}`, async (c) => (await c.query(
-      "insert into kmc.price_policies (org_id, code, kind, sku, rules, effective_from) values ($1,$2,'list_price',$3,$4, current_date - 1) returning id",
+      "insert into kmc.price_policies (org_id, code, kind, sku, rules, effective_from) values ($1,$2,'list_price',$3,$4, date '2026-12-01') returning id",
       [orgId, `LP-${sku}`, sku, JSON.stringify({ price_vnd: p, unit: "m", vat: "excluded" })])).rows[0].id);
     await web(`user:${ceoId}`, (c) => c.query("update kmc.price_policies set status = 'approved', approved_by = $2, approved_at = now() where id = $1", [id, ceoId]));
   }
